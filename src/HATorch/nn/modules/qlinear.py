@@ -1,6 +1,12 @@
-import torch
+# import torch
+from torch import Tensor
 import torch.nn as nn
 from torch.nn import functional as F
+
+from HATorch.quantizer import NumberFormat
+
+
+__all__ = ["QLinear"]
 
 
 class QLinear(nn.Linear):
@@ -35,9 +41,16 @@ class QLinear(nn.Linear):
         self,
         in_features: int,
         out_features: int,
+        weight_number_format: NumberFormat,
         bias: bool = True,
         device=None,
         dtype=None,
     ) -> None:
         factory_kwargs = {"device": device, "dtype": dtype}
         super().__init__(in_features, out_features, bias, **factory_kwargs)
+        self.weight_number_format = weight_number_format
+        self.weight_quantizer = weight_number_format.to_quantizer()
+
+    def forward(self, input: Tensor) -> Tensor:
+        quantized_weight = self.weight_quantizer.quantize(self.weight)
+        return F.linear(input, quantized_weight, self.bias)

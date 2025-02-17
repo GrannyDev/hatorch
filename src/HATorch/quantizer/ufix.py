@@ -1,4 +1,4 @@
-from qfunctionnal import NumberFormat
+from quantizer import NumberFormat
 
 class UFix(NumberFormat):
     def __init__(self, msb: int, lsb: int):

@@ -20,8 +20,3 @@ dependencies = [
   "torchvision",
   "torchaudio",
 ]
-
-# TODO: Remove 
-# Define the CLI executable
-[project.scripts]
-cli = "HATorch:main"

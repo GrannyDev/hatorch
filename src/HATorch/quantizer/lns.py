@@ -1,4 +1,4 @@
-from qfunctionnal import NumberFormat
+from quantizer import NumberFormat
 
 # TODO: 0, infinity, Nan ?
 class LNS(NumberFormat):

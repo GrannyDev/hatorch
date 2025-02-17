@@ -1,7 +1,17 @@
-class NumberFormat:
-    def bits(self) -> int:
-        r"""Return the number of bits used to represent this number format."""
-        raise NotImplemented
+from .base import (
+    NumberFormat,
+    Quantizer,
+)
 
-    def __str__(self) -> str:
-        raise NotImplemented
+from .sfix import (
+    SFix,
+    SFixQuantizer,
+) 
+
+
+__all__ = [
+    "NumberFormat",
+    "Quantizer",
+    "SFix",
+    "SFixQuantizer"
+]
