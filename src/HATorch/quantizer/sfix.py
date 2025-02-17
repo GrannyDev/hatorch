@@ -24,8 +24,13 @@ class SFix(NumberFormat):
 
 
 class SFixQuantizer(Quantizer):
-    def __init__(self, number_format: SFix):
-        self.number_format = number_format
+    def __init__(self, sfix: SFix):
+        super().__init__(sfix)
 
     def quantize(self, input: Tensor) -> Tensor:
-        return torch.round(input)
+        two = torch.Tensor([2])
+        ulp = torch.pow(two, self.number_format.lsb)
+        
+        ulp = ulp.to(input.device)
+        
+        return ulp * torch.round(input / ulp)

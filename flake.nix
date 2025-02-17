@@ -66,5 +66,14 @@
           # Pass attributes to buildPythonPackage.
           # Here is a good spot to add on any missing or custom attributes.
           python.pkgs.buildPythonPackage (attrs // { env.FOO = "bar"; });
+
+        packages.runShell = 
+          let
+            arg = project.renderers.withPackages { inherit python; };
+            pythonEnv = python.withPackages arg;
+            attrs = project.renderers.buildPythonPackage { inherit python; };
+            hatorch = python.pkgs.buildPythonPackage (attrs);
+          in
+          pkgs.mkShell { packages = [ pythonEnv hatorch ]; };
       });
 }

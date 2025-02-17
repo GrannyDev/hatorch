@@ -1,4 +1,5 @@
 from torch import Tensor
+import torch.nn as nn
 
 class NumberFormat:
     def bits(self) -> int:
@@ -11,8 +12,9 @@ class NumberFormat:
     def to_quantizer(self) -> 'Quantizer':
         return Quantizer(self)
 
-class Quantizer:
+class Quantizer(nn.Module):
     def __init__(self, number_format: NumberFormat):
+        super().__init__()
         self.number_format = number_format
 
     def quantize(self, input: Tensor) -> Tensor:
