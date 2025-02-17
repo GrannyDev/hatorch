@@ -7,3 +7,6 @@ __pycache__/
 # direnv
 .envrc
 .direnv/
+
+# Nix
+result
