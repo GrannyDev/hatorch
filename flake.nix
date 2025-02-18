@@ -48,7 +48,10 @@
         devShells.default =
           let
             # Returns a function that can be passed to `python.withPackages`
-            arg = project.renderers.withPackages { inherit python; };
+            arg = project.renderers.withPackages { 
+              inherit python;
+              extras = [ "test" ];  
+            };
 
             # Returns a wrapped environment (virtualenv like) with all our packages
             pythonEnv = python.withPackages arg;
@@ -61,11 +64,17 @@
         packages.default =
           let
             # Returns an attribute set that can be passed to `buildPythonPackage`.
-            attrs = project.renderers.buildPythonPackage { inherit python; };
+            attrs = project.renderers.buildPythonPackage { 
+              inherit python;
+              extrasAttrMappings = { test = "nativeCheckInputs"; };
+            };
           in
           # Pass attributes to buildPythonPackage.
           # Here is a good spot to add on any missing or custom attributes.
-          python.pkgs.buildPythonPackage (attrs // { env.FOO = "bar"; });
+          python.pkgs.buildPythonPackage (attrs // { 
+            doCheck = true;
+            checkPhase = ''pytest'';
+          });
 
         packages.runShell = 
           let
