@@ -13,6 +13,7 @@ authors = [
   {name = "Bastien Barbe", email = "bastien.barbe@insa-lyon.fr"},
   {name = "Romain Bouarah", email = "romain.bouarah@insa-lyon.fr"},
 ]
+readme = "README.md"
 
 # https://pytorch.org/get-started/previous-versions/#v251
 dependencies = [
@@ -20,3 +21,6 @@ dependencies = [
   "torchvision",
   "torchaudio",
 ]
+
+[project.urls]
+Repository = "https://gitlab.inria.fr/romain-bouarah-phd/hatorch.git"
