@@ -16,26 +16,34 @@ class SFix(NumberFormat):
 
     def bits(self) -> int:
         return self.msb - self.lsb + 1
-    
+
     def __str__(self):
         return f"SFix({self.msb}, {self.lsb})"
-    
-    def quantizer_class(self) -> 'SFixQuantizer':
+
+    def quantizer_class(self) -> "SFixQuantizer":
         return SFixQuantizer
 
 
 class SFixQuantizer(Quantizer):
-    
-    #TODO: Clipping
     @staticmethod
     def forward(input: Tensor, sfix: SFix) -> Tensor:
+        r"""
+        Rounds half up elements of :attr:`input` to the nearest signed fixed-point in :attr:`sfix`.
+        The formula used is:
+
+            q(x) = clamp(2^l * floor(x * 2^(-l) + 0.5), -2^m, 2^m - ulp)
+
+        """
         two = torch.Tensor([2])
+        two.to(device=input.device)
         ulp = torch.pow(two, sfix.lsb)
-        
-        ulp = ulp.to(input.device)
-        
-        return ulp * torch.round(input / ulp)
-    
+
+        min_sfix = -torch.pow(two, sfix.msb)
+        max_sfix = -min_sfix - ulp
+        return torch.clamp(
+            ulp * torch.floor(input / ulp + 0.5), min=min_sfix, max=max_sfix
+        )
+
     @staticmethod
     def setup_context(ctx: Any, inputs: Tuple[Tensor, SFix], output: Any) -> None:
         pass
