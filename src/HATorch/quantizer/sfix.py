@@ -5,7 +5,7 @@ from torch import Tensor
 from .base import NumberFormat, Quantizer
 
 
-__all__ = ["SFix"]
+__all__ = ["SFix", "SFixQuantizer"]
 
 
 class SFix(NumberFormat):
@@ -34,12 +34,14 @@ class SFixQuantizer(Quantizer):
             q(x) = clamp(2^l * floor(x * 2^(-l) + 0.5), -2^m, 2^m - ulp)
 
         """
-        two = torch.Tensor([2])
-        two.to(device=input.device)
-        ulp = torch.pow(two, sfix.lsb)
+        two = torch.Tensor([2.0]).to(input.device)
+        lsb = torch.Tensor([sfix.lsb]).to(input.device)
+        msb = torch.Tensor([sfix.msb]).to(input.device)
+        ulp = torch.pow(two, lsb)
 
-        min_sfix = -torch.pow(two, sfix.msb)
+        min_sfix = -torch.pow(two, msb)
         max_sfix = -min_sfix - ulp
+        # +0.5 for round half up
         return torch.clamp(
             ulp * torch.floor(input / ulp + 0.5), min=min_sfix, max=max_sfix
         )
