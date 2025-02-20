@@ -1,5 +1,7 @@
 from typing import Any, Tuple
+
 import torch
+import torch.nn as nn
 from torch import Tensor
 
 from .base import NumberFormat, Quantizer
@@ -9,16 +11,15 @@ __all__ = ["SFix", "SFixQuantizer"]
 
 
 class SFix(NumberFormat):
-    def __init__(self, msb: int, lsb: int):
+    def __init__(self, msb, lsb):
         assert msb > lsb
-        self.msb = msb
-        self.lsb = lsb
+        super().__init__()
+        # TODO: msb and lsb are int thus requires_grad=False. How to learn ?
+        self.msb = nn.Parameter(torch.tensor(msb), requires_grad=False)
+        self.lsb = nn.Parameter(torch.tensor(lsb), requires_grad=False)
 
     def bits(self) -> int:
         return self.msb - self.lsb + 1
-
-    def __str__(self):
-        return f"SFix({self.msb}, {self.lsb})"
 
     def quantizer_class(self) -> "SFixQuantizer":
         return SFixQuantizer
@@ -26,7 +27,7 @@ class SFix(NumberFormat):
 
 class SFixQuantizer(Quantizer):
     @staticmethod
-    def forward(input: Tensor, sfix: SFix) -> Tensor:
+    def forward(input: Tensor, msb: Tensor, lsb: Tensor) -> Tensor:
         r"""
         Rounds half up elements of :attr:`input` to the nearest signed fixed-point in :attr:`sfix`.
         The formula used is:
@@ -34,20 +35,18 @@ class SFixQuantizer(Quantizer):
             q(x) = clamp(2^l * floor(x * 2^(-l) + 0.5), -2^m, 2^m - ulp)
 
         """
-        two = torch.Tensor([2.0]).to(input.device)
-        lsb = torch.Tensor([sfix.lsb]).to(input.device)
-        msb = torch.Tensor([sfix.msb]).to(input.device)
+        two = torch.tensor(2.0, device=input.device)
         ulp = torch.pow(two, lsb)
-
         min_sfix = -torch.pow(two, msb)
         max_sfix = -min_sfix - ulp
+
         # +0.5 for round half up
         return torch.clamp(
             ulp * torch.floor(input / ulp + 0.5), min=min_sfix, max=max_sfix
         )
 
     @staticmethod
-    def setup_context(ctx: Any, inputs: Tuple[Tensor, SFix], output: Any) -> None:
+    def setup_context(ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor], output: Any) -> None:
         pass
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
@@ -59,4 +58,4 @@ class SFixQuantizer(Quantizer):
         - (partial Q(x,sfix))/(partial x) = 1
         - (partial Q(x,sfix))/(partial sfix) = None
         """
-        return 1 * grad_output, None
+        return 1 * grad_output, None, None

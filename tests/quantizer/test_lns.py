@@ -43,7 +43,7 @@ def test_lns_quantizer():
             8.0,
         ]
     )
-    q_x = LNSQuantizer.apply(x, lns)
+    q_x = LNSQuantizer.apply(x, *lns.parameters())
     q_x_expected = torch.tensor(
         [
             -8.0,

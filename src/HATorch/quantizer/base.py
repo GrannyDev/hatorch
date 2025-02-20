@@ -1,10 +1,12 @@
-from abc import ABC
-from typing import Any, Tuple
 import torch
+import torch.nn as nn
 from torch import Tensor
 
+from abc import ABC
+from typing import Any, Tuple
 
-class NumberFormat(ABC):
+
+class NumberFormat(ABC, nn.Module):
     def bits(self) -> int:
         r"""Return the number of bits used to represent this number format."""
         raise NotImplementedError
@@ -15,13 +17,11 @@ class NumberFormat(ABC):
 
 class Quantizer(torch.autograd.Function):
     @staticmethod
-    def forward(input: Tensor, number_format: NumberFormat) -> Tensor:
+    def forward(input: Tensor, *args, **kwargs) -> Tensor:
         pass
 
     @staticmethod
-    def setup_context(
-        ctx: Any, inputs: Tuple[Tensor, NumberFormat], output: Any
-    ) -> None:
+    def setup_context(ctx: Any, inputs: Tuple[Any, ...], output: Any) -> None:
         pass
 
     @staticmethod

@@ -19,9 +19,9 @@ class Net(nn.Module):
         self.conv1 = qnn.QConv2d(3, 6, 5, low_sfix)
         self.pool = nn.MaxPool2d(2, 2)
         self.conv2 = qnn.QConv2d(6, 16, 5, low_sfix)
-        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, low_lns)
-        self.fc2 = qnn.QLinear(120, 84, low_lns)
-        self.fc3 = qnn.QLinear(84, 10, low_lns)
+        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, low_sfix)
+        self.fc2 = qnn.QLinear(120, 84, low_sfix)
+        self.fc3 = qnn.QLinear(84, 10, low_sfix)
 
     def forward(self, x):
         x = self.pool(F.relu(self.conv1(x)))

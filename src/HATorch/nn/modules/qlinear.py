@@ -53,6 +53,6 @@ class QLinear(nn.Linear):
 
     def forward(self, input: Tensor) -> Tensor:
         quantized_weight = self.weight_quantizer.apply(
-            self.weight, self.weight_number_format
+            self.weight, *self.weight_number_format.parameters()
         )
         return F.linear(input, quantized_weight, self.bias)

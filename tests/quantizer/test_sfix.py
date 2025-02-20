@@ -38,7 +38,7 @@ def test_sfix_quantizer():
             3.8,
         ]
     )
-    q_x = SFixQuantizer.apply(x, sfix)
+    q_x = SFixQuantizer.apply(x, *sfix.parameters())
     q_x_expected = torch.tensor(
         [-4.0, -4.0, -4.0, -3.75, -3.75, -3.5, 0, 0, 0.25, 3.75, 3.75, 3.75]
     )
@@ -48,12 +48,12 @@ def test_sfix_quantizer():
 def test_sfix_quantizer_clip():
     sfix = SFix(2, -2)  # [-4, 3.75]
     x = torch.tensor([-(10**3), -10, -4.125, -4.0, 3.75, 3.875, 4.0, 10**3])
-    q_x = SFixQuantizer.apply(x, sfix)
+    q_x = SFixQuantizer.apply(x, *sfix.parameters())
     q_x_expected = torch.tensor([-4.0, -4.0, -4.0, -4.0, 3.75, 3.75, 3.75, 3.75])
     assert torch.equal(q_x, q_x_expected)
 
     sfix = SFix(-1, -2)  # [-0.5, 0.25]
     x = torch.tensor([-(10**3), -0.51, -0.5, 0.25, 0.26, 10**3])
-    q_x = SFixQuantizer.apply(x, sfix)
+    q_x = SFixQuantizer.apply(x, *sfix.parameters())
     q_x_expected = torch.tensor([-0.5, -0.5, -0.5, 0.25, 0.25, 0.25])
     assert torch.equal(q_x, q_x_expected)

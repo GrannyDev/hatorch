@@ -53,7 +53,7 @@ class QConv2d(nn.Conv2d):
     # https://github.com/pytorch/pytorch/blob/574371d828e8435cc74318101619208aaf17c416/torch/nn/modules/conv.py#L536
     def forward(self, input: Tensor) -> Tensor:
         quantized_weight = self.weight_quantizer.apply(
-            self.weight, self.weight_number_format
+            self.weight, *self.weight_number_format.parameters()
         )
 
         if self.padding_mode != "zeros":
