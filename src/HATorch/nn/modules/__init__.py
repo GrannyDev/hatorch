@@ -1,3 +1,5 @@
 from .qlinear import QLinear
 
-__all__ = ["QLinear"]
+from .qconv import QConv2d
+
+__all__ = ["QLinear", "QConv2d"]

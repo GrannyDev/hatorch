@@ -13,14 +13,15 @@ import torch.optim as optim
 class Net(nn.Module):
     def __init__(self):
         super().__init__()
-        lns = HATorch.quantizer.LNS(2.0, 2, -6)
+        low_lns = HATorch.quantizer.LNS(2.0, 2, -2)
+        low_sfix = HATorch.quantizer.SFix(2, -3)
 
-        self.conv1 = nn.Conv2d(3, 6, 5)
+        self.conv1 = qnn.QConv2d(3, 6, 5, low_sfix)
         self.pool = nn.MaxPool2d(2, 2)
-        self.conv2 = nn.Conv2d(6, 16, 5)
-        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, lns)
-        self.fc2 = qnn.QLinear(120, 84, lns)
-        self.fc3 = qnn.QLinear(84, 10, lns)
+        self.conv2 = qnn.QConv2d(6, 16, 5, low_sfix)
+        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, low_lns)
+        self.fc2 = qnn.QLinear(120, 84, low_lns)
+        self.fc3 = qnn.QLinear(84, 10, low_lns)
 
     def forward(self, x):
         x = self.pool(F.relu(self.conv1(x)))
