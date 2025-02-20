@@ -9,7 +9,7 @@ class NumberFormat(ABC):
         r"""Return the number of bits used to represent this number format."""
         raise NotImplementedError
 
-    def quantizer_class(self) -> 'Quantizer':
+    def quantizer_class(self) -> "Quantizer":
         return Quantizer
 
 
@@ -19,7 +19,9 @@ class Quantizer(torch.autograd.Function):
         pass
 
     @staticmethod
-    def setup_context(ctx: Any, inputs: Tuple[Tensor, NumberFormat], output: Any) -> None:
+    def setup_context(
+        ctx: Any, inputs: Tuple[Tensor, NumberFormat], output: Any
+    ) -> None:
         pass
 
     @staticmethod

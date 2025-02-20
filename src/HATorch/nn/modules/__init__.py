@@ -1,5 +1,3 @@
 from .qlinear import QLinear
 
-__all__ = [
-    "QLinear"
-]
+__all__ = ["QLinear"]

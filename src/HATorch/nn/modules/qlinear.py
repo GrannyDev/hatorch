@@ -11,7 +11,7 @@ __all__ = ["QLinear"]
 
 class QLinear(nn.Linear):
     r"""Applies an affine linear transformation to the incoming data: :math:`y = xA^T + b`.
-    
+
     QUANTIZATION NOT FULLY IMPLEMENTED
 
     Args:
@@ -52,5 +52,7 @@ class QLinear(nn.Linear):
         self.weight_quantizer = weight_number_format.quantizer_class()
 
     def forward(self, input: Tensor) -> Tensor:
-        quantized_weight = self.weight_quantizer.apply(self.weight, self.weight_number_format)
+        quantized_weight = self.weight_quantizer.apply(
+            self.weight, self.weight_number_format
+        )
         return F.linear(input, quantized_weight, self.bias)
