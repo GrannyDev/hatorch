@@ -1,4 +1,5 @@
 # import torch
+from typing import Optional
 from torch import Tensor
 import torch.nn as nn
 from torch.nn import functional as F
@@ -11,8 +12,6 @@ __all__ = ["QLinear"]
 
 class QLinear(nn.Linear):
     r"""Applies an affine linear transformation to the incoming data: :math:`y = xA^T + b`.
-
-    QUANTIZATION NOT FULLY IMPLEMENTED
 
     Args:
         in_features: size of each input sample
@@ -41,18 +40,58 @@ class QLinear(nn.Linear):
         self,
         in_features: int,
         out_features: int,
-        weight_number_format: NumberFormat,
+        input_number_format: Optional[NumberFormat] = None,
+        weight_number_format: Optional[NumberFormat] = None,
+        bias_number_format: Optional[NumberFormat] = None,
+        output_number_format: Optional[NumberFormat] = None,
         bias: bool = True,
         device=None,
         dtype=None,
     ) -> None:
         factory_kwargs = {"device": device, "dtype": dtype}
         super().__init__(in_features, out_features, bias, **factory_kwargs)
+        # TODO: better way ?
+        # Input
+        self.input_number_format = input_number_format
+        if input_number_format is not None:
+            self.Qi = input_number_format.quantizer_class().apply
+
+        # Weight
         self.weight_number_format = weight_number_format
-        self.weight_quantizer = weight_number_format.quantizer_class()
+        if weight_number_format is not None:
+            self.Qw = weight_number_format.quantizer_class().apply
+
+        # Bias
+        self.bias_number_format = bias_number_format
+        if bias_number_format is not None:
+            self.Qb = bias_number_format.quantizer_class().apply
+
+        # Output
+        self.output_number_format = output_number_format
+        if output_number_format is not None:
+            self.Qo = output_number_format.quantizer_class().apply
 
     def forward(self, input: Tensor) -> Tensor:
-        quantized_weight = self.weight_quantizer.apply(
-            self.weight, *self.weight_number_format.parameters()
-        )
-        return F.linear(input, quantized_weight, self.bias)
+        # Input
+        if self.input_number_format is not None:
+            input = self.Qi(input, *self.input_number_format.parameters())
+
+        # Weight
+        if self.weight_number_format is not None:
+            weight = self.Qw(self.weight, *self.weight_number_format.parameters())
+        else:
+            weight = self.weight
+
+        # Bias
+        if self.bias_number_format is not None:
+            bias = self.Qb(self.bias, *self.bias_number_format.parameters())
+        else:
+            bias = self.bias
+
+        # Output
+        output = F.linear(input, weight, bias)
+
+        if self.output_number_format is not None:
+            return self.Qo(output, *self.output_number_format.parameters())
+        else:
+            return output

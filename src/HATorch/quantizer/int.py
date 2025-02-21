@@ -27,6 +27,7 @@ class ScaledInt(NumberFormat):
     def __repr__(self):
         return f"Int(scale={self.scale.data:.3f}, bits={self.bits_.data})"
 
+
 class ScaledIntQuantizer(Quantizer):
     @staticmethod
     def forward(input: Tensor, scale: Tensor, bits: Tensor) -> Tensor:

@@ -10,49 +10,84 @@ import HATorch.nn as qnn
 
 import torch.optim as optim
 
+
 class Net(nn.Module):
     def __init__(self):
         super().__init__()
         low_lns = HATorch.quantizer.LNS(2.0, 2, -2)
         low_sfix = HATorch.quantizer.ScaledInt(0.01, 4)
+        sfix = HATorch.quantizer.SFix(1, -7)
 
-        self.conv1 = qnn.QConv2d(3, 6, 5, HATorch.quantizer.LNS(2.0, 2, -2))
+        self.conv1 = qnn.QConv2d(
+            3,
+            6,
+            5,
+            weight_number_format=sfix,
+        )
         self.pool = nn.MaxPool2d(2, 2)
-        self.conv2 = qnn.QConv2d(6, 16, 5, HATorch.quantizer.SFix(2, -3))
-        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, HATorch.quantizer.ScaledInt(0.03, 4))
-        self.fc2 = qnn.QLinear(120, 84, HATorch.quantizer.ScaledInt(0.05, 4))
-        self.fc3 = qnn.QLinear(84, 10, HATorch.quantizer.ScaledInt(0.05, 4))
+        self.conv2 = qnn.QConv2d(6, 16, 5, weight_number_format=sfix)
+        self.fc1 = qnn.QLinear(
+            16 * 5 * 5,
+            120,
+            weight_number_format=sfix,
+            output_number_format=sfix,
+        )
+        self.fc2 = qnn.QLinear(
+            120,
+            84,
+            weight_number_format=sfix,
+            output_number_format=sfix,
+        )
+        self.fc3 = qnn.QLinear(84, 10, weight_number_format=sfix)
 
     def forward(self, x):
         x = self.pool(F.relu(self.conv1(x)))
         x = self.pool(F.relu(self.conv2(x)))
-        x = torch.flatten(x, 1) # flatten all dimensions except batch
+        x = torch.flatten(x, 1)  # flatten all dimensions except batch
         x = F.relu(self.fc1(x))
         x = F.relu(self.fc2(x))
         x = self.fc3(x)
         return x
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     # Dataset
-    transform = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
-    ])
+    transform = transforms.Compose(
+        [transforms.ToTensor(), transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))]
+    )
 
     batch_size = 32
 
-    trainset = torchvision.datasets.CIFAR10(root='./data', train=True, download=True, transform=transform)
-    trainloader = torch.utils.data.DataLoader(trainset, batch_size=batch_size, shuffle=True, num_workers=2)
+    trainset = torchvision.datasets.CIFAR10(
+        root="./data", train=True, download=True, transform=transform
+    )
+    trainloader = torch.utils.data.DataLoader(
+        trainset, batch_size=batch_size, shuffle=True, num_workers=2
+    )
 
-    testset = torchvision.datasets.CIFAR10(root='./data', train=False, download=True, transform=transform)
-    testloader = torch.utils.data.DataLoader(testset, batch_size=batch_size, shuffle=False, num_workers=2)
+    testset = torchvision.datasets.CIFAR10(
+        root="./data", train=False, download=True, transform=transform
+    )
+    testloader = torch.utils.data.DataLoader(
+        testset, batch_size=batch_size, shuffle=False, num_workers=2
+    )
 
-    classes = ('plane', 'car', 'bird', 'cat', 'deer', 'dog', 'frog', 'horse', 'ship', 'truck')
+    classes = (
+        "plane",
+        "car",
+        "bird",
+        "cat",
+        "deer",
+        "dog",
+        "frog",
+        "horse",
+        "ship",
+        "truck",
+    )
 
     # CUDA
-    device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     print(f"Using {device}")
-
 
     # Model
     net = Net()
@@ -82,14 +117,14 @@ if __name__ == '__main__':
 
             # print statistics
             running_loss += loss.item()
-            if i % 100 == 99:    # print every 2000 mini-batches
-                print(f'[{epoch + 1}, {i + 1:5d}] loss: {running_loss / 2000:.3f}')
+            if i % 100 == 99:  # print every 2000 mini-batches
+                print(f"[{epoch + 1}, {i + 1:5d}] loss: {running_loss / 2000:.3f}")
                 running_loss = 0.0
                 # for l in net.children():
                 #     if hasattr(l, "weight_number_format"):
                 #         print(l.weight_number_format.scale)
 
-    print('Finished Training')
+    print("Finished Training")
 
     # Valid
     correct = 0
@@ -105,7 +140,9 @@ if __name__ == '__main__':
             total += labels.size(0)
             correct += (predicted == labels).sum().item()
 
-    print(f'Accuracy of the network on the 10000 test images: {100 * correct // total} %')
+    print(
+        f"Accuracy of the network on the 10000 test images: {100 * correct // total} %"
+    )
 
     # prepare to count predictions for each class
     correct_pred = {classname: 0 for classname in classes}
@@ -123,11 +160,10 @@ if __name__ == '__main__':
                     correct_pred[classes[label]] += 1
                 total_pred[classes[label]] += 1
 
-
     # print accuracy for each class
     for classname, correct_count in correct_pred.items():
         accuracy = 100 * float(correct_count) / total_pred[classname]
-        print(f'Accuracy for class: {classname:5s} is {accuracy:.1f} %')
+        print(f"Accuracy for class: {classname:5s} is {accuracy:.1f} %")
 
     print(net)
 

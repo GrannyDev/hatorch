@@ -31,6 +31,7 @@ class LNS(NumberFormat):
     def __repr__(self):
         return f"LNS({self.base.data:.3f}, {self.msb.data}, {self.lsb.data})"
 
+
 class LNSQuantizer(Quantizer):
     @staticmethod
     def forward(input: Tensor, base: Tensor, msb: Tensor, lsb: Tensor) -> Tensor:
@@ -44,7 +45,9 @@ class LNSQuantizer(Quantizer):
         return torch.pow(base, log_input_sfix) * torch.where(input < 0, -1, 1)
 
     @staticmethod
-    def setup_context(ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, Tensor], output: Any) -> None:
+    def setup_context(
+        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, Tensor], output: Any
+    ) -> None:
         pass
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
