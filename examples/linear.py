@@ -23,9 +23,16 @@ class Net(nn.Module):
             6,
             5,
             weight_number_format=sfix,
+            output_number_format=sfix,
         )
         self.pool = nn.MaxPool2d(2, 2)
-        self.conv2 = qnn.QConv2d(6, 16, 5, weight_number_format=sfix)
+        self.conv2 = qnn.QConv2d(
+            6,
+            16,
+            5,
+            weight_number_format=sfix,
+            output_number_format=sfix,
+        )
         self.fc1 = qnn.QLinear(
             16 * 5 * 5,
             120,

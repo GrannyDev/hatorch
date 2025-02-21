@@ -23,7 +23,10 @@ class QConv2d(nn.Conv2d):
         in_channels: int,
         out_channels: int,
         kernel_size,
-        weight_number_format: NumberFormat,
+        input_number_format: Optional[NumberFormat] = None,
+        weight_number_format: Optional[NumberFormat] = None,
+        bias_number_format: Optional[NumberFormat] = None,
+        output_number_format: Optional[NumberFormat] = None,
         stride=1,
         padding=0,
         dilation=1,
@@ -47,34 +50,70 @@ class QConv2d(nn.Conv2d):
             padding_mode,
             **factory_kwargs,
         )
+        # TODO: better way ?
+        # Input
+        self.input_number_format = input_number_format
+        if input_number_format is not None:
+            self.Qi = input_number_format.quantizer_class().apply
+
+        # Weight
         self.weight_number_format = weight_number_format
-        self.weight_quantizer = weight_number_format.quantizer_class()
+        if weight_number_format is not None:
+            self.Qw = weight_number_format.quantizer_class().apply
+
+        # Bias
+        self.bias_number_format = bias_number_format
+        if bias_number_format is not None:
+            self.Qb = bias_number_format.quantizer_class().apply
+
+        # Output
+        self.output_number_format = output_number_format
+        if output_number_format is not None:
+            self.Qo = output_number_format.quantizer_class().apply
 
     # https://github.com/pytorch/pytorch/blob/574371d828e8435cc74318101619208aaf17c416/torch/nn/modules/conv.py#L536
     def forward(self, input: Tensor) -> Tensor:
-        quantized_weight = self.weight_quantizer.apply(
-            self.weight, *self.weight_number_format.parameters()
-        )
+        # Input
+        if self.input_number_format is not None:
+            input = self.Qi(input, *self.input_number_format.parameters())
 
+        # Weight
+        if self.weight_number_format is not None:
+            weight = self.Qw(self.weight, *self.weight_number_format.parameters())
+        else:
+            weight = self.weight
+
+        # Bias
+        if self.bias_number_format is not None:
+            bias = self.Qb(self.bias, *self.bias_number_format.parameters())
+        else:
+            bias = self.bias
+
+        # Output
         if self.padding_mode != "zeros":
-            return F.conv2d(
+            output = F.conv2d(
                 F.pad(
                     input, self._reversed_padding_repeated_twice, mode=self.padding_mode
                 ),
-                quantized_weight,
-                self.bias,
+                weight,
+                bias,
                 self.stride,
                 (0, 0),
                 self.dilation,
                 self.groups,
             )
+        else:
+            output = F.conv2d(
+                input,
+                weight,
+                self.bias,
+                self.stride,
+                self.padding,
+                self.dilation,
+                self.groups,
+            )
 
-        return F.conv2d(
-            input,
-            quantized_weight,
-            self.bias,
-            self.stride,
-            self.padding,
-            self.dilation,
-            self.groups,
-        )
+        if self.output_number_format is not None:
+            return self.Qo(output, *self.output_number_format.parameters())
+        else:
+            return output
