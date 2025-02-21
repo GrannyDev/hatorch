@@ -24,6 +24,9 @@ class SFix(NumberFormat):
     def quantizer_class(self) -> "SFixQuantizer":
         return SFixQuantizer
 
+    def __repr__(self):
+        return f"SFix({self.msb.data}, {self.lsb.data})"
+
 
 class SFixQuantizer(Quantizer):
     @staticmethod
@@ -62,4 +65,3 @@ class SFixQuantizer(Quantizer):
         - (partial Q(x,msb,lsb))/(partial lsb) = None
         """
         return 1 * grad_output, None, None
-

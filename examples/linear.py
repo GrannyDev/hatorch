@@ -18,7 +18,7 @@ class Net(nn.Module):
 
         self.conv1 = qnn.QConv2d(3, 6, 5, HATorch.quantizer.LNS(2.0, 2, -2))
         self.pool = nn.MaxPool2d(2, 2)
-        self.conv2 = qnn.QConv2d(6, 16, 5, HATorch.quantizer.ScaledInt(0.04, 4))
+        self.conv2 = qnn.QConv2d(6, 16, 5, HATorch.quantizer.SFix(2, -3))
         self.fc1 = qnn.QLinear(16 * 5 * 5, 120, HATorch.quantizer.ScaledInt(0.03, 4))
         self.fc2 = qnn.QLinear(120, 84, HATorch.quantizer.ScaledInt(0.05, 4))
         self.fc3 = qnn.QLinear(84, 10, HATorch.quantizer.ScaledInt(0.05, 4))
