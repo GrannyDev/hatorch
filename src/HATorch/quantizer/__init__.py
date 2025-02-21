@@ -16,4 +16,19 @@ from .lns import (
 )
 
 
-__all__ = ["NumberFormat", "Quantizer", "SFix", "SFixQuantizer", "LNS", "LNSQuantizer"]
+from .int import (
+    ScaledInt,
+    ScaledIntQuantizer,
+)
+
+
+__all__ = [
+    "NumberFormat",
+    "Quantizer",
+    "SFix",
+    "SFixQuantizer",
+    "LNS",
+    "LNSQuantizer",
+    "ScaledInt",
+    "ScaledIntQuantizer",
+]

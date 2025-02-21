@@ -14,7 +14,7 @@ class Net(nn.Module):
     def __init__(self):
         super().__init__()
         low_lns = HATorch.quantizer.LNS(2.0, 2, -2)
-        low_sfix = HATorch.quantizer.SFix(2, -3)
+        low_sfix = HATorch.quantizer.ScaledInt(0.01, 4)
 
         self.conv1 = qnn.QConv2d(3, 6, 5, low_sfix)
         self.pool = nn.MaxPool2d(2, 2)

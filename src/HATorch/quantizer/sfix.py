@@ -14,7 +14,7 @@ class SFix(NumberFormat):
     def __init__(self, msb, lsb):
         assert msb > lsb
         super().__init__()
-        # TODO: msb and lsb are int thus requires_grad=False. How to learn ?
+        # TODO: msb and lsb are int thus requires_grad=False. How to learn ? make them float
         self.msb = nn.Parameter(torch.tensor(msb), requires_grad=False)
         self.lsb = nn.Parameter(torch.tensor(lsb), requires_grad=False)
 
@@ -46,7 +46,9 @@ class SFixQuantizer(Quantizer):
         )
 
     @staticmethod
-    def setup_context(ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor], output: Any) -> None:
+    def setup_context(
+        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor], output: Any
+    ) -> None:
         pass
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
@@ -55,7 +57,9 @@ class SFixQuantizer(Quantizer):
         r"""Define the formula for differentiating the `SFixQuantizer` with backward mode automatic differentiation.
 
         The computed gradients are:
-        - (partial Q(x,sfix))/(partial x) = 1
-        - (partial Q(x,sfix))/(partial sfix) = None
+        - (partial Q(x,msb,lsb))/(partial x) = 1
+        - (partial Q(x,msb,lsb))/(partial msb) = None
+        - (partial Q(x,msb,lsb))/(partial lsb) = None
         """
         return 1 * grad_output, None, None
+
