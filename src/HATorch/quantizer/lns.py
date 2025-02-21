@@ -28,6 +28,8 @@ class LNS(NumberFormat):
     def quantizer_class(self) -> "LNSQuantizer":
         return LNSQuantizer
 
+    def __repr__(self):
+        return f"LNS({self.base.data:.3f}, {self.msb.data}, {self.lsb.data})"
 
 class LNSQuantizer(Quantizer):
     @staticmethod
