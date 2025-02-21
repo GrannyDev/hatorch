@@ -24,6 +24,8 @@ class ScaledInt(NumberFormat):
     def quantizer_class(self) -> "ScaledIntQuantizer":
         return ScaledIntQuantizer
 
+    def __repr__(self):
+        return f"Int(scale={self.scale.data:.3f}, bits={self.bits_.data})"
 
 class ScaledIntQuantizer(Quantizer):
     @staticmethod

@@ -16,12 +16,12 @@ class Net(nn.Module):
         low_lns = HATorch.quantizer.LNS(2.0, 2, -2)
         low_sfix = HATorch.quantizer.ScaledInt(0.01, 4)
 
-        self.conv1 = qnn.QConv2d(3, 6, 5, low_sfix)
+        self.conv1 = qnn.QConv2d(3, 6, 5, HATorch.quantizer.ScaledInt(0.07, 4))
         self.pool = nn.MaxPool2d(2, 2)
-        self.conv2 = qnn.QConv2d(6, 16, 5, low_sfix)
-        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, low_sfix)
-        self.fc2 = qnn.QLinear(120, 84, low_sfix)
-        self.fc3 = qnn.QLinear(84, 10, low_sfix)
+        self.conv2 = qnn.QConv2d(6, 16, 5, HATorch.quantizer.ScaledInt(0.04, 4))
+        self.fc1 = qnn.QLinear(16 * 5 * 5, 120, HATorch.quantizer.ScaledInt(0.03, 4))
+        self.fc2 = qnn.QLinear(120, 84, HATorch.quantizer.ScaledInt(0.05, 4))
+        self.fc3 = qnn.QLinear(84, 10, HATorch.quantizer.ScaledInt(0.05, 4))
 
     def forward(self, x):
         x = self.pool(F.relu(self.conv1(x)))
@@ -58,6 +58,7 @@ if __name__ == '__main__':
     net = Net()
     net = net.to(device)
 
+    print(net)
     # Loss
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.SGD(net.parameters(), lr=0.001, momentum=0.9)
@@ -84,6 +85,9 @@ if __name__ == '__main__':
             if i % 100 == 99:    # print every 2000 mini-batches
                 print(f'[{epoch + 1}, {i + 1:5d}] loss: {running_loss / 2000:.3f}')
                 running_loss = 0.0
+                # for l in net.children():
+                #     if hasattr(l, "weight_number_format"):
+                #         print(l.weight_number_format.scale)
 
     print('Finished Training')
 
