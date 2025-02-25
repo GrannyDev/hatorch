@@ -14,38 +14,51 @@ import torch.optim as optim
 class Net(nn.Module):
     def __init__(self):
         super().__init__()
-        low_lns = HATorch.quantizer.LNS(2.0, 2, -2)
-        low_sfix = HATorch.quantizer.ScaledInt(0.01, 4)
-        sfix = HATorch.quantizer.SFix(1, -7)
+        bits = 6
 
         self.conv1 = qnn.QConv2d(
             3,
             6,
             5,
-            weight_number_format=sfix,
-            output_number_format=sfix,
         )
+        self.conv1.weight_number_format = HATorch.quantizer.ScaledInt.from_weight(
+            self.conv1.weight, bits
+        )
+        self.conv1.reset_quant_function()
+
         self.pool = nn.MaxPool2d(2, 2)
+
         self.conv2 = qnn.QConv2d(
             6,
             16,
             5,
-            weight_number_format=sfix,
-            output_number_format=sfix,
         )
+        self.conv2.weight_number_format = HATorch.quantizer.ScaledInt.from_weight(
+            self.conv2.weight, bits
+        )
+        self.conv2.reset_quant_function()
+
         self.fc1 = qnn.QLinear(
             16 * 5 * 5,
             120,
-            weight_number_format=sfix,
-            output_number_format=sfix,
         )
+        self.fc1.weight_number_format = HATorch.quantizer.ScaledInt.from_weight(
+            self.fc1.weight, bits
+        )
+        self.fc1.reset_quant_function()
         self.fc2 = qnn.QLinear(
             120,
             84,
-            weight_number_format=sfix,
-            output_number_format=sfix,
         )
-        self.fc3 = qnn.QLinear(84, 10, weight_number_format=sfix)
+        self.fc2.weight_number_format = HATorch.quantizer.ScaledInt.from_weight(
+            self.fc2.weight, bits
+        )
+        self.fc2.reset_quant_function()
+        self.fc3 = qnn.QLinear(84, 10)
+        self.fc3.weight_number_format = HATorch.quantizer.ScaledInt.from_weight(
+            self.fc3.weight, bits
+        )
+        self.fc3.reset_quant_function()
 
     def forward(self, x):
         x = self.pool(F.relu(self.conv1(x)))
@@ -127,9 +140,9 @@ if __name__ == "__main__":
             if i % 100 == 99:  # print every 2000 mini-batches
                 print(f"[{epoch + 1}, {i + 1:5d}] loss: {running_loss / 2000:.3f}")
                 running_loss = 0.0
-                # for l in net.children():
-                #     if hasattr(l, "weight_number_format"):
-                #         print(l.weight_number_format.scale)
+                for l in net.children():
+                    if hasattr(l, "weight_number_format"):
+                        print(l.weight_number_format.scale)
 
     print("Finished Training")
 

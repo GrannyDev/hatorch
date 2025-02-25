@@ -27,6 +27,15 @@ class ScaledInt(NumberFormat):
     def __repr__(self):
         return f"Int(scale={self.scale.data:.3f}, bits={self.bits_.data})"
 
+    @staticmethod
+    def from_weight(weight, bits) -> "ScaledInt":
+        two = torch.tensor(2.0, device=weight.device)
+        max_int = torch.pow(two, bits - 1) - 1
+        scale = torch.tensor(
+            weight.abs().mean() * 2 / (max_int) ** 0.5, device=weight.device
+        )
+        return ScaledInt(scale, bits)
+
 
 class ScaledIntQuantizer(Quantizer):
     @staticmethod

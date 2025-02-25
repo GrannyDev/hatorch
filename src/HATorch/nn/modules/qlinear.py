@@ -50,26 +50,28 @@ class QLinear(nn.Linear):
     ) -> None:
         factory_kwargs = {"device": device, "dtype": dtype}
         super().__init__(in_features, out_features, bias, **factory_kwargs)
-        # TODO: better way ?
-        # Input
+
+        # Number formats
         self.input_number_format = input_number_format
-        if input_number_format is not None:
-            self.Qi = input_number_format.quantizer_class().apply
-
-        # Weight
         self.weight_number_format = weight_number_format
-        if weight_number_format is not None:
-            self.Qw = weight_number_format.quantizer_class().apply
-
-        # Bias
         self.bias_number_format = bias_number_format
-        if bias_number_format is not None:
-            self.Qb = bias_number_format.quantizer_class().apply
-
-        # Output
         self.output_number_format = output_number_format
-        if output_number_format is not None:
-            self.Qo = output_number_format.quantizer_class().apply
+
+        self.reset_quant_function()
+
+    def reset_quant_function(self):
+        # Input
+        if self.input_number_format is not None:
+            self.Qi = self.input_number_format.quantizer_class().apply
+        # Weight
+        if self.weight_number_format is not None:
+            self.Qw = self.weight_number_format.quantizer_class().apply
+        # Bias
+        if self.bias_number_format is not None:
+            self.Qb = self.bias_number_format.quantizer_class().apply
+        # Output
+        if self.output_number_format is not None:
+            self.Qo = self.output_number_format.quantizer_class().apply
 
     def forward(self, input: Tensor) -> Tensor:
         # Input
