@@ -16,7 +16,7 @@ class QLeNet(nn.Module):
     """
 
     def __init__(self):
-        super(QLeNet, self).__init__()
+        super().__init__()
         self.conv1 = qnn.QConv2d(1, 6, 5)
         self.pool1 = nn.MaxPool2d(2, 2)
         self.conv2 = qnn.QConv2d(6, 16, 5)
