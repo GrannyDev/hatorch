@@ -23,7 +23,7 @@ lenet = lenet.to(device)
 @torch.no_grad()
 def init_weights_number_format(m):
     if hasattr(m, "weight_number_format"):
-        m.weight_number_format = SFix(2, -5)
+        m.weight_number_format = LNS(2.0, 2, -5)
         m.reset_quant_function()
 
 
@@ -33,8 +33,8 @@ print(lenet)
 # Hyperparameters
 batch_size = 64
 criterion = nn.CrossEntropyLoss()
-optimizer = torch.optim.Adam(lenet.parameters(), lr=1e-3)
-epochs = 5
+optimizer = torch.optim.SGD(lenet.parameters(), lr=1e-3)
+epochs = 10
 print_freq = 100  # print every 100 mini-batches
 
 # Dataset
@@ -89,33 +89,3 @@ with torch.no_grad():
         correct += (predicted == labels).sum().item()
 
 print(f"Accuracy of the network on test images: {100 * correct // total} %")
-
-# Bake quantization
-print("Bake")
-
-
-@torch.no_grad()
-def bake_weights(m):
-    if hasattr(m, "Qw"):
-        m.weight.data = m.Qw(m.weight, *m.weight_number_format.parameters())
-        m.weight_number_format = None
-
-
-lenet.apply(bake_weights)
-
-# Valid
-correct = 0
-total = 0
-# since we're not training, we don't need to calculate the gradients for our outputs
-with torch.no_grad():
-    for data in testloader:
-        inputs, labels = data[0].to(device), data[1].to(device)
-        # calculate outputs by running images through the network
-        outputs = lenet(inputs)
-        # the class with the highest energy is what we choose as prediction
-        _, predicted = torch.max(outputs, 1)
-        total += labels.size(0)
-        correct += (predicted == labels).sum().item()
-
-# No difference with previous valid accuracy
-print(f"Accuracy of the quantized network on test images: {100 * correct // total} %")
