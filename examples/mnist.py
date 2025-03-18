@@ -23,7 +23,8 @@ lenet = lenet.to(device)
 @torch.no_grad()
 def init_weights_number_format(m):
     if hasattr(m, "weight_number_format"):
-        m.weight_number_format = SFix(2, -5)
+        # m.weight_number_format = SFix(2, -5)
+        m.weight_number_format = ScaledInt(1.0, 8, 1.0 / 128)
         m.reset_quant_function()
 
 

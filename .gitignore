@@ -8,6 +8,9 @@ __pycache__/
 .envrc
 .direnv/
 
+# pycharm
+.idea/
+
 # Nix
 result
 
