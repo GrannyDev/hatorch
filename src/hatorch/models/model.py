@@ -1,14 +1,22 @@
 from abc import ABC, abstractmethod
-from typing import Optional, Dict
+from typing import Optional, Dict, Tuple
 import torch
 
 class Model(ABC):
     @property
     @abstractmethod
-    def name(self):
+    def name(self) -> str:
+        pass
+
+    @property
+    @abstractmethod
+    def minimum_input_size(self) -> Tuple[int, int]:
         pass
 
     def __init__(self, device: torch.device, pretrained: Optional[bool] = False, custom_weights_uri: Optional[str] = None):
+        if pretrained and custom_weights_uri is not None:
+            raise ValueError("Only one of pretrained and custom_weights_uri can be set")
+
         self.device = device
         self.model = self.get_model(pretrained)
         if custom_weights_uri:
