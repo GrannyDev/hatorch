@@ -10,7 +10,7 @@ class Model(ABC):
 
     @property
     @abstractmethod
-    def minimum_input_size(self) -> Tuple[int, int]:
+    def recommended_input_size(self) -> Tuple[int, int]:
         pass
 
     def __init__(self, device: torch.device, pretrained: Optional[bool] = False, custom_weights_uri: Optional[str] = None):

@@ -5,7 +5,7 @@ import torch
 
 class MobileNet(Model):
     name = "MobileNet"
-    minimum_input_size = [224, 224]
+    recommended_input_size = [224, 224]
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         if pretrained:

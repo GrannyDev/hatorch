@@ -3,6 +3,8 @@ from torchvision import transforms, datasets
 
 class CIFAR100(DataLoader):
     def get_transforms(self):
+        if self.image_size is None:
+            self.image_size = (32, 32)
         normalize = transforms.Normalize(mean=[0.5071, 0.4867, 0.4408], std=[0.2675, 0.2565, 0.2761])
         train_transform = transforms.Compose([
             transforms.Resize(self.image_size),

@@ -6,6 +6,8 @@ from torchvision import transforms, datasets
 class ImageNet(DataLoader):
     def __init__(self, batch_size: int, image_size: Tuple[int, int], crop_size: int | None = None):
         super().__init__(batch_size, image_size)
+        if image_size is None:
+            self.image_size = (256, 256)
         if crop_size is None:
             self.crop_size = min(image_size)
         else:

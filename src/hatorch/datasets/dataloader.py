@@ -7,7 +7,7 @@ import torchvision
 from torch.utils.data.sampler import SubsetRandomSampler
 
 class DataLoader(ABC):
-    def __init__(self, batch_size: int, image_size: Tuple[int, int]):
+    def __init__(self, batch_size: int, image_size: Tuple[int, int] | None = None):
         self.batch_size = batch_size
         self.image_size = image_size
 
