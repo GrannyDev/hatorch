@@ -55,8 +55,10 @@ class LsqWeightsRscmQuantizer(torch.autograd.Function):
             extended_scaled_weights = scaled_weights.unsqueeze(-1)
             differences = torch.abs(extended_scaled_weights - extended_targets)
             closest_indices = torch.argmin(differences, dim=-1)
-            mask = ((scaled_weights > qn) & (scaled_weights < qp))
-            grad_scale = torch.sum(grad_input * g * torch.where(mask, -scaled_weights + targets[closest_indices], torch.where(scaled_weights <= qn, qn, qp)))
+            grad_scale = torch.sum(grad_output * g * torch.where(
+                scaled_weights < qn, qn,
+                torch.where(scaled_weights > qp, qp, -scaled_weights + targets[closest_indices])
+            )).unsqueeze(dim=0)
         return grad_input, grad_scale, None, None, None, None
 
 class LsqWeightsRscm(BaseQuantizer):

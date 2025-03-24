@@ -39,7 +39,7 @@ class Trainer:
 
         print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
 
-    def train(self, train_loader, valid_loader, epochs, update_freq=10):
+    def train(self, train_loader, valid_loader, epochs, update_freq=200):
         loss_int = None
         self.model.model.to(self.device)
         self.model.model.train(True)
@@ -53,10 +53,10 @@ class Trainer:
                 loss = self.criterion(outputs, labs)
                 loss.backward()
                 self.optimizer.step()
-                loss_int = loss.item()
 
                 # Update tqdm every 'update_freq' iterations
                 if i % update_freq == 0:
+                    loss_int = loss.item()
                     progress_bar.set_description(f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int:.4f}")
 
         self.eval(valid_loader)

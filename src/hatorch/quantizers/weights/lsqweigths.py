@@ -42,8 +42,10 @@ class LsqWeightsQuantizer(torch.autograd.Function):
             grad_input = grad_output * mask  # STE
         if ctx.needs_input_grad[1]:  # scale
             scaled_input = input / scale
-            mask = (scaled_input > qn) & (scaled_input < qp)
-            grad_scale = torch.sum(grad_input * g * torch.where(mask, -scaled_input + scaled_input.round(), torch.where(scaled_input <= qn, qn, qp)))
+            grad_scale = torch.sum(grad_output * g * torch.where(
+                scaled_input < qn, qn,
+                torch.where(scaled_input > qp, qp, -scaled_input + scaled_input.round())
+            )).unsqueeze(dim=0)
         return grad_input, grad_scale, None, None, None
 
 class LsqWeights(BaseQuantizer):
