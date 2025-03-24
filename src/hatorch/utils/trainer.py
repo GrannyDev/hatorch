@@ -1,3 +1,5 @@
+import random
+import numpy as np
 import torch
 from tqdm import tqdm
 
@@ -5,11 +7,23 @@ from models import Model
 
 
 class Trainer:
-    def __init__(self, model : Model, optimizer : torch.optim.Optimizer, criterion : torch.nn.Module, device : torch.device):
+    def __init__(self, model : Model, optimizer : torch.optim.Optimizer, criterion : torch.nn.Module, device : torch.device, seed : int = None):
         self.model = model
         self.optimizer = optimizer
         self.criterion = criterion
         self.device = device
+        if seed:
+            self.set_seed(seed)
+
+    @staticmethod
+    def set_seed(seed):
+        torch.manual_seed(seed)
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)  # if you are using multi-GPU.
+        np.random.seed(seed)  # Numpy module.
+        random.seed(seed)  # Python random module.
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
 
     def eval(self, valid_loader):
         correct = 0
@@ -23,7 +37,7 @@ class Trainer:
                 total += labels.size(0)
                 correct += (predicted == labs).sum().item()
 
-        print(f"Accuracy of the network on test images: {100 * correct // total} %")
+        print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
 
     def train(self, train_loader, valid_loader, epochs, update_freq=10):
         loss_int = None

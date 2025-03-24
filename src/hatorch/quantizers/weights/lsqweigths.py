@@ -37,7 +37,9 @@ class LsqWeightsQuantizer(torch.autograd.Function):
         input, scale = ctx.saved_tensors
         qn, qp, g = ctx.other
         if ctx.needs_input_grad[0]:  # input
-            grad_input = grad_output  # STE
+            scaled_weights = input / scale
+            mask = (scaled_weights > qn) & (scaled_weights < qp)
+            grad_input = grad_output * mask  # STE
         if ctx.needs_input_grad[1]:  # scale
             scaled_input = input / scale
             mask = (scaled_input > qn) & (scaled_input < qp)
