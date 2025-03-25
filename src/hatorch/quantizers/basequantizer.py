@@ -1,0 +1,17 @@
+from abc import ABC, abstractmethod
+import torch
+
+
+class BaseQuantizer(ABC):
+    @property
+    @abstractmethod
+    def quantizer(self) -> torch.autograd.Function:
+        pass
+
+    @abstractmethod
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor) -> dict:
+        pass
+
+    @abstractmethod
+    def learnable_params(self) -> dict:
+        pass
