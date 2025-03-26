@@ -1,5 +1,6 @@
 from hatorch import (
-    quantizers,
     datasets,
-    utils
+    models,
+    quantizers,
+    utils,
 )

@@ -1,6 +1,6 @@
 import torchvision.models
 
-from models.model import Model
+from .model import Model
 import torch
 
 class Squeezenet(Model):

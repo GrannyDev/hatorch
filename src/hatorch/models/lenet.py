@@ -1,6 +1,6 @@
 from torchvision.models import GoogLeNet_Weights
 
-from models.model import Model
+from .model import Model
 import torch
 
 class Lenet(Model):
