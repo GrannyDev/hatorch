@@ -21,7 +21,8 @@ dependencies = [
   "torch",
   "torchvision",
   "torchaudio",
-  "tqdm"
+  "tqdm",
+  "pytorchcv",
 ]
 
 [project.optional-dependencies]

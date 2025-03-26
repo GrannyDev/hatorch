@@ -13,7 +13,7 @@ class ResNet20(Model):
         super().__init__(device, pretrained)
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
-        model_name = "resnet20" if not self.is_for_cifar else "resnet20_cifar"
+        model_name = "resnet20" if not self.is_for_cifar else "resnet20_cifar10" #TODO
         if self.is_for_cifar:
             return ptcv_get_model(model_name, pretrained=pretrained)
         return ptcv_get_model(model_name, pretrained=pretrained)
