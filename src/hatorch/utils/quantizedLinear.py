@@ -1,8 +1,8 @@
 from torch import nn, Tensor
 from torch.nn import functional as F
 
-from quantizers import BaseQuantizer
-from quantizeConfig import QuantizeConfig
+from hatorch.quantizers import BaseQuantizer
+from .quantizeConfig import QuantizeConfig
 
 
 class QuantizedLinear(nn.Linear):

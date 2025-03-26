@@ -3,7 +3,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from models import Model
+from hatorch.models import Model
 
 
 class Trainer:

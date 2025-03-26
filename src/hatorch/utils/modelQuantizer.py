@@ -1,8 +1,8 @@
 from torch import nn
 
-from quantizedLinear import QuantizedLinear
-from quantizedConv2d import QuantizedConv2d
-from quantizeConfig import QuantizeConfig
+from .quantizedLinear import QuantizedLinear
+from .quantizedConv2d import QuantizedConv2d
+from .quantizeConfig import QuantizeConfig
 
 
 class ModelQuantizer:

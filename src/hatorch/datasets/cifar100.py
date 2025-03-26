@@ -1,4 +1,4 @@
-from dataloader import DataLoader
+from .dataloader import DataLoader
 from torchvision import transforms, datasets
 
 class CIFAR100(DataLoader):

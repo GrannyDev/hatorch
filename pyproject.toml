@@ -4,7 +4,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "HATorch"
+name = "hatorch"
 version = "0.1.0"
 description = "Hardware Aware PyTorch"
 # At least Python 3.9 for PyTorch
@@ -28,9 +28,6 @@ dependencies = [
 test = [
   "pytest"
 ]
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/hatorch"]
 
 [project.urls]
 Repository = "https://gitlab.inria.fr/romain-bouarah-phd/hatorch.git"

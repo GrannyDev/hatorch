@@ -4,11 +4,17 @@ import torch
 from torch import Tensor
 import math
 
-from quantizers.basequantizer import BaseQuantizer
+from ..basequantizer import BaseQuantizer
+
+
+__all__ = ["LsqWeightsRscm"]
+
 
 class LsqWeightsRscmQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(input: Tensor, scale: Tensor, targets: Tensor, qn: int, qp: int, g: int) -> Tensor:
+    def forward(
+        input: Tensor, scale: Tensor, targets: Tensor, qn: int, qp: int, g: int
+    ) -> Tensor:
         r"""
         The formula used is:
 
@@ -27,7 +33,9 @@ class LsqWeightsRscmQuantizer(torch.autograd.Function):
         return targets[closest_indices] * scale
 
     @staticmethod
-    def setup_context(ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, int, int, int], output: Any) -> None:
+    def setup_context(
+        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, int, int, int], output: Any
+    ) -> None:
         input, scale, targets, qn, qp, g = inputs
         ctx.save_for_backward(input, scale)
         ctx.other = targets, qn, qp, g
@@ -55,11 +63,21 @@ class LsqWeightsRscmQuantizer(torch.autograd.Function):
             extended_scaled_weights = scaled_weights.unsqueeze(-1)
             differences = torch.abs(extended_scaled_weights - extended_targets)
             closest_indices = torch.argmin(differences, dim=-1)
-            grad_scale = torch.sum(grad_output * g * torch.where(
-                scaled_weights < qn, qn,
-                torch.where(scaled_weights > qp, qp, -scaled_weights + targets[closest_indices])
-            )).unsqueeze(dim=0)
+            grad_scale = torch.sum(
+                grad_output
+                * g
+                * torch.where(
+                    scaled_weights < qn,
+                    qn,
+                    torch.where(
+                        scaled_weights > qp,
+                        qp,
+                        -scaled_weights + targets[closest_indices],
+                    ),
+                )
+            ).unsqueeze(dim=0)
         return grad_input, grad_scale, None, None, None, None
+
 
 class LsqWeightsRscm(BaseQuantizer):
     quantizer = LsqWeightsRscmQuantizer
@@ -71,20 +89,13 @@ class LsqWeightsRscm(BaseQuantizer):
         qn = torch.min(self.targets).item()
         qp = torch.max(self.targets).item()
         g = 1.0 / math.sqrt(weights.numel() * qp)
-        scale = (2 * weights.abs().mean() / math.sqrt(qp)).clone().detach().to(device="cuda", dtype=weights.dtype)
-        return {
-            "scale": scale,
-            "targets": self.targets,
-            "qn": qn,
-            "qp": qp,
-            "g": g
-        }
+        scale = (
+            (2 * weights.abs().mean() / math.sqrt(qp))
+            .clone()
+            .detach()
+            .to(device="cuda", dtype=weights.dtype)
+        )
+        return {"scale": scale, "targets": self.targets, "qn": qn, "qp": qp, "g": g}
 
     def learnable_params(self) -> dict:
-        return {
-            "scale": True,
-            "targets": False,
-            "qn": False,
-            "qp": False,
-            "g": False
-        }
+        return {"scale": True, "targets": False, "qn": False, "qp": False, "g": False}

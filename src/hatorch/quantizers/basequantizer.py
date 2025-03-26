@@ -2,6 +2,9 @@ from abc import ABC, abstractmethod
 import torch
 
 
+__all__ = ["BaseQuantizer"]
+
+
 class BaseQuantizer(ABC):
     @property
     @abstractmethod
