@@ -19,7 +19,7 @@ def main():
     trainer = Trainer(model, torch.optim.SGD(model.model.parameters(), lr=0.0001, weight_decay=0.005, momentum=0.9), torch.nn.CrossEntropyLoss(), device, 42)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
-    trainer.train(train_loader, valid_loader, 10)
+    trainer.train(train_loader, valid_loader, 2)
 
 if __name__ == "__main__":
     main()

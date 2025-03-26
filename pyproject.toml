@@ -20,13 +20,17 @@ license = { file = "LICENSE" }
 dependencies = [
   "torch",
   "torchvision",
-  "torchaudio"
+  "torchaudio",
+  "tqdm"
 ]
 
 [project.optional-dependencies]
 test = [
   "pytest"
 ]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hatorch"]
 
 [project.urls]
 Repository = "https://gitlab.inria.fr/romain-bouarah-phd/hatorch.git"
