@@ -4,8 +4,8 @@ import math
 from torch.autograd import Variable
 import matplotlib.pyplot as plt
 
-from weights.lsqweigths import LsqWeightsQuantizer
-from weights.lsqweigthsrscm import LsqWeightsRscmQuantizer
+from hatorch.quantizers.weights.lsqweigths import LsqWeightsQuantizer
+from hatorch.quantizers.weights.lsqweigthsrscm import LsqWeightsRscmQuantizer
 
 nbits = 3
 Qn = -2 ** (nbits - 1)

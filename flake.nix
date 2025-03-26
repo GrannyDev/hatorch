@@ -83,6 +83,6 @@
             attrs = project.renderers.buildPythonPackage { inherit python; };
             hatorch = python.pkgs.buildPythonPackage (attrs);
           in
-          pkgs.mkShell { packages = [ pythonEnv hatorch ]; };
+          pkgs.mkShell { packages = [ pythonEnv hatorch python.pkgs.matplotlib ]; };
       });
 }
