@@ -26,6 +26,8 @@ class Trainer:
         self.device = device
         self.saving_uri = saving_uri
         self.saving_freq = saving_freq
+        self.model.model.to(self.device)
+
         if seed:
             self.set_seed(seed)
 
@@ -97,7 +99,6 @@ class Trainer:
     def train(self, train_loader, valid_loader, epochs, update_freq=200, valid_freq=0):
         logger.info(f"Entering training mode... for {epochs} epochs")
         loss_int = None
-        self.model.model.to(self.device)
         self.model.model.train(True)
         epochs = self.epoch + epochs
 

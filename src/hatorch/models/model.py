@@ -36,6 +36,6 @@ class Model(ABC):
         logger.info(f"Loaded {self.name} model with {pretrained_part} weights on {self.device}")
 
     def load_custom_weights(self, custom_weights_uri: str) -> None:
-        logger.info("Loading custom weights from:", custom_weights_uri)
+        logger.info(f"Loading custom weights from: {custom_weights_uri}")
         state_dict: Dict[str, torch.Tensor] = torch.load(custom_weights_uri, map_location=self.device)
         self.model.load_state_dict(state_dict)
