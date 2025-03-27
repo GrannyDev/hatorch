@@ -2,6 +2,7 @@ import random
 import numpy as np
 import torch
 from tqdm import tqdm
+from .logger import logger
 
 from hatorch.models import Model
 
@@ -29,12 +30,15 @@ class Trainer:
             self.set_seed(seed)
 
         if saving_uri is None and saving_freq is not None:
+            logger.critical(f"Trainer called with saving_freq as {saving_freq} and saving_uri as {saving_uri}.")
             raise ValueError("If saving_freq is set, saving_uri must be set too.")
 
         if saving_uri is not None and saving_freq is None:
+            logger.critical(f"Trainer called with saving_freq as {saving_freq} and saving_uri as {saving_uri}.")
             raise ValueError("If saving_uri is set, saving_freq must be set too.")
 
         if resume_from_previous_state:
+            logger.info(f"Resuming from {resume_from_previous_state}.")
             self.resume(resume_from_previous_state)
 
     @staticmethod
@@ -48,6 +52,7 @@ class Trainer:
         torch.backends.cudnn.deterministic = True
 
     def eval(self, valid_loader):
+        logger.info(f"Entering evaluation mode...")
         correct = 0
         total = 0
         self.model.model.eval()
@@ -74,6 +79,7 @@ class Trainer:
             state_dict['scheduler_state_dict'] = self.scheduler.state_dict()
 
         torch.save(state_dict, path + "_epoch_" + str(self.epoch + 1) + ".state")
+        logger.info(f"Saved model to {path}_epoch_{self.epoch + 1}.state")
 
     def resume(self, path):
         checkpoint = torch.load(path, weights_only=False)
@@ -86,9 +92,10 @@ class Trainer:
         np.random.set_state(checkpoint['numpy_rng_state'])
         torch.set_rng_state(checkpoint['torch_rng_state'])
         self.epoch = checkpoint['epoch'] + 1
-        print(f"Resuming from epoch {self.epoch}")
+        logger.info(f"Resuming from epoch {self.epoch}")
 
     def train(self, train_loader, valid_loader, epochs, update_freq=200, valid_freq=0):
+        logger.info(f"Entering training mode... for {epochs} epochs")
         loss_int = None
         self.model.model.to(self.device)
         self.model.model.train(True)
@@ -111,13 +118,14 @@ class Trainer:
                 if i % update_freq == 0:
                     loss_int = loss.item()
                     progress_bar.set_description(f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int:.4f}")
+                    logger.debug("Loss updated")
 
             if self.saving_freq is not None and (epoch + 1) % self.saving_freq == 0:
-                print("Saving checkpoint...")
                 self.save(self.saving_uri)
 
             if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
                 self.eval(valid_loader)
                 self.model.model.train(True)
+                logger.log("Reentering training mode...")
 
         self.eval(valid_loader)
