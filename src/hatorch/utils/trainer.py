@@ -7,13 +7,35 @@ from hatorch.models import Model
 
 
 class Trainer:
-    def __init__(self, model : Model, optimizer : torch.optim.Optimizer, criterion : torch.nn.Module, device : torch.device, seed : int = None):
+    def __init__(
+            self, model :
+            Model, optimizer : torch.optim.Optimizer, criterion : torch.nn.Module,
+            device : torch.device,
+            seed : int = None,
+            scheduler : torch.optim.lr_scheduler.LRScheduler = None,
+            saving_uri : str | None = None,
+            saving_freq : int | None = None,
+            resume_from_previous_state : str | None = None,
+    ):
         self.model = model
+        self.epoch = 0
         self.optimizer = optimizer
+        self.scheduler = scheduler
         self.criterion = criterion
         self.device = device
+        self.saving_uri = saving_uri
+        self.saving_freq = saving_freq
         if seed:
             self.set_seed(seed)
+
+        if saving_uri is None and saving_freq is not None:
+            raise ValueError("If saving_freq is set, saving_uri must be set too.")
+
+        if saving_uri is not None and saving_freq is None:
+            raise ValueError("If saving_uri is set, saving_freq must be set too.")
+
+        if resume_from_previous_state:
+            self.resume(resume_from_previous_state)
 
     @staticmethod
     def set_seed(seed):
@@ -39,12 +61,41 @@ class Trainer:
 
         print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
 
-    def train(self, train_loader, valid_loader, epochs, update_freq=200):
+    def save(self, path):
+        state_dict = {
+            'epoch': self.epoch,
+            'model_state_dict': self.model.model.state_dict(),
+            'optimizer_state_dict': self.optimizer.state_dict(),
+            'python_rng_state': random.getstate(),
+            'numpy_rng_state': np.random.get_state(),
+            'torch_rng_state': torch.get_rng_state(),
+        }
+        if self.scheduler:
+            state_dict['scheduler_state_dict'] = self.scheduler.state_dict()
+
+        torch.save(state_dict, path + "_epoch_" + str(self.epoch + 1) + ".state")
+
+    def resume(self, path):
+        checkpoint = torch.load(path, weights_only=False)
+        self.model.model.load_state_dict(checkpoint['model_state_dict'])
+        self.model.model.to(self.device)
+        self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+        if self.scheduler:
+            self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+        random.setstate(checkpoint['python_rng_state'])
+        np.random.set_state(checkpoint['numpy_rng_state'])
+        torch.set_rng_state(checkpoint['torch_rng_state'])
+        self.epoch = checkpoint['epoch'] + 1
+        print(f"Resuming from epoch {self.epoch}")
+
+    def train(self, train_loader, valid_loader, epochs, update_freq=200, valid_freq=0):
         loss_int = None
         self.model.model.to(self.device)
         self.model.model.train(True)
+        epochs = self.epoch + epochs
 
-        for epoch in range(epochs):
+        for epoch in range(self.epoch, epochs):
+            self.epoch = epoch
             progress_bar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int}")
             for i, (images, labels) in enumerate(progress_bar):
                 inputs, labs = images.to(self.device), labels.to(self.device)
@@ -53,10 +104,20 @@ class Trainer:
                 loss = self.criterion(outputs, labs)
                 loss.backward()
                 self.optimizer.step()
+                if self.scheduler:
+                    self.scheduler.step()
 
                 # Update tqdm every 'update_freq' iterations
                 if i % update_freq == 0:
                     loss_int = loss.item()
                     progress_bar.set_description(f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int:.4f}")
+
+            if self.saving_freq is not None and (epoch + 1) % self.saving_freq == 0:
+                print("Saving checkpoint...")
+                self.save(self.saving_uri)
+
+            if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
+                self.eval(valid_loader)
+                self.model.model.train(True)
 
         self.eval(valid_loader)

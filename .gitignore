@@ -16,6 +16,7 @@ result
 
 # Cache
 data/
+checkpoints/
 
 # Build
 dist/

@@ -21,4 +21,6 @@ class CIFAR10(DataLoader):
     def load_datasets(self, train_transform, valid_transform):
         train_dataset = datasets.CIFAR10(
             root="./data", train=True, download=True, transform=train_transform)
-        return train_dataset, None
+        valid_dataset = datasets.CIFAR10(
+            root="./data", train=False, download=True, transform=valid_transform)
+        return train_dataset, valid_dataset
