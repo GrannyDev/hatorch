@@ -1,0 +1,62 @@
+import pytest
+import torch
+from hatorch.quantizers import LNS1
+
+
+def test_init_lns1():
+    with pytest.raises(AssertionError):
+        LNS1(2.0, 2, 3)
+
+    with pytest.raises(AssertionError):
+        LNS1(2.0, 0, 0)
+
+    with pytest.raises(AssertionError):
+        LNS1(-1.0, 2, -2)
+
+    with pytest.raises(AssertionError):
+        LNS1(0.0, 2, -2)
+
+
+def test_lns_quantizer():
+    base = 2.0
+    msb = 1
+    lsb = 0
+    lns = LNS1(base, msb, lsb)  # [-1, -2^(-3)] U [2^(-3), 1]
+    lns_constants = lns.initialize_params(torch.empty(0), torch.empty(0))
+    ulp_ufix = lns_constants["ulp_ufix"]
+    max_ufix = lns_constants["max_ufix"]
+    min_ufix = lns_constants["min_ufix"]
+
+    x = torch.tensor(
+        [
+            -(10**3),
+            -9.0,
+            -8.0,
+            -6.0,
+            -4.0,
+            -(2.0 ** (-4.0)),
+            0.0,
+            2.0 ** (-4.0),
+            4.0,
+            6.0,
+            8.0,
+        ]
+    )
+
+    q_x = lns.quantizer.apply(x, base, ulp_ufix, max_ufix, min_ufix)
+    q_x_expected = torch.tensor(
+        [
+            -1.0,
+            -1.0,
+            -1.0,
+            -1.0,
+            -1.0,
+            -(2.0 ** (-3.0)),
+            2.0 ** (-3.0),
+            2.0 ** (-3.0),
+            1.0,
+            1.0,
+            1.0,
+        ]
+    )
+    assert torch.equal(q_x, q_x_expected)
