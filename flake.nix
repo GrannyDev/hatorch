@@ -29,6 +29,11 @@
           config.allowUnfree = true;
         };
 
+        pkgs-no-cuda = import nixpkgs {
+          inherit system;
+          config.cudaSupport = false;
+        };
+
         # We are using the default nixpkgs Python3 interpreter & package set.
         #
         # This means that you are purposefully ignoring:
@@ -46,7 +51,12 @@
             pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
           };
         };
-
+        python-no-cuda = pkgs-no-cuda.python3.override {
+          self = python;
+          packageOverrides = pyfinal: pyprev: {
+            pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
+          };
+        };
       in
       {
         # Create a development shell containing dependencies from `pyproject.toml`
@@ -77,6 +87,22 @@
           # Pass attributes to buildPythonPackage.
           # Here is a good spot to add on any missing or custom attributes.
           python.pkgs.buildPythonPackage (attrs // { 
+            doCheck = true;
+            checkPhase = ''pytest'';
+          });
+
+        # NO CUDA version
+        packages."hatorch-no-cuda" = 
+          let
+            # Returns an attribute set that can be passed to `buildPythonPackage`.
+            attrs = project.renderers.buildPythonPackage { 
+              python = python-no-cuda;
+              extrasAttrMappings = { test = "nativeCheckInputs"; };
+            };
+          in
+          # Pass attributes to buildPythonPackage.
+          # Here is a good spot to add on any missing or custom attributes.
+          python-no-cuda.pkgs.buildPythonPackage (attrs // { 
             doCheck = true;
             checkPhase = ''pytest'';
           });
