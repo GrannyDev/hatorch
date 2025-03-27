@@ -8,7 +8,15 @@ __pycache__/
 .envrc
 .direnv/
 
+# pycharm
+.idea/
+
 # Nix
 result
 
+# Cache
 data/
+checkpoints/
+
+# Build
+dist/

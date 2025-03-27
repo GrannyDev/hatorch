@@ -40,7 +40,12 @@
         #
         # Or use an overlay generator such as uv2nix:
         # https://github.com/pyproject-nix/uv2nix
-        python = pkgs.python3;
+        python = pkgs.python3.override {
+          self = python;
+          packageOverrides = pyfinal: pyprev: {
+            pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
+          };
+        };
 
       in
       {
@@ -83,6 +88,6 @@
             attrs = project.renderers.buildPythonPackage { inherit python; };
             hatorch = python.pkgs.buildPythonPackage (attrs);
           in
-          pkgs.mkShell { packages = [ pythonEnv hatorch ]; };
+          pkgs.mkShell { packages = [ pythonEnv hatorch python.pkgs.matplotlib ]; };
       });
 }

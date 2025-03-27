@@ -4,7 +4,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "HATorch"
+name = "hatorch"
 version = "0.1.0"
 description = "Hardware Aware PyTorch"
 # At least Python 3.9 for PyTorch
@@ -20,7 +20,9 @@ license = { file = "LICENSE" }
 dependencies = [
   "torch",
   "torchvision",
-  "torchaudio"
+  "torchaudio",
+  "tqdm",
+  "pytorchcv",
 ]
 
 [project.optional-dependencies]

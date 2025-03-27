@@ -18,6 +18,7 @@ You need:
 - torch
 - torchvision
 - torchaudio
+- tqdm
 
 #### Nix
 This project uses nix flake:
