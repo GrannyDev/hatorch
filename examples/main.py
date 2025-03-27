@@ -3,7 +3,7 @@ from jinja2.optimizer import optimize
 
 from hatorch.datasets import CIFAR100, CIFAR10, ImageNet
 from hatorch.utils.device import get_device
-from hatorch.models import AlexNet, Squeezenet, Lenet, ResNet18, MobileNet, ResNet34, ResNet50, ResNet101, ResNet152, ResNet20
+from hatorch.models import AlexNet, Squeezenet, Lenet, ResNet18, MobileNet, ResNet34, ResNet50, ResNet101, ResNet152, ResNet20Cifar
 from hatorch.utils.trainer import Trainer
 from hatorch.quantizers import LsqWeights, LsqWeightsRscm
 from hatorch.utils import ModelQuantizer, QuantizeConfig
@@ -15,7 +15,7 @@ def main():
     targets = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(device)
 
     # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
-    model = ResNet20(device, True, True)
+    model = ResNet20Cifar(device, True, True)
     quantizer = ModelQuantizer(model.model, QuantizeConfig(weight=LsqWeights(4)), QuantizeConfig(weight=LsqWeights(4)))
     model.model = quantizer.get_quantized_model()
     dataset = CIFAR100(128, (32, 32))

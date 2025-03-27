@@ -4,7 +4,7 @@ from .lenet import Lenet
 from .squeezenet import Squeezenet
 from .model import Model
 from .mobilenet import MobileNet
-from .resnet20Cifar import ResNet20
+from .resnet20Cifar import ResNet20Cifar
 from .resnet34 import ResNet34
 from .resnet50 import ResNet50
 from .resnet101 import ResNet101
