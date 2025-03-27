@@ -1,3 +1,5 @@
+import pickle
+
 import torch
 import torch.nn.functional as F
 import math
@@ -6,6 +8,10 @@ import matplotlib.pyplot as plt
 
 from hatorch.quantizers.weights.lsqweigths import LsqWeightsQuantizer
 from hatorch.quantizers.weights.lsqweigthsrscm import LsqWeightsRscmQuantizer
+
+####################################################################################################
+# Stolen from hustzxd's github : https://github.com/hustzxd/LSQuantization/blob/master/STE_LSQ.ipynb
+####################################################################################################
 
 nbits = 3
 Qn = -2 ** (nbits - 1)
@@ -21,10 +27,14 @@ for i in range(1000):
     weight = Variable(torch.Tensor([(i * 0.01) - 5]), requires_grad=True)
     alpha = torch.ones(1, requires_grad=True)
     ws.append(weight.data[0])
-    w_q = LsqWeightsRscmQuantizer.apply(weight, alpha, targets, Qn, Qp, g)
+    w_q = LsqWeightsQuantizer.apply(weight, alpha, Qn, Qp, g)
     wqs.append(w_q.data[0])
     w_q.backward(retain_graph=True)
     alpha_grads.append(alpha.grad)
+
+with open('quantizers/alpha_grad_lsq.pkl', 'wb') as output:
+     pickle.dump(alpha_grads, output)
+
 
 plt.subplot(2, 1, 1)
 
