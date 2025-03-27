@@ -1,0 +1,14 @@
+stages:          # List of stages for jobs and their order of execution
+  - build
+
+build-job:
+  stage: build   # Set this job to run in the `build` stage
+  tags:
+    - ci.inria.fr
+    - medium
+  image: nixos/nix
+  script:
+    - nix --extra-experimental-features "nix-command flakes" build
+  only:    
+    refs:
+      - main
