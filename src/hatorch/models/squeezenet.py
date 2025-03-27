@@ -10,4 +10,4 @@ class Squeezenet(Model):
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         if pretrained:
             return torch.hub.load('pytorch/vision:v0.10.0', 'squeezenet1_1', weights=torchvision.models.SqueezeNet1_1_Weights.DEFAULT)
-        return torch.hub.load('pytorch/vision:v0.10.0', 'squeezenet1_1')
+        return torchvision.models.squeezenet1_1()

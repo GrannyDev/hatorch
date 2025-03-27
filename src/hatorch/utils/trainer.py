@@ -127,6 +127,6 @@ class Trainer:
             if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
                 self.eval(valid_loader)
                 self.model.model.train(True)
-                logger.log("Reentering training mode...")
+                logger.info("Reentering training mode...")
 
         self.eval(valid_loader)

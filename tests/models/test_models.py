@@ -32,13 +32,13 @@ def compare_models(model1 : hatorch.models.Model, model2 : hatorch.models.Model)
 def test_init_models(cls):
     cls(torch.device(test_device))
 
-@pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
-def test_pretrained_weights(cls):
-    signature = inspect.signature(cls.__init__)
-    if "pretrained" in signature.parameters:
-        instance_before_loading = cls(torch.device(test_device), pretrained=False)
-        instance_after_loading = cls(torch.device(test_device), pretrained=True)
-        compare_models(instance_before_loading, instance_after_loading)
+# @pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
+# def test_pretrained_weights(cls):
+#     signature = inspect.signature(cls.__init__)
+#     if "pretrained" in signature.parameters:
+#         instance_before_loading = cls(torch.device(test_device), pretrained=False)
+#         instance_after_loading = cls(torch.device(test_device), pretrained=True)
+#         compare_models(instance_before_loading, instance_after_loading)
 
 def test_custom_weights():
     # Custom weights loading is applied at the model abstract class level

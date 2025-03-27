@@ -10,4 +10,4 @@ class ResNet101(Model):
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         if pretrained:
             return torch.hub.load('pytorch/vision:v0.10.0', 'resnet101', weights=torchvision.models.ResNet101_Weights.DEFAULT)
-        return torch.hub.load('pytorch/vision:v0.10.0', 'resnet101')
+        return torchvision.models.resnet101()

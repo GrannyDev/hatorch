@@ -10,4 +10,4 @@ class MobileNet(Model):
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         if pretrained:
             return torch.hub.load('pytorch/vision:v0.10.0', 'mobilenet_v2', weights=torchvision.models.MobileNet_V2_Weights.DEFAULT)
-        return torch.hub.load('pytorch/vision:v0.10.0', 'mobilenet_v2')
+        return torchvision.models.mobilenet_v2()
