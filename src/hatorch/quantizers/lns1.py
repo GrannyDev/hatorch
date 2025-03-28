@@ -9,7 +9,6 @@ from .basequantizer import BaseQuantizer
 
 __all__ = ["LNS1"]
 
-
 class LNS1Quantizer(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -41,8 +40,7 @@ class LNS1Quantizer(torch.autograd.Function):
         inputs: Tuple[Tensor, float, float, float, float],
         output: Any,
     ) -> None:
-        input, base, ulp_ufix, max_ufix, min_ufix = inputs
-        ctx.save_for_backward(input)
+        pass
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -50,17 +48,15 @@ class LNS1Quantizer(torch.autograd.Function):
         r"""Define the formula for differentiating the `LNS1Quantizer` with backward mode automatic differentiation.
 
         The computed gradients are:
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial x) = 1 if ... (PWL)
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial x) = 1 (STE)
         - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial base) = None
         - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial ulp_ufix) = None
         - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial max_ufix) = None
         - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial min_ufix) = None
         """
-        input = ctx.saved_tensors[0]
         grad_input = None
         if ctx.needs_input_grad[0]:  # input
-            mask = (-1 <= input) & (input <= 1)
-            grad_input = grad_output * mask  # PWL
+            grad_input = grad_output * 1  # STE
 
         return grad_input, None, None, None, None
 
