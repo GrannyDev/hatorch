@@ -16,17 +16,17 @@ def main():
 
     # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
     model = ResNet20(device, True, True)
-    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
+    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeightsRscm(targets, device)), QuantizeConfig(weight=LsqWeightsRscm(targets, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
     quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9, weight_decay=0.0001)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.00001, momentum=0.9, weight_decay=0.005)
     # scheduler = CosineAnnealingLR(optimizer, 15, 0)
     #trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler, resume_from_previous_state="/home/smith/PycharmProjects/hatorch/checkpoints/_epoch_10.state_epoch_5.state")
     #trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler, "/home/smith/PycharmProjects/hatorch/checkpoints/_epoch_10.state", 5)
     trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
-    trainer.train(train_loader, valid_loader, 10, do_file_logging=True, valid_freq=1, update_freq=100)
+    trainer.train(train_loader, valid_loader, 50, do_file_logging=True, valid_freq=1, update_freq=100)
 
 if __name__ == "__main__":
     main()

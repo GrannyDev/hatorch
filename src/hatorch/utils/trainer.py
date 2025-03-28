@@ -54,10 +54,11 @@ class Trainer:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
-    def eval(self, valid_loader) -> str:
+    def eval(self, valid_loader) -> (str, float):
         logger.info(f"Entering evaluation mode...")
         correct = 0
         total = 0
+        val_loss = 0
         self.model.model.eval()
         with torch.no_grad():
             for i, (images, labels) in enumerate(tqdm(valid_loader, desc="Validation")):
@@ -66,9 +67,11 @@ class Trainer:
                 _, predicted = torch.max(outputs, 1)
                 total += labels.size(0)
                 correct += (predicted == labs).sum().item()
+                val_loss += self.criterion(outputs, labs).item() * labels.size(0)
 
+        val_loss /= len(valid_loader.dataset)
         print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
-        return f"{100 * correct / total:.2f}"
+        return f"{100 * correct / total:.2f}", val_loss
 
     def save(self, path):
         state_dict = {
@@ -103,14 +106,14 @@ class Trainer:
         loss_int = None
         self.model.model.train(True)
         epochs = self.epoch + epochs
-        log_file_name = "log.csv"
+        log_file_name = "log_rscm_loss.csv"
 
         if do_file_logging:
             logger.info(f"Creating file {log_file_name}")
             with open(log_file_name, "w", newline='') as file:
                 logger.info(f"File {log_file_name} already exists. Overwriting it.")
                 writer = csv.writer(file)
-                writer.writerow(["Epoch", "Loss", "Accuracy"])
+                writer.writerow(["Epoch", "Training_loss", "Validation_loss", "Accuracy"])
 
         for epoch in range(self.epoch, epochs):
             self.epoch = epoch
@@ -135,11 +138,11 @@ class Trainer:
                 self.save(self.saving_uri)
 
             if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
-                accuracy = self.eval(valid_loader)
+                accuracy, val_loss = self.eval(valid_loader)
                 if do_file_logging:
                     with open(log_file_name, "a") as file:
                         writer = csv.writer(file)
-                        writer.writerow([epoch + 1, loss_int, accuracy])
+                        writer.writerow([epoch + 1, loss_int, val_loss, accuracy])
                 self.model.model.train(True)
                 logger.info("Reentering training mode...")
 
