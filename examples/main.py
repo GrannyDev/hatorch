@@ -16,7 +16,7 @@ def main():
 
     # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
     model = ResNet20(device, True, True)
-    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4)), QuantizeConfig(weight=LsqWeights(4)), QuantizeConfig(weight=LsqWeights(8)), QuantizeConfig(weight=LsqWeights(8)))
+    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
     quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9, weight_decay=0.0001)

@@ -65,7 +65,8 @@ class LsqWeightsQuantizer(torch.autograd.Function):
 class LsqWeights(BaseQuantizer):
     quantizer = LsqWeightsQuantizer
 
-    def __init__(self, bits: int):
+    def __init__(self, bits: int, device: torch.device):
+        super(LsqWeights, self).__init__(device)
         self.bits = bits
 
     def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor):
@@ -76,7 +77,7 @@ class LsqWeights(BaseQuantizer):
             (2 * weights.abs().mean() / math.sqrt(qp))
             .clone()
             .detach()
-            .to(device="cuda", dtype=weights.dtype)
+            .to(device=self.device, dtype=weights.dtype)
         )
         return {"scale": scale, "qn": qn, "qp": qp, "g": g}
 

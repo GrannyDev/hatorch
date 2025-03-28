@@ -82,7 +82,8 @@ class LsqWeightsRscmQuantizer(torch.autograd.Function):
 class LsqWeightsRscm(BaseQuantizer):
     quantizer = LsqWeightsRscmQuantizer
 
-    def __init__(self, targets: torch.Tensor):
+    def __init__(self, targets: torch.Tensor, device: torch.device):
+        super(LsqWeightsRscm, self).__init__(device)
         self.targets = targets
 
     def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor):
@@ -93,7 +94,7 @@ class LsqWeightsRscm(BaseQuantizer):
             (2 * weights.abs().mean() / math.sqrt(qp))
             .clone()
             .detach()
-            .to(device="cuda", dtype=weights.dtype)
+            .to(device=self.device, dtype=weights.dtype)
         )
         return {"scale": scale, "targets": self.targets, "qn": qn, "qp": qp, "g": g}
 

@@ -6,6 +6,9 @@ __all__ = ["BaseQuantizer"]
 
 
 class BaseQuantizer(ABC):
+    def __init__(self, device: torch.device):
+        self.device = device
+
     @property
     @abstractmethod
     def quantizer(self) -> torch.autograd.Function:

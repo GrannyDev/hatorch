@@ -66,8 +66,8 @@ def test_layer_replacement(cls):
     get_layers(model_instance.model, layers_to_quantize)
     nblayers_to_quantize = len(layers_to_quantize)
 
-    quantizer = ModelQuantizer(model_instance, QuantizeConfig(weight=LsqWeights(2)), QuantizeConfig(weight=LsqWeights(4)),
-                               QuantizeConfig(weight=LsqWeights(6)), QuantizeConfig(weight=LsqWeights(8)))
+    quantizer = ModelQuantizer(model_instance, QuantizeConfig(weight=LsqWeights(2, torch.device(test_device))), QuantizeConfig(weight=LsqWeights(4, torch.device(test_device))),
+                               QuantizeConfig(weight=LsqWeights(6, torch.device(test_device))), QuantizeConfig(weight=LsqWeights(8, torch.device(test_device))))
     quantizer.quantize_model()
 
     quantized_layers = []
