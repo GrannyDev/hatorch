@@ -1,14 +1,18 @@
-stages:          # List of stages for jobs and their order of execution
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == 'merge_request_event' && $CI_MERGE_REQUEST_TITLE =~ /^(\[Draft\]|\(Draft\)|Draft:)/
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+stages:
   - build
 
 build-job:
-  stage: build   # Set this job to run in the `build` stage
+  stage: build
   tags:
     - ci.inria.fr
     - medium
   image: nixos/nix
   script:
     - nix --extra-experimental-features "nix-command flakes" build .#hatorch-no-cuda
-  only:    
-    refs:
-      - main

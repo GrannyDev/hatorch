@@ -24,6 +24,9 @@ You need:
 This project uses nix flake:
 - to enter the development shell, type `nix develop`. 
 - to enter a shell with HATorch built and available in a python environment, type `nix develop .\#runShell`. 
+- to build and test with CUDA: `nix build`
+- to build and test without CUDA: `nix build .#hatorch-no-cuda`
+
 
 ### Usage
 See `examples/`
