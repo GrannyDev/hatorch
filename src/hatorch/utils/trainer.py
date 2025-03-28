@@ -3,6 +3,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 from .logger import logger
+import csv
 
 from hatorch.models import Model
 
@@ -53,7 +54,7 @@ class Trainer:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
-    def eval(self, valid_loader):
+    def eval(self, valid_loader) -> str:
         logger.info(f"Entering evaluation mode...")
         correct = 0
         total = 0
@@ -67,6 +68,7 @@ class Trainer:
                 correct += (predicted == labs).sum().item()
 
         print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
+        return f"{100 * correct / total:.2f}"
 
     def save(self, path):
         state_dict = {
@@ -96,11 +98,19 @@ class Trainer:
         self.epoch = checkpoint['epoch'] + 1
         logger.info(f"Resuming from epoch {self.epoch}")
 
-    def train(self, train_loader, valid_loader, epochs, update_freq=200, valid_freq=0):
+    def train(self, train_loader, valid_loader, epochs, update_freq=200, valid_freq=0, do_file_logging=False):
         logger.info(f"Entering training mode... for {epochs} epochs")
         loss_int = None
         self.model.model.train(True)
         epochs = self.epoch + epochs
+        log_file_name = "log.csv"
+
+        if do_file_logging:
+            logger.info(f"Creating file {log_file_name}")
+            with open(log_file_name, "w", newline='') as file:
+                logger.info(f"File {log_file_name} already exists. Overwriting it.")
+                writer = csv.writer(file)
+                writer.writerow(["Epoch", "Loss", "Accuracy"])
 
         for epoch in range(self.epoch, epochs):
             self.epoch = epoch
@@ -125,7 +135,11 @@ class Trainer:
                 self.save(self.saving_uri)
 
             if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
-                self.eval(valid_loader)
+                accuracy = self.eval(valid_loader)
+                if do_file_logging:
+                    with open(log_file_name, "a") as file:
+                        writer = csv.writer(file)
+                        writer.writerow([epoch + 1, loss_int, accuracy])
                 self.model.model.train(True)
                 logger.info("Reentering training mode...")
 

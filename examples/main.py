@@ -26,7 +26,7 @@ def main():
     trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
-    trainer.train(train_loader, valid_loader, 10)
+    trainer.train(train_loader, valid_loader, 10, do_file_logging=True, valid_freq=1, update_freq=100)
 
 if __name__ == "__main__":
     main()
