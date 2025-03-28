@@ -6,6 +6,8 @@ import torch
 import os
 
 import hatorch.models
+from hatorch.quantizers import LsqWeights
+from hatorch.utils import ModelQuantizer, QuantizeConfig, QuantizedLinear, QuantizedConv2d
 
 test_device = "cpu"
 
@@ -48,3 +50,41 @@ def test_custom_weights():
     custom = hatorch.models.Squeezenet(torch.device(test_device), False, path)
     compare_models(scratch, custom)
 
+
+@pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
+def test_layer_replacement(cls):
+    model_instance = cls(torch.device(test_device))
+
+    def get_layers(model, layers_to_quantize):
+        for name, child in model.named_children():
+            get_layers(child, layers_to_quantize)
+
+            if isinstance(child, torch.nn.Linear) or isinstance(child, torch.nn.Conv2d):
+                layers_to_quantize.append(child)
+
+    layers_to_quantize = []
+    get_layers(model_instance.model, layers_to_quantize)
+    nblayers_to_quantize = len(layers_to_quantize)
+
+    quantizer = ModelQuantizer(model_instance, QuantizeConfig(weight=LsqWeights(2)), QuantizeConfig(weight=LsqWeights(4)),
+                               QuantizeConfig(weight=LsqWeights(6)), QuantizeConfig(weight=LsqWeights(8)))
+    quantizer.quantize_model()
+
+    quantized_layers = []
+    get_layers(model_instance.model, quantized_layers)
+
+    assert len(quantized_layers) == nblayers_to_quantize
+
+    depth = 0
+    for layer in quantized_layers:
+        assert isinstance(layer, QuantizedLinear) or isinstance(layer, QuantizedConv2d)
+        if depth == 0:
+            assert layer.quant_weights_params["qn"] == -32
+        elif depth == len(quantized_layers) - 1:
+            assert layer.quant_weights_params["qn"] == -128
+        else:
+            if isinstance(layer, QuantizedLinear):
+                assert layer.quant_weights_params["qn"] == -2
+            else:
+                assert layer.quant_weights_params["qn"] == -8
+        depth += 1
