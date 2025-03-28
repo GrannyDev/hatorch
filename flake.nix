@@ -2,7 +2,7 @@
   description = "Flake for python package HATorch";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-24.11";
 
     pyproject-nix = {
       url = "github:pyproject-nix/pyproject.nix";
@@ -12,8 +12,7 @@
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs =
-    { nixpkgs, pyproject-nix, flake-utils, ... }:
+  outputs = { nixpkgs, pyproject-nix, flake-utils, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         project = pyproject-nix.lib.project.loadPyproject {
@@ -22,98 +21,62 @@
           projectRoot = ./.;
         };
 
-        pkgs = import nixpkgs {
-          inherit system;
-          config.cudaSupport = true;
-          # Unfree for CUDA
-          config.allowUnfree = true;
-        };
-
         pkgs-no-cuda = import nixpkgs {
           inherit system;
           config.cudaSupport = false;
         };
-
-        # We are using the default nixpkgs Python3 interpreter & package set.
-        #
-        # This means that you are purposefully ignoring:
-        # - Version bounds
-        # - Dependency sources (meaning local path dependencies won't resolve to the local path)
-        #
-        # To use packages from local sources see "Overriding Python packages" in the nixpkgs manual:
-        # https://nixos.org/manual/nixpkgs/stable/#reference
-        #
-        # Or use an overlay generator such as uv2nix:
-        # https://github.com/pyproject-nix/uv2nix
-        python = pkgs.python3.override {
-          self = python;
-          packageOverrides = pyfinal: pyprev: {
-            pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
-          };
+        pkgs-cuda = import nixpkgs {
+          inherit system;
+          config.cudaSupport = true;
+          config.allowUnfree = true; # Unfree cause of CUDA
         };
         python-no-cuda = pkgs-no-cuda.python3.override {
-          self = python;
+          # self = python;
           packageOverrides = pyfinal: pyprev: {
             pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
           };
         };
-      in
-      {
+        python-cuda = pkgs-cuda.python3.override {
+          # self = python;
+          packageOverrides = pyfinal: pyprev: {
+            pytorchcv = pyfinal.callPackage ./pytorchcv.nix { };
+          };
+        };
+        arg = project.renderers.withPackages {
+          python = python-cuda;
+          extras = [ "test" ];
+        };
+        pythonEnv = python-cuda.withPackages arg;
+        attrs = project.renderers.buildPythonPackage {
+          python = python-cuda;
+          extrasAttrMappings = { test = "nativeCheckInputs"; };
+        };
+        hatorch = python-cuda.pkgs.buildPythonPackage (attrs // {
+          doCheck = true;
+          checkPhase = "pytest";
+        });
+
+      in {
         # Create a development shell containing dependencies from `pyproject.toml`
-        devShells.default =
-          let
-            # Returns a function that can be passed to `python.withPackages`
-            arg = project.renderers.withPackages { 
-              inherit python;
-              extras = [ "test" ];  
-            };
-
-            # Returns a wrapped environment (virtualenv like) with all our packages
-            pythonEnv = python.withPackages arg;
-
-          in
-          # Create a devShell like normal.
-          pkgs.mkShell { packages = [ pythonEnv ]; };
+        devShells.default = pkgs-cuda.mkShell {
+          packages = [ pythonEnv python-cuda.pkgs.matplotlib ];
+        };
 
         # Build our package using `buildPythonPackage
-        packages.default =
-          let
-            # Returns an attribute set that can be passed to `buildPythonPackage`.
-            attrs = project.renderers.buildPythonPackage { 
-              inherit python;
-              extrasAttrMappings = { test = "nativeCheckInputs"; };
-            };
-          in
-          # Pass attributes to buildPythonPackage.
-          # Here is a good spot to add on any missing or custom attributes.
-          python.pkgs.buildPythonPackage (attrs // { 
-            doCheck = true;
-            checkPhase = ''pytest'';
-          });
+        packages.default = hatorch;
 
-        # NO CUDA version
-        packages."hatorch-no-cuda" = 
-          let
-            # Returns an attribute set that can be passed to `buildPythonPackage`.
-            attrs = project.renderers.buildPythonPackage { 
-              python = python-no-cuda;
-              extrasAttrMappings = { test = "nativeCheckInputs"; };
-            };
-          in
-          # Pass attributes to buildPythonPackage.
-          # Here is a good spot to add on any missing or custom attributes.
-          python-no-cuda.pkgs.buildPythonPackage (attrs // { 
-            doCheck = true;
-            checkPhase = ''pytest'';
-          });
+        packages."hatorch-no-cuda" = let
+          attrs = project.renderers.buildPythonPackage {
+            python = python-no-cuda;
+            extrasAttrMappings = { test = "nativeCheckInputs"; };
+          };
+        in python-no-cuda.pkgs.buildPythonPackage (attrs // {
+          doCheck = true;
+          checkPhase = "pytest";
+        });
 
-        packages.runShell = 
-          let
-            arg = project.renderers.withPackages { inherit python; };
-            pythonEnv = python.withPackages arg;
-            attrs = project.renderers.buildPythonPackage { inherit python; };
-            hatorch = python.pkgs.buildPythonPackage (attrs);
-          in
-          pkgs.mkShell { packages = [ pythonEnv hatorch python.pkgs.matplotlib ]; };
+        packages.runShell = pkgs-cuda.mkShell {
+          packages = [ pythonEnv hatorch python-cuda.pkgs.matplotlib ];
+        };
       });
 }
