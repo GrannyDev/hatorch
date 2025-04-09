@@ -10,3 +10,4 @@ from .resnet50 import ResNet50
 from .resnet101 import ResNet101
 from .resnet152 import ResNet152
 from .resnet20 import ResNet20
+from .resnet56 import ResNet56

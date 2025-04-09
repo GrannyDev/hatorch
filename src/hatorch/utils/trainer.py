@@ -106,7 +106,7 @@ class Trainer:
         loss_int = None
         self.model.model.train(True)
         epochs = self.epoch + epochs
-        log_file_name = "log_rscm_loss.csv"
+        log_file_name = "log_int4_cosine_90.csv"
 
         if do_file_logging:
             logger.info(f"Creating file {log_file_name}")
@@ -116,6 +116,7 @@ class Trainer:
                 writer.writerow(["Epoch", "Training_loss", "Validation_loss", "Accuracy"])
 
         for epoch in range(self.epoch, epochs):
+            logger.info(f"Learning rate: {self.optimizer.param_groups[0]['lr']}")
             self.epoch = epoch
             progress_bar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int}")
             for i, (images, labels) in enumerate(progress_bar):

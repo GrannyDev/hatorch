@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 import csv
 
 # Read data from CSV file
-file_path = "log_rscm_loss.csv"
+file_path = "log_int4_cosine_90.csv"
 
 # Initialize lists
 epochs = []

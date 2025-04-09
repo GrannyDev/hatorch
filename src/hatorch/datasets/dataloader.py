@@ -7,9 +7,10 @@ import torchvision
 from torch.utils.data.sampler import SubsetRandomSampler
 
 class DataLoader(ABC):
-    def __init__(self, batch_size: int, image_size: Tuple[int, int] | None = None):
+    def __init__(self, batch_size: int, image_size: Tuple[int, int] | None = None, padding: int = 0):
         self.batch_size = batch_size
         self.image_size = image_size
+        self.padding = padding
 
     @abstractmethod
     def get_transforms(self) -> [torchvision.transforms.Compose, torchvision.transforms.Compose]:

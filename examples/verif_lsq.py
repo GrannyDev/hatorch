@@ -28,13 +28,13 @@ for i in range(1000):
     weight = Variable(torch.Tensor([(i * 0.01) - 5]), requires_grad=True)
     alpha = torch.ones(1, requires_grad=True)
     ws.append(weight.data[0])
-    w_q = LsqWeightsRscmQuantizer.apply(weight, alpha, targets, Qn, Qp, g)
+    w_q = LsqWeightsQuantizer.apply(weight, alpha, Qn, Qp, g)
     wqs.append(w_q.data[0])
     w_q.backward(retain_graph=True)
     alpha_grads.append(alpha.grad)
 
-with open('quantizers/alpha_grad_rscmlsq.pkl', 'wb') as output:
-     pickle.dump(alpha_grads, output)
+# with open('quantizers/alpha_grad_rscmlsq.pkl', 'wb') as output:
+#      pickle.dump(alpha_grads, output)
 
 
 plt.subplot(2, 1, 1)
