@@ -106,7 +106,7 @@ class Trainer:
         loss_int = None
         self.model.model.train(True)
         epochs = self.epoch + epochs
-        log_file_name = "log_int4_cosine_90.csv"
+        log_file_name = "testing.csv"
 
         if do_file_logging:
             logger.info(f"Creating file {log_file_name}")
