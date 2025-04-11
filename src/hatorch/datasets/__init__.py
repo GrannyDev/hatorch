@@ -3,3 +3,5 @@ from .cifar100 import CIFAR100
 from .imagenet import ImageNet
 from .dataloader import DataLoader
 from .imagenet import ImageNet
+from .mnist import MNIST
+
