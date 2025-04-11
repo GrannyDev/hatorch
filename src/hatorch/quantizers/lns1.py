@@ -7,7 +7,7 @@ import math
 from .basequantizer import BaseQuantizer
 
 
-__all__ = ["LNS1"]
+__all__ = ["LNS1", "lns1_zero_emulation"]
 
 class LNS1Quantizer(torch.autograd.Function):
     @staticmethod
@@ -17,6 +17,7 @@ class LNS1Quantizer(torch.autograd.Function):
         ulp_ufix: float,
         max_ufix: float,
         min_ufix: float,
+        lns_zero: float,
     ) -> Tensor:
         r"""
         The formula used is:
@@ -31,8 +32,10 @@ class LNS1Quantizer(torch.autograd.Function):
         # round log_input to ufix
         lx = ulp_ufix * torch.round(log_input / ulp_ufix)
 
+        mask = (lns_zero < clamp_input)
+
         # b^(-log_input)
-        return torch.pow(base, -lx) * torch.where(input < 0, -1, 1)
+        return torch.pow(base, -lx) * torch.sgn(input) * mask
 
     @staticmethod
     def setup_context(
@@ -76,13 +79,14 @@ class LNS1(BaseQuantizer):
         ulp_ufix = math.pow(2.0, self.lsb)
         max_ufix = math.pow(2.0, self.msb + 1) - ulp_ufix
         min_ufix = 0
-        _lns_zero = math.pow(self.base, -max_ufix)
+        lns_zero = math.pow(self.base, -max_ufix)
 
         return {
             "base": self.base,
             "ulp_ufix": ulp_ufix,
             "max_ufix": max_ufix,
             "min_ufix": min_ufix,
+            "lns_zero": lns_zero,
         }
 
     def learnable_params(self) -> dict:
@@ -91,4 +95,12 @@ class LNS1(BaseQuantizer):
             "ulp_ufix": False,
             "max_ufix": False,
             "min_ufix": False,
+            "lns_zero": False,
         }
+
+def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> LNS1:
+    # k = 2**(msb - lsb + 1) + 1
+    left_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**lsb_lns))
+    right_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**(lsb_lns+1)))
+    mid_b = (left_b + right_b)/2
+    return LNS1(mid_b, 1, lsb_lns, device)

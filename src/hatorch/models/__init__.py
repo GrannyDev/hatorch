@@ -1,9 +1,17 @@
-from .alexnet import AlexNet
-from .resnet18 import ResNet18
-from .lenet import Lenet
-from .squeezenet import Squeezenet
 from .model import Model
+
+from .alexnet import AlexNet
+
+from .lenet import Lenet
+
+from .googlenet import GoogLeNet
+
+from .squeezenet import Squeezenet
+
 from .mobilenet import MobileNet
+
+# ResNet
+from .resnet18 import ResNet18
 from .resnet20 import ResNet20
 from .resnet34 import ResNet34
 from .resnet50 import ResNet50

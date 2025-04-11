@@ -20,3 +20,5 @@ checkpoints/
 
 # Build
 dist/
+
+*.pdf
