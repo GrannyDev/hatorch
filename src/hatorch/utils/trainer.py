@@ -54,9 +54,10 @@ class Trainer:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
-    def eval(self, valid_loader) -> (str, float):
-        logger.info(f"Entering evaluation mode...")
+    def eval(self, valid_loader) -> ((str, str), float):
+        logger.info("Entering evaluation mode...")
         correct = 0
+        top5_correct = 0
         total = 0
         val_loss = 0
         self.model.model.eval()
@@ -64,14 +65,28 @@ class Trainer:
             for i, (images, labels) in enumerate(tqdm(valid_loader, desc="Validation")):
                 inputs, labs = images.to(self.device), labels.to(self.device)
                 outputs = self.model.model(inputs)
-                _, predicted = torch.max(outputs, 1)
-                total += labels.size(0)
+
+                # Top-1
+                _, predicted = torch.max(outputs, dim=1)
                 correct += (predicted == labs).sum().item()
+
+                # Top-5
+                # outputs.topk(k=5) returns a tuple (values, indices)
+                _, top5_pred = outputs.topk(k=5, dim=1, largest=True, sorted=True)
+                # Check if the correct label is among the top 5 predictions for each sample
+                top5_correct += (top5_pred.eq(labs.view(-1, 1).expand_as(top5_pred)).sum(dim=1) > 0).sum().item()
+
+                total += labels.size(0)
                 val_loss += self.criterion(outputs, labs).item() * labels.size(0)
 
+        acc = 100 * correct / total
+        top5_acc = 100 * top5_correct / total
         val_loss /= len(valid_loader.dataset)
-        print(f"Accuracy of the network on test images: {100 * correct / total:.2f} %")
-        return f"{100 * correct / total:.2f}", val_loss
+
+        print(f"Accuracy of the network on test images: {acc:.2f} %")
+        print(f"Top-5 Accuracy of the network on test images: {top5_acc:.2f} %")
+        # Return a tuple with top1 and top5 accuracies as strings, and the loss
+        return f"{acc:.2f}", f"{top5_acc:.2f}", val_loss
 
     def save(self, path):
         state_dict = {
@@ -139,11 +154,11 @@ class Trainer:
                 self.save(self.saving_uri)
 
             if valid_freq != 0 and (epoch + 1) % valid_freq == 0:
-                accuracy, val_loss = self.eval(valid_loader)
+                accuracy, top_5, val_loss = self.eval(valid_loader)
                 if do_file_logging:
                     with open(log_file_name, "a") as file:
                         writer = csv.writer(file)
-                        writer.writerow([epoch + 1, loss_int, val_loss, accuracy])
+                        writer.writerow([epoch + 1, loss_int, val_loss, accuracy, top_5])
                 self.model.model.train(True)
                 logger.info("Reentering training mode...")
 

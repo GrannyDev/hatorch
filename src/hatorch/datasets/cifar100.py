@@ -11,8 +11,7 @@ class CIFAR100(DataLoader):
 
         normalize = transforms.Normalize(mean=[0.5071, 0.4867, 0.4408], std=[0.2675, 0.2565, 0.2761])
         train_transform = transforms.Compose([
-            transforms.RandomCrop(self.image_size, padding=self.padding, padding_mode='reflect'),
-            transforms.RandomHorizontalFlip(),
+            transforms.Resize(self.image_size),
             transforms.ToTensor(),
             normalize,
         ])

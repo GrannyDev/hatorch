@@ -14,15 +14,15 @@ def main():
 
     # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
     model = ResNet56(device, True, True)
-    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
-    quantizer.quantize_model()
+    # quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
+    # quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01)
-    scheduler = CosineAnnealingLR(optimizer, 90)
-    trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler)
+    scheduler = CosineAnnealingLR(optimizer, 0)
+    trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, None, scheduler)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
-    trainer.train(train_loader, valid_loader, 90, do_file_logging=True, valid_freq=1, update_freq=100)
+    trainer.train(train_loader, valid_loader, 0, do_file_logging=True, valid_freq=1, update_freq=100)
 
 if __name__ == "__main__":
     main()
