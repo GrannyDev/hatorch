@@ -5,9 +5,18 @@ import torch.nn.functional as F
 import math
 from torch.autograd import Variable
 import matplotlib.pyplot as plt
+import matplotlib
 
 from hatorch.quantizers.weights.lsqweigths import LsqWeightsQuantizer
 from hatorch.quantizers.weights.lsqweigthsrscm import LsqWeightsRscmQuantizer
+
+matplotlib.use("pgf")
+matplotlib.rcParams.update({
+    "pgf.texsystem": "pdflatex",
+    'font.family': 'serif',
+    'text.usetex': True,
+    'pgf.rcfonts': False,
+})
 
 ####################################################################################################
 # Stolen from hustzxd's github : https://github.com/hustzxd/LSQuantization/blob/master/STE_LSQ.ipynb
@@ -58,18 +67,18 @@ for i in range(4100):
 plt.subplot(2, 1, 1)
 plt.plot(ws, wqs_int4, label='INT4', color='#5e81ac', alpha=0.8)
 plt.plot(ws, wqs_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
-plt.title('LSQ quantizer for INT4 and the RSCM in Fig. 6')
-plt.ylabel('v̂')
+plt.title('LSQ quantizer for INT4 and the RSCM in Fig. 6', fontsize=15)
+plt.ylabel('vhat', fontsize=15)
 plt.legend()
 
 # Plot gradient comparison
 plt.subplot(2, 1, 2)
 plt.plot(ws, alpha_grads_int4, label='INT4', color='#5e81ac', alpha=0.8)
 plt.plot(ws, alpha_grads_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
-plt.xlabel('v')
-plt.ylabel('∂v̂/∂s')
+plt.xlabel('v', fontsize=15)
+plt.ylabel('dvhat/ds', fontsize=15)
 plt.legend()
 
 plt.tight_layout()
-plt.savefig("lsq_comparison.pdf", format='pdf')
-plt.show()
+plt.savefig("lsq_comparison.pgf", format='pgf')
+#plt.show()

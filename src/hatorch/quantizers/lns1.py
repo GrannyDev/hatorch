@@ -40,7 +40,7 @@ class LNS1Quantizer(torch.autograd.Function):
     @staticmethod
     def setup_context(
         ctx: Any,
-        inputs: Tuple[Tensor, float, float, float, float],
+        inputs: Tuple[Tensor, float, float, float, float, float],
         output: Any,
     ) -> None:
         pass
@@ -51,17 +51,18 @@ class LNS1Quantizer(torch.autograd.Function):
         r"""Define the formula for differentiating the `LNS1Quantizer` with backward mode automatic differentiation.
 
         The computed gradients are:
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial x) = 1 (STE)
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial base) = None
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial ulp_ufix) = None
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial max_ufix) = None
-        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix))/(partial min_ufix) = None
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial x) = 1 (STE)
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial base) = None
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial ulp_ufix) = None
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial max_ufix) = None
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial min_ufix) = None
+        - (partial Q(x, base, ulp_ufix, max_ufix, min_ufix, lns_zero))/(partial lns_zero) = None
         """
         grad_input = None
         if ctx.needs_input_grad[0]:  # input
             grad_input = grad_output * 1  # STE
 
-        return grad_input, None, None, None, None
+        return grad_input, None, None, None, None, None
 
 
 class LNS1(BaseQuantizer):
