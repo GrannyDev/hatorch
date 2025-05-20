@@ -2,7 +2,7 @@
   description = "Flake for python package HATorch";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
     pyproject-nix = {
       url = "github:pyproject-nix/pyproject.nix";
