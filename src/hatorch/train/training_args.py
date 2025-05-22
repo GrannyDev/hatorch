@@ -101,10 +101,10 @@ class TrainingArguments:
     seed: int = 42
     full_determinism: bool = False
     num_epochs: int = 50
-    save_strategy: SaveStrategy = SaveStrategy.EPOCH
+    save_strategy: SaveStrategy = SaveStrategy.BEST
     save_steps: int = 500
     amp: bool = False
-    eval_strategy: EvaluationStrategy = EvaluationStrategy.NO
+    eval_strategy: EvaluationStrategy = EvaluationStrategy.EPOCH
     eval_on_start: bool = False
     eval_steps: int = 100
     per_device_train_batch_size: int = 8

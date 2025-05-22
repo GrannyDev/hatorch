@@ -113,7 +113,7 @@ class Trainer:
 
         if args.eval_on_start and args.do_eval:
             avg_vloss = self.evaluate()
-            eval_logging += [[global_step, avg_vloss]]
+            eval_logging += [[0, avg_vloss]]
 
         self.model.model.train(True)
         for epoch in range(args.num_epochs):
@@ -181,6 +181,20 @@ class Trainer:
             # Epoch-level checkpoint saving
             if args.save_strategy == SaveStrategy.EPOCH:
                 self.save_checkpoint(epoch + 1)
+            elif args.save_strategy == SaveStrategy.BEST:
+                if not (
+                    args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
+                ):
+                    avg_vloss = self.evaluate()
+                    eval_logging += [[epoch + 1, avg_vloss]]
+                    self.model.model.train(True)
+
+                if avg_vloss < best_vloss:
+                    self.save_checkpoint(epoch + 1)
+                    best_vloss = avg_vloss
+
+        # Finish training
+        self.model.model.train(False)
 
         # Final evaluation
         if args.do_eval:

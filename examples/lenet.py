@@ -23,9 +23,7 @@ def main():
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
     args = TrainingArguments(
-        num_epochs=2,
-        logging_strategy=LoggingStrategy.EPOCH,
-        save_strategy=SaveStrategy.EPOCH,
+        num_epochs=20,
     )
     trainer = Trainer(
         model,
