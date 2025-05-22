@@ -9,6 +9,8 @@ from .training_args import TrainingArguments
 from .utils import *
 
 import json
+import csv
+import datetime
 from typing import Callable, Optional
 from tqdm import tqdm
 
@@ -17,6 +19,10 @@ class Trainer:
     """
     A "step" (also called "training step" or "optimization step") is a single forward pass + backward pass through the model.
     """
+
+    TRAIN_ARGS_FILENAME = "training_args.json"
+    EVAL_LOG_FILENAME = "eval_log.csv"
+    TRAIN_LOG_FILENAME = "train_log.csv"
 
     def __init__(
         self,
@@ -44,21 +50,46 @@ class Trainer:
         # self.compute_metrics = compute_metrics
         self.lr_scheduler = lr_scheduler
 
+        # Output dir
+        if self.args.output_dir is None:
+            model_name = self.model.name
+            current_time = datetime.datetime.now()
+            # Format current time to HH:MM_DD-MM-YYYY
+            current_time_str = current_time.strftime("%H:%M_%d-%m-%y")
+            self.args.output_dir = f"{model_name}_{current_time_str}"
+
         # Seed
         if self.args.full_determinism:
             enable_full_determinism(self.args.seed)
         else:
             set_seed(self.args.seed)
 
+    def prepare_output_dir(self):
+        if os.path.exists(self.args.output_dir):
+            logger.warn(f"Output directory {self.args.output_dir} already exists")
+            # TODO: Handle overwrite logic
+        else:
+            logger.info(f"Creating output directory {self.args.output_dir}")
+            os.makedirs(self.args.output_dir, exist_ok=False)
+
     def save_training_args(self):
-        train_args_filename = "training_args.json"
-        # Save training args
         training_args_save_path = os.path.join(
-            self.args.output_dir, train_args_filename
+            self.args.output_dir, self.TRAIN_ARGS_FILENAME
         )
         args_dict = dataclass_to_dict_with_enum(self.args)
         with open(training_args_save_path, "w") as f:
             json.dump(args_dict, f, indent=4)
+
+    def save_logging(self, filename, logs):
+        # Save logging
+        logs_save_path = os.path.join(self.args.output_dir, filename)
+        with open(logs_save_path, "w") as f:
+            writer = csv.writer(f)
+            writer.writerow(["n", "loss"])
+            for item in logs:
+                n = f"{item[0]}"
+                loss = f"{item[1]:.4f}"
+                writer.writerow([n, loss])
 
     def train(
         self,
@@ -67,31 +98,29 @@ class Trainer:
     ):
         args = self.args
 
-        # Prepare output_dir
-        if os.path.exists(args.output_dir):
-            logger.warn(f"Output directory {args.output_dir} already exists")
-            # TODO: Handle overwrite logic
-        else:
-            logger.info(f"Creating output directory {args.output_dir}")
-            os.makedirs(args.output_dir, exist_ok=False)
-
+        self.prepare_output_dir()
         self.save_training_args()
 
         global_step = 0
+        best_vloss = 1_000_000.0
+
+        # TODO: use SummaryWriter() (tensorboard)
+        # TODO: Only saving loss (tensorboard)
+        eval_logging = []
+        train_logging = []
 
         # TODO: Save optimzer, lr_scheduler from Trainer
 
         if args.eval_on_start and args.do_eval:
-            # TODO: evaluate
-            # TODO: log ?
-            pass
+            avg_vloss = self.evaluate()
+            eval_logging += [[global_step, avg_vloss]]
 
         self.model.model.train(True)
         for epoch in range(args.num_epochs):
             epoch_loss = 0.0
             progress_bar = tqdm(
                 self.train_loader,
-                desc=f"Epoch {epoch + 1}/{args.num_epochs}",
+                desc=f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss 0.0000",
             )
 
             for step, (images, labels) in enumerate(progress_bar):
@@ -109,54 +138,60 @@ class Trainer:
                 epoch_loss += step_loss
                 global_step += 1
 
-                # Logging
-                if (
-                    args.logging_strategy.value == "steps"
-                    and global_step % args.logging_steps == 0
-                ):
-                    logger.info(f"Step {global_step}: loss = {step_loss:.4f}")
-
-                # Evaluation
-                if (
-                    args.eval_strategy.value == "steps"
-                    and global_step % args.eval_steps == 0
-                ):
-                    self.evaluate(step=global_step)
-
-                # Checkpoint Saving
-                if (
-                    args.save_strategy.value == "steps"
-                    and global_step % args.save_steps == 0
-                ):
-                    self.save_checkpoint(global_step)
-
                 # TQDM Description
                 if global_step % args.tqdm_steps == 0:
                     progress_bar.set_description(
                         f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
                     )
 
-            # Epoch-level logging
-            if args.logging_strategy.value == "epoch":
-                avg_epoch_loss = epoch_loss / len(self.train_loader)
-                logger.info(
-                    f"Epoch {epoch + 1} completed. Average Loss: {avg_epoch_loss:.4f}"
-                )
+                # Evaluation (steps)
+                if (
+                    args.eval_strategy == EvaluationStrategy.STEPS
+                    and global_step % args.eval_steps == 0
+                ):
+                    avg_vloss = self.evaluate()
+                    eval_logging += [[global_step, avg_vloss]]
+                    self.model.model.train(True)
 
-            # Epoch-level evaluation
-            if args.eval_strategy.value == "epoch" and args.do_eval:
-                self.evaluate(step=global_step)
+                # Checkpoint Saving (steps)
+                if (
+                    args.save_strategy == SaveStrategy.STEPS
+                    and global_step % args.save_steps == 0
+                ):
+                    self.save_checkpoint(global_step)
+
+                # Logging (steps)
+                if (
+                    args.logging_strategy == LoggingStrategy.STEPS
+                    and global_step % args.logging_steps == 0
+                ):
+                    train_logging += [[global_step, step_loss]]
+
+            # Epoch-level logging (epoch)
+            if args.logging_strategy == LoggingStrategy.EPOCH:
+                avg_epoch_loss = epoch_loss / len(self.train_loader)
+                train_logging += [[epoch + 1, avg_epoch_loss]]
+
+            # Epoch-level evaluation (epoch)
+            if args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval:
+                avg_vloss = self.evaluate()
+                eval_logging += [[epoch + 1, avg_vloss]]
+                self.model.model.train(True)
 
             # Epoch-level checkpoint saving
-            if args.save_strategy.value == "epoch":
-                self.save_checkpoint(global_step)
+            if args.save_strategy == SaveStrategy.EPOCH:
+                self.save_checkpoint(epoch + 1)
 
         # Final evaluation
         if args.do_eval:
-            self.evaluate(step=global_step)
+            avg_vloss = self.evaluate()
+            eval_logging += [[epoch + 1, avg_vloss]]
 
-    def evaluate(self, step=None):
-        logger.info(f"Running evaluation at step {step if step else 'final'}")
+        # Save logging
+        self.save_logging(self.TRAIN_LOG_FILENAME, train_logging)
+        self.save_logging(self.EVAL_LOG_FILENAME, eval_logging)
+
+    def evaluate(self):
         self.model.model.eval()
         total_loss = 0.0
         with torch.no_grad():
@@ -166,9 +201,9 @@ class Trainer:
                 loss = self.compute_loss_func(outputs, labs)
                 total_loss += loss.item()
 
-        avg_loss = total_loss / len(self.valid_loader)
-        logger.info(f"Eval loss: {avg_loss:.4f}")
-        self.model.model.train(True)
+        avg_vloss = total_loss / len(self.valid_loader)
+        logger.info(f"Eval loss: {avg_vloss:.4f}")
+        return avg_vloss
 
     def save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"

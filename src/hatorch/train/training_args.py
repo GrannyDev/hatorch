@@ -95,13 +95,13 @@ class TrainingArguments:
             Default is 100.
     """
 
-    output_dir: str = "tmp_trainer"
+    output_dir: Optional[str] = None
     do_train: bool = True
     do_eval: bool = True
     seed: int = 42
     full_determinism: bool = False
     num_epochs: int = 50
-    save_strategy: SaveStrategy = SaveStrategy.STEPS
+    save_strategy: SaveStrategy = SaveStrategy.EPOCH
     save_steps: int = 500
     amp: bool = False
     eval_strategy: EvaluationStrategy = EvaluationStrategy.NO

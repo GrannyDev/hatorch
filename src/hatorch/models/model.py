@@ -4,11 +4,8 @@ import torch
 from hatorch.utils import logger
 
 class Model(ABC):
-    @property
-    @abstractmethod
-    def name(self) -> str:
-        pass
-
+    name = "Model"
+    
     @property
     @abstractmethod
     def recommended_input_size(self) -> Tuple[int, int]:
