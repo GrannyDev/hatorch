@@ -216,12 +216,20 @@ class Trainer:
             eval_top5logging += [[epoch + 1, top5_acc]]
 
         # Save logging
-        self.save_logging(
-            self.TRAIN_LOSS_LOG_FILENAME, train_loss_logging, ["n", "loss"]
-        )
-        self.save_logging(self.EVAL_LOSS_LOG_FILENAME, eval_loss_logging, ["n", "loss"])
-        self.save_logging(self.EVAL_TOP1_LOG_FILENAME, eval_top1_logging, ["n", "top1"])
-        self.save_logging(self.EVAL_TOP5_LOG_FILENAME, eval_top5logging, ["n", "top5"])
+        # TODO: ugly
+        if not args.logging_strategy.NO:
+            self.save_logging(
+                self.TRAIN_LOSS_LOG_FILENAME, train_loss_logging, ["n", "loss"]
+            )
+            self.save_logging(
+                self.EVAL_LOSS_LOG_FILENAME, eval_loss_logging, ["n", "loss"]
+            )
+            self.save_logging(
+                self.EVAL_TOP1_LOG_FILENAME, eval_top1_logging, ["n", "top1"]
+            )
+            self.save_logging(
+                self.EVAL_TOP5_LOG_FILENAME, eval_top5logging, ["n", "top5"]
+            )
 
     def evaluate(self):
         self.model.model.eval()
