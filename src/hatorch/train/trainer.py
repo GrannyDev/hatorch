@@ -21,8 +21,10 @@ class Trainer:
     """
 
     TRAIN_ARGS_FILENAME = "training_args.json"
-    EVAL_LOG_FILENAME = "eval_log.csv"
-    TRAIN_LOG_FILENAME = "train_log.csv"
+    EVAL_LOSS_LOG_FILENAME = "eval_loss_log.csv"
+    EVAL_TOP1_LOG_FILENAME = "eval_top1_log.csv"
+    EVAL_TOP5_LOG_FILENAME = "eval_top5_log.csv"
+    TRAIN_LOSS_LOG_FILENAME = "train_loss_log.csv"
 
     def __init__(
         self,
@@ -33,7 +35,6 @@ class Trainer:
         optimizer: torch.optim.Optimizer,
         compute_loss_func: Optional[Callable],
         args: TrainingArguments = None,
-        # compute_metrics: Optional[Callable[[EvalPrediction], dict]] = None,
         lr_scheduler: torch.optim.lr_scheduler.LRScheduler = None,
     ):
         if args is None:
@@ -47,7 +48,6 @@ class Trainer:
         self.optimizer = optimizer
         self.compute_loss_func = compute_loss_func
         self.args = args
-        # self.compute_metrics = compute_metrics
         self.lr_scheduler = lr_scheduler
 
         # Output dir
@@ -80,13 +80,14 @@ class Trainer:
         with open(training_args_save_path, "w") as f:
             json.dump(args_dict, f, indent=4)
 
-    def save_logging(self, filename, logs):
+    def save_logging(self, filename, logs, header):
         # Save logging
         logs_save_path = os.path.join(self.args.output_dir, filename)
         with open(logs_save_path, "w") as f:
             writer = csv.writer(f)
-            writer.writerow(["n", "loss"])
+            writer.writerow(header)
             for item in logs:
+                row = []
                 n = f"{item[0]}"
                 loss = f"{item[1]:.4f}"
                 writer.writerow([n, loss])
@@ -105,15 +106,18 @@ class Trainer:
         best_vloss = 1_000_000.0
 
         # TODO: use SummaryWriter() (tensorboard)
-        # TODO: Only saving loss (tensorboard)
-        eval_logging = []
-        train_logging = []
+        eval_loss_logging = []
+        eval_top1_logging = []
+        eval_top5logging = []
+        train_loss_logging = []
 
         # TODO: Save optimzer, lr_scheduler from Trainer
 
         if args.eval_on_start and args.do_eval:
-            avg_vloss = self.evaluate()
-            eval_logging += [[0, avg_vloss]]
+            avg_vloss, top1_acc, top5_acc = self.evaluate()
+            eval_loss_logging += [[global_step, avg_vloss]]
+            eval_top1_logging += [[global_step, top1_acc]]
+            eval_top5logging += [[global_step, top5_acc]]
 
         self.model.model.train(True)
         for epoch in range(args.num_epochs):
@@ -144,13 +148,16 @@ class Trainer:
                         f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
                     )
 
+                # TODO: Refactor .STEPS below
                 # Evaluation (steps)
                 if (
                     args.eval_strategy == EvaluationStrategy.STEPS
                     and global_step % args.eval_steps == 0
                 ):
-                    avg_vloss = self.evaluate()
-                    eval_logging += [[global_step, avg_vloss]]
+                    avg_vloss, top1_acc, top5_acc = self.evaluate()
+                    eval_loss_logging += [[global_step, avg_vloss]]
+                    eval_top1_logging += [[global_step, top1_acc]]
+                    eval_top5logging += [[global_step, top5_acc]]
                     self.model.model.train(True)
 
                 # Checkpoint Saving (steps)
@@ -165,17 +172,20 @@ class Trainer:
                     args.logging_strategy == LoggingStrategy.STEPS
                     and global_step % args.logging_steps == 0
                 ):
-                    train_logging += [[global_step, step_loss]]
+                    train_loss_logging += [[global_step, step_loss]]
 
+            # TODO: Refactor .EPOCH below
             # Epoch-level logging (epoch)
             if args.logging_strategy == LoggingStrategy.EPOCH:
                 avg_epoch_loss = epoch_loss / len(self.train_loader)
-                train_logging += [[epoch + 1, avg_epoch_loss]]
+                train_loss_logging += [[epoch + 1, avg_epoch_loss]]
 
             # Epoch-level evaluation (epoch)
             if args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval:
-                avg_vloss = self.evaluate()
-                eval_logging += [[epoch + 1, avg_vloss]]
+                avg_vloss, top1_acc, top5_acc = self.evaluate()
+                eval_loss_logging += [[epoch + 1, avg_vloss]]
+                eval_top1_logging += [[epoch + 1, top1_acc]]
+                eval_top5logging += [[epoch + 1, top5_acc]]
                 self.model.model.train(True)
 
             # Epoch-level checkpoint saving
@@ -185,8 +195,10 @@ class Trainer:
                 if not (
                     args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
                 ):
-                    avg_vloss = self.evaluate()
-                    eval_logging += [[epoch + 1, avg_vloss]]
+                    avg_vloss, top1_acc, top5_acc = self.evaluate()
+                    eval_loss_logging += [[epoch + 1, avg_vloss]]
+                    eval_top1_logging += [[epoch + 1, top1_acc]]
+                    eval_top5logging += [[epoch + 1, top5_acc]]
                     self.model.model.train(True)
 
                 if avg_vloss < best_vloss:
@@ -198,26 +210,63 @@ class Trainer:
 
         # Final evaluation
         if args.do_eval:
-            avg_vloss = self.evaluate()
-            eval_logging += [[epoch + 1, avg_vloss]]
+            avg_vloss, top1_acc, top5_acc = self.evaluate()
+            eval_loss_logging += [[epoch + 1, avg_vloss]]
+            eval_top1_logging += [[epoch + 1, top1_acc]]
+            eval_top5logging += [[epoch + 1, top5_acc]]
 
         # Save logging
-        self.save_logging(self.TRAIN_LOG_FILENAME, train_logging)
-        self.save_logging(self.EVAL_LOG_FILENAME, eval_logging)
+        self.save_logging(
+            self.TRAIN_LOSS_LOG_FILENAME, train_loss_logging, ["n", "loss"]
+        )
+        self.save_logging(self.EVAL_LOSS_LOG_FILENAME, eval_loss_logging, ["n", "loss"])
+        self.save_logging(self.EVAL_TOP1_LOG_FILENAME, eval_top1_logging, ["n", "top1"])
+        self.save_logging(self.EVAL_TOP5_LOG_FILENAME, eval_top5logging, ["n", "top5"])
 
     def evaluate(self):
         self.model.model.eval()
         total_loss = 0.0
+        top1_correct = 0
+        top5_correct = 0
+        total = 0
         with torch.no_grad():
             for images, labels in self.valid_loader:
                 inputs, labs = images.to(self.device), labels.to(self.device)
                 outputs = self.model.model(inputs)
+
+                # Top-1
+                _, top1_prediction = torch.max(outputs, dim=1)
+                top1_correct += (top1_prediction == labs).sum().item()
+
+                # Top-5
+                # outputs.topk(k=5) returns a tuple (values, indices)
+                _, top5_prediction = outputs.topk(k=5, dim=1, largest=True, sorted=True)
+                # Check if the correct label is among the top 5 predictions for each sample
+                top5_correct += (
+                    (
+                        top5_prediction.eq(
+                            labs.view(-1, 1).expand_as(top5_prediction)
+                        ).sum(dim=1)
+                        > 0
+                    )
+                    .sum()
+                    .item()
+                )
+
+                # Loss
                 loss = self.compute_loss_func(outputs, labs)
                 total_loss += loss.item()
 
+                # Total
+                total += labels.size(0)
+
+        top1_accuracy = 100 * top1_correct / total
+        top5_accuracy = 100 * top5_correct / total
         avg_vloss = total_loss / len(self.valid_loader)
-        logger.info(f"Eval loss: {avg_vloss:.4f}")
-        return avg_vloss
+
+        logger.info(f"Top-1: {top1_accuracy:.2f}% | Top-5: {top5_accuracy:.2f}%")
+        # logger.info(f"Eval loss: {avg_vloss:.4f}")
+        return avg_vloss, top1_accuracy, top5_accuracy
 
     def save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"

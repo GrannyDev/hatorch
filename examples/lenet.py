@@ -22,9 +22,7 @@ def main():
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    args = TrainingArguments(
-        num_epochs=20,
-    )
+    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO)
     trainer = Trainer(
         model,
         device,
