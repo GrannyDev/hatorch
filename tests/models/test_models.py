@@ -7,9 +7,15 @@ import os
 
 import hatorch.models
 from hatorch.quantizers import LsqWeights
-from hatorch.utils import ModelQuantizer, QuantizeConfig, QuantizedLinear, QuantizedConv2d
+from hatorch.utils import (
+    ModelQuantizer,
+    QuantizeConfig,
+    QuantizedLinear,
+    QuantizedConv2d,
+)
 
 test_device = "cpu"
+
 
 def find_subclasses(base_class, package):
     subclasses = []
@@ -24,15 +30,18 @@ def find_subclasses(base_class, package):
 
     return subclasses
 
-def compare_models(model1 : hatorch.models.Model, model2 : hatorch.models.Model):
+
+def compare_models(model1: hatorch.models.Model, model2: hatorch.models.Model):
     for p1, p2 in zip(model1.model.parameters(), model2.model.parameters()):
         if p1.data.ne(p2.data).sum() > 0:
-            return True # Not all parameters are equal
-    assert False # All parameters are equal
+            return True  # Not all parameters are equal
+    assert False  # All parameters are equal
+
 
 @pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
 def test_init_models(cls):
-    cls(torch.device(test_device))
+    cls()
+
 
 # @pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
 # def test_pretrained_weights(cls):
@@ -42,18 +51,22 @@ def test_init_models(cls):
 #         instance_after_loading = cls(torch.device(test_device), pretrained=True)
 #         compare_models(instance_before_loading, instance_after_loading)
 
+
 def test_custom_weights():
     # Custom weights loading is applied at the model abstract class level
     # Thus testing only one model is enough
-    path = os.path.dirname(os.path.abspath(__file__)) + "/squeezenet_trained_cifar10.pth"
-    scratch = hatorch.models.Squeezenet(torch.device(test_device))
-    custom = hatorch.models.Squeezenet(torch.device(test_device), False, path)
+    path = (
+        os.path.dirname(os.path.abspath(__file__)) + "/squeezenet_trained_cifar10.pth"
+    )
+    scratch = hatorch.models.Squeezenet(False)
+    custom = hatorch.models.Squeezenet(False)
+    custom.load_custom_weights(path, test_device)
     compare_models(scratch, custom)
 
 
 @pytest.mark.parametrize("cls", find_subclasses(hatorch.models.Model, hatorch.models))
 def test_layer_replacement(cls):
-    model_instance = cls(torch.device(test_device))
+    model_instance = cls()
 
     def get_layers(model, layers_to_quantize):
         for name, child in model.named_children():
@@ -66,8 +79,13 @@ def test_layer_replacement(cls):
     get_layers(model_instance.model, layers_to_quantize)
     nblayers_to_quantize = len(layers_to_quantize)
 
-    quantizer = ModelQuantizer(model_instance, QuantizeConfig(weight=LsqWeights(2, torch.device(test_device))), QuantizeConfig(weight=LsqWeights(4, torch.device(test_device))),
-                               QuantizeConfig(weight=LsqWeights(6, torch.device(test_device))), QuantizeConfig(weight=LsqWeights(8, torch.device(test_device))))
+    quantizer = ModelQuantizer(
+        model_instance,
+        QuantizeConfig(weight=LsqWeights(2, torch.device(test_device))),
+        QuantizeConfig(weight=LsqWeights(4, torch.device(test_device))),
+        QuantizeConfig(weight=LsqWeights(6, torch.device(test_device))),
+        QuantizeConfig(weight=LsqWeights(8, torch.device(test_device))),
+    )
     quantizer.quantize_model()
 
     quantized_layers = []

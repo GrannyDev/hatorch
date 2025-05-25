@@ -14,8 +14,8 @@ from hatorch.train import (
 
 def main():
     device = get_device(True)
-    model = Lenet(device, False)
-    model.model = model.model.to(device)
+    model = Lenet(False)
+    model.to_device(device)
 
     dataset = MNIST(64)
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.001)
