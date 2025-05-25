@@ -14,24 +14,22 @@ from hatorch.train import (
 
 def main():
     device = "cuda"
-    
     model = Lenet()
-
+    model.to_device(device)
     dataset = MNIST(64)
-    # dataset = CIFAR100(32, (32, 32))
 
+    loss_fn = torch.nn.CrossEntropyLoss()
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.001)
-
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=True)
+    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=False)
     trainer = Trainer(
         model,
         device,
         train_loader,
         valid_loader,
         optimizer,
-        torch.nn.CrossEntropyLoss(),
+        loss_fn,
         args=args,
     )
     trainer.train()

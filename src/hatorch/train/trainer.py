@@ -123,9 +123,7 @@ class Trainer:
 
         if args.amp:
             logger.info("Using Automatic Mixed Precision")
-            scaler = torch.GradScaler()
-        else:
-            scaler = None
+        scaler = torch.GradScaler(device=self.device, enabled=args.amp)
 
         for epoch in range(args.num_epochs):
             epoch_loss = 0.0
@@ -139,17 +137,15 @@ class Trainer:
 
                 # Enables autocasting for the forward pass (model + loss)
                 with torch.autocast(device_type=self.device, enabled=args.amp):
+                    input = input.to(self.device)
+                    target = target.to(self.device)
                     output = self.model.model(input)
                     loss = self.compute_loss_func(output, target)
 
                 # Exits the context manager before backward()
-                if scaler is not None:
-                    scaler.scale(loss).backward()
-                    scaler.step(self.optimizer)
-                    scaler.update()
-                else:
-                    loss.backward()
-                    self.optimizer.step()
+                scaler.scale(loss).backward()
+                scaler.step(self.optimizer)
+                scaler.update()
 
                 if self.lr_scheduler:
                     self.lr_scheduler.step()
@@ -257,6 +253,8 @@ class Trainer:
             for input, target in self.valid_loader:
                 # Enables autocasting for the forward pass (model + loss)
                 with torch.autocast(device_type=self.device, enabled=self.args.amp):
+                    input = input.to(self.device)
+                    target = target.to(self.device)
                     output = self.model.model(input)
 
                 # Top-1
