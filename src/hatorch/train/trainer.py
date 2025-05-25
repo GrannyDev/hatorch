@@ -120,6 +120,13 @@ class Trainer:
             eval_top5logging += [[global_step, top5_acc]]
 
         self.model.model.train(True)
+
+        if args.amp:
+            logger.info("Using Automatic Mixed Precision")
+            scaler = torch.GradScaler()
+        else:
+            scaler = None
+
         for epoch in range(args.num_epochs):
             epoch_loss = 0.0
             progress_bar = tqdm(
@@ -127,14 +134,23 @@ class Trainer:
                 desc=f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss 0.0000",
             )
 
-            for step, (images, labels) in enumerate(progress_bar):
-                inputs, labs = images.to(self.device), labels.to(self.device)
-
+            for step, (input, target) in enumerate(progress_bar):
                 self.optimizer.zero_grad()
-                outputs = self.model.model(inputs)
-                loss = self.compute_loss_func(outputs, labs)
-                loss.backward()
-                self.optimizer.step()
+
+                # Enables autocasting for the forward pass (model + loss)
+                with torch.autocast(device_type=self.device, enabled=args.amp):
+                    output = self.model.model(input)
+                    loss = self.compute_loss_func(output, target)
+
+                # Exits the context manager before backward()
+                if scaler is not None:
+                    scaler.scale(loss).backward()
+                    scaler.step(self.optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    self.optimizer.step()
+
                 if self.lr_scheduler:
                     self.lr_scheduler.step()
 
@@ -237,23 +253,24 @@ class Trainer:
         top1_correct = 0
         top5_correct = 0
         total = 0
-        with torch.no_grad():
-            for images, labels in self.valid_loader:
-                inputs, labs = images.to(self.device), labels.to(self.device)
-                outputs = self.model.model(inputs)
+        with torch.inference_mode():
+            for input, target in self.valid_loader:
+                # Enables autocasting for the forward pass (model + loss)
+                with torch.autocast(device_type=self.device, enabled=self.args.amp):
+                    output = self.model.model(input)
 
                 # Top-1
-                _, top1_prediction = torch.max(outputs, dim=1)
-                top1_correct += (top1_prediction == labs).sum().item()
+                _, top1_prediction = torch.max(output, dim=1)
+                top1_correct += (top1_prediction == target).sum().item()
 
                 # Top-5
                 # outputs.topk(k=5) returns a tuple (values, indices)
-                _, top5_prediction = outputs.topk(k=5, dim=1, largest=True, sorted=True)
+                _, top5_prediction = output.topk(k=5, dim=1, largest=True, sorted=True)
                 # Check if the correct label is among the top 5 predictions for each sample
                 top5_correct += (
                     (
                         top5_prediction.eq(
-                            labs.view(-1, 1).expand_as(top5_prediction)
+                            target.view(-1, 1).expand_as(top5_prediction)
                         ).sum(dim=1)
                         > 0
                     )
@@ -262,11 +279,11 @@ class Trainer:
                 )
 
                 # Loss
-                loss = self.compute_loss_func(outputs, labs)
+                loss = self.compute_loss_func(output, target)
                 total_loss += loss.item()
 
                 # Total
-                total += labels.size(0)
+                total += target.size(0)
 
         top1_accuracy = 100 * top1_correct / total
         top5_accuracy = 100 * top5_correct / total

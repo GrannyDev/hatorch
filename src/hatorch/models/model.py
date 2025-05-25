@@ -26,7 +26,8 @@ class Model(ABC):
         pass
 
     def to_device(self, device: torch.device):
-        self.model = self.model.to(device)
+        logger.info(f"Model moved to {device}")
+        self.model.to(device)
 
     def log_model_info(self) -> None:
         pretrained_part = "pretrained" if self.pretrained else "uninitialized"

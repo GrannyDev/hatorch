@@ -1,8 +1,8 @@
 import torch
 
-from hatorch.datasets import MNIST
+from hatorch.datasets import MNIST, CIFAR100
 from hatorch.utils.device import get_device
-from hatorch.models import Lenet
+from hatorch.models import Lenet, ResNet20
 from hatorch.train import (
     Trainer,
     TrainingArguments,
@@ -13,16 +13,18 @@ from hatorch.train import (
 
 
 def main():
-    device = get_device(True)
-    model = Lenet(False)
-    model.to_device(device)
+    device = "cuda"
+    
+    model = Lenet()
 
     dataset = MNIST(64)
+    # dataset = CIFAR100(32, (32, 32))
+
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.001)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO)
+    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=True)
     trainer = Trainer(
         model,
         device,
