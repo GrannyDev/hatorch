@@ -115,9 +115,9 @@ class Trainer:
 
         if args.eval_on_start and args.do_eval:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            eval_loss_logging += [[global_step, avg_vloss]]
-            eval_top1_logging += [[global_step, top1_acc]]
-            eval_top5logging += [[global_step, top5_acc]]
+            eval_loss_logging += [[0, avg_vloss]]
+            eval_top1_logging += [[0, top1_acc]]
+            eval_top5logging += [[0, top5_acc]]
 
         self.model.model.train(True)
 
@@ -229,7 +229,7 @@ class Trainer:
 
         # Save logging
         # TODO: ugly
-        if not args.logging_strategy.NO:
+        if args.logging_strategy != LoggingStrategy.NO:
             self.save_logging(
                 self.TRAIN_LOSS_LOG_FILENAME, train_loss_logging, ["n", "loss"]
             )
@@ -287,8 +287,9 @@ class Trainer:
         top5_accuracy = 100 * top5_correct / total
         avg_vloss = total_loss / len(self.valid_loader)
 
-        logger.info(f"Top-1: {top1_accuracy:.2f}% | Top-5: {top5_accuracy:.2f}%")
-        # logger.info(f"Eval loss: {avg_vloss:.4f}")
+        logger.info(
+            f"Avg-vloss: {avg_vloss:.4f} | Top-1: {top1_accuracy:.2f}% | Top-5: {top5_accuracy:.2f}%"
+        )
         return avg_vloss, top1_accuracy, top5_accuracy
 
     def save_checkpoint(self, step):
