@@ -22,7 +22,7 @@ def main():
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.001)
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=False)
+    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=True)
     trainer = Trainer(
         model,
         device,

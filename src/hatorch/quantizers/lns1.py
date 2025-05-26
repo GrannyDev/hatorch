@@ -99,7 +99,10 @@ class LNS1(BaseQuantizer):
             "lns_zero": False,
         }
 
-def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> LNS1:
+    def __str__(self) -> str:
+        return f"LNS1({self.base:.4f}, {self.msb}, {self.lsb})"
+
+def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> float:
     # k = 2**(msb - lsb + 1) + 1
     left_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**lsb_lns))
     right_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**(lsb_lns+1)))
