@@ -103,21 +103,23 @@ class Trainer:
         self.save_training_args()
 
         global_step = 0
-        best_vloss = 1_000_000.0
+        best_vloss = float("+inf")
 
+        # Setup loggers
         # TODO: use SummaryWriter() (tensorboard)
-        eval_loss_logging = []
-        eval_top1_logging = []
-        eval_top5logging = []
-        train_loss_logging = []
+        metric_logger = {
+            "eval_loss": [],
+            "eval_top1": [],
+            "eval_top5": [],
+            "train_loss": [],
+        }
 
         # TODO: Save optimzer, lr_scheduler from Trainer
-
         if args.eval_on_start and args.do_eval:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            eval_loss_logging += [[0, avg_vloss]]
-            eval_top1_logging += [[0, top1_acc]]
-            eval_top5logging += [[0, top5_acc]]
+            metric_logger["eval_loss"] += [[0, avg_vloss]]
+            metric_logger["eval_top1"] += [[0, top1_acc]]
+            metric_logger["eval_top5"] += [[0, top5_acc]]
 
         self.model.model.train(True)
 
@@ -126,78 +128,21 @@ class Trainer:
         scaler = torch.GradScaler(device=self.device, enabled=args.amp)
 
         for epoch in range(args.num_epochs):
-            epoch_loss = 0.0
-            progress_bar = tqdm(
-                self.train_loader,
-                desc=f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss 0.0000",
+            global_step, avg_epoch_loss = self.train_one_epoch(
+                epoch, global_step, metric_logger, scaler
             )
-
-            for step, (input, target) in enumerate(progress_bar):
-                self.optimizer.zero_grad()
-
-                # Enables autocasting for the forward pass (model + loss)
-                with torch.autocast(device_type=self.device, enabled=args.amp):
-                    input = input.to(self.device)
-                    target = target.to(self.device)
-                    output = self.model.model(input)
-                    loss = self.compute_loss_func(output, target)
-
-                # Exits the context manager before backward()
-                scaler.scale(loss).backward()
-                scaler.step(self.optimizer)
-                scaler.update()
-
-                if self.lr_scheduler:
-                    self.lr_scheduler.step()
-
-                step_loss = loss.item()
-                epoch_loss += step_loss
-                global_step += 1
-
-                # TQDM Description
-                if global_step % args.tqdm_steps == 0:
-                    progress_bar.set_description(
-                        f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
-                    )
-
-                # TODO: Refactor .STEPS below
-                # Evaluation (steps)
-                if (
-                    args.eval_strategy == EvaluationStrategy.STEPS
-                    and global_step % args.eval_steps == 0
-                ):
-                    avg_vloss, top1_acc, top5_acc = self.evaluate()
-                    eval_loss_logging += [[global_step, avg_vloss]]
-                    eval_top1_logging += [[global_step, top1_acc]]
-                    eval_top5logging += [[global_step, top5_acc]]
-                    self.model.model.train(True)
-
-                # Checkpoint Saving (steps)
-                if (
-                    args.save_strategy == SaveStrategy.STEPS
-                    and global_step % args.save_steps == 0
-                ):
-                    self.save_checkpoint(global_step)
-
-                # Logging (steps)
-                if (
-                    args.logging_strategy == LoggingStrategy.STEPS
-                    and global_step % args.logging_steps == 0
-                ):
-                    train_loss_logging += [[global_step, step_loss]]
 
             # TODO: Refactor .EPOCH below
             # Epoch-level logging (epoch)
             if args.logging_strategy == LoggingStrategy.EPOCH:
-                avg_epoch_loss = epoch_loss / len(self.train_loader)
-                train_loss_logging += [[epoch + 1, avg_epoch_loss]]
+                metric_logger["train_loss"] += [[epoch + 1, avg_epoch_loss]]
 
             # Epoch-level evaluation (epoch)
             if args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                eval_loss_logging += [[epoch + 1, avg_vloss]]
-                eval_top1_logging += [[epoch + 1, top1_acc]]
-                eval_top5logging += [[epoch + 1, top5_acc]]
+                metric_logger["eval_loss"] += [[epoch + 1, avg_vloss]]
+                metric_logger["eval_top1"] += [[epoch + 1, top1_acc]]
+                metric_logger["eval_top5"] += [[epoch + 1, top5_acc]]
                 self.model.model.train(True)
 
             # Epoch-level checkpoint saving
@@ -208,9 +153,9 @@ class Trainer:
                     args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
                 ):
                     avg_vloss, top1_acc, top5_acc = self.evaluate()
-                    eval_loss_logging += [[epoch + 1, avg_vloss]]
-                    eval_top1_logging += [[epoch + 1, top1_acc]]
-                    eval_top5logging += [[epoch + 1, top5_acc]]
+                    metric_logger["eval_loss"] += [[epoch + 1, avg_vloss]]
+                    metric_logger["eval_top1"] += [[epoch + 1, top1_acc]]
+                    metric_logger["eval_top5"] += [[epoch + 1, top5_acc]]
                     self.model.model.train(True)
 
                 if avg_vloss < best_vloss:
@@ -223,25 +168,92 @@ class Trainer:
         # Final evaluation
         if args.do_eval:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            eval_loss_logging += [[epoch + 1, avg_vloss]]
-            eval_top1_logging += [[epoch + 1, top1_acc]]
-            eval_top5logging += [[epoch + 1, top5_acc]]
+            metric_logger["eval_loss"] += [[epoch + 1, avg_vloss]]
+            metric_logger["eval_top1"] += [[epoch + 1, top1_acc]]
+            metric_logger["eval_top5"] += [[epoch + 1, top5_acc]]
 
         # Save logging
         # TODO: ugly
         if args.logging_strategy != LoggingStrategy.NO:
             self.save_logging(
-                self.TRAIN_LOSS_LOG_FILENAME, train_loss_logging, ["n", "loss"]
+                self.TRAIN_LOSS_LOG_FILENAME, metric_logger["train_loss"], ["n", "loss"]
             )
             self.save_logging(
-                self.EVAL_LOSS_LOG_FILENAME, eval_loss_logging, ["n", "loss"]
+                self.EVAL_LOSS_LOG_FILENAME, metric_logger["eval_loss"], ["n", "loss"]
             )
             self.save_logging(
-                self.EVAL_TOP1_LOG_FILENAME, eval_top1_logging, ["n", "top1"]
+                self.EVAL_TOP1_LOG_FILENAME, metric_logger["eval_top1"], ["n", "top1"]
             )
             self.save_logging(
-                self.EVAL_TOP5_LOG_FILENAME, eval_top5logging, ["n", "top5"]
+                self.EVAL_TOP5_LOG_FILENAME, metric_logger["eval_top5"], ["n", "top5"]
             )
+
+    def train_one_epoch(self, epoch: int, global_step: int, metric_logger, scaler):
+        args = self.args
+        self.model.model.train(True)
+
+        epoch_loss = 0.0
+        progress_bar = tqdm(
+            self.train_loader,
+            desc=f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step}",
+        )
+
+        for step, (input, target) in enumerate(progress_bar):
+            self.optimizer.zero_grad()
+
+            # Enables autocasting for the forward pass (model + loss)
+            with torch.autocast(device_type=self.device, enabled=args.amp):
+                input = input.to(self.device)
+                target = target.to(self.device)
+                output = self.model.model(input)
+                loss = self.compute_loss_func(output, target)
+
+            # Exits the context manager before backward()
+            scaler.scale(loss).backward()
+            scaler.step(self.optimizer)
+            scaler.update()
+
+            if self.lr_scheduler:
+                self.lr_scheduler.step()
+
+            step_loss = loss.item()
+            epoch_loss += step_loss
+            global_step += 1
+
+            # TQDM Description
+            if global_step % args.tqdm_steps == 0:
+                progress_bar.set_description(
+                    f"Epoch {epoch + 1}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
+                )
+
+            # TODO: Refactor .STEPS below
+            # Evaluation (steps)
+            if (
+                args.eval_strategy == EvaluationStrategy.STEPS
+                and global_step % args.eval_steps == 0
+            ):
+                avg_vloss, top1_acc, top5_acc = self.evaluate()
+                metric_logger["eval_loss"] += [[global_step, avg_vloss]]
+                metric_logger["eval_top1"] += [[global_step, top1_acc]]
+                metric_logger["eval_top5"] += [[global_step, top5_acc]]
+                self.model.model.train(True)
+
+            # Checkpoint Saving (steps)
+            if (
+                args.save_strategy == SaveStrategy.STEPS
+                and global_step % args.save_steps == 0
+            ):
+                self.save_checkpoint(global_step)
+
+            # Logging (steps)
+            if (
+                args.logging_strategy == LoggingStrategy.STEPS
+                and global_step % args.logging_steps == 0
+            ):
+                metric_logger["train_loss"] += [[global_step, step_loss]]
+
+        avg_epoch_loss = epoch_loss / len(self.train_loader)
+        return global_step, avg_epoch_loss
 
     def evaluate(self):
         self.model.model.eval()

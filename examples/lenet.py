@@ -25,7 +25,7 @@ def main():
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
     # Hyperparameters
-    EPOCHS = 30
+    EPOCHS = 3
     optimizer = torch.optim.Adam(model.model.parameters(), lr=0.001)
     loss_fn = torch.nn.CrossEntropyLoss()
 
