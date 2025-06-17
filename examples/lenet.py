@@ -1,8 +1,10 @@
 import torch
+from torch.optim.lr_scheduler import CosineAnnealingLR
+
 
 from hatorch.datasets import MNIST, CIFAR100
-from hatorch.utils.device import get_device
-from hatorch.models import Lenet, ResNet20
+from hatorch.models import Lenet, ResNet20, ResNet56
+from hatorch.quantizers import LNS1, lns1_zero_emulation
 from hatorch.train import (
     Trainer,
     TrainingArguments,
@@ -10,19 +12,30 @@ from hatorch.train import (
     EvaluationStrategy,
     SaveStrategy,
 )
+from hatorch.utils import ModelQuantizer, QuantizeConfig, logger
 
 
 def main():
     device = "cuda"
-    model = Lenet()
+    model = Lenet(False)
     model.to_device(device)
-    dataset = MNIST(64)
 
-    loss_fn = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.001)
+    # Dataset
+    dataset = MNIST(64)
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    args = TrainingArguments(num_epochs=5, save_strategy=SaveStrategy.NO, amp=True)
+    # Hyperparameters
+    EPOCHS = 30
+    optimizer = torch.optim.Adam(model.model.parameters(), lr=0.001)
+    loss_fn = torch.nn.CrossEntropyLoss()
+
+    # Train
+    args = TrainingArguments(
+        num_epochs=EPOCHS,
+        eval_on_start=True,
+        save_strategy=SaveStrategy.BEST,
+        amp=False,
+    )
     trainer = Trainer(
         model,
         device,
@@ -32,6 +45,7 @@ def main():
         loss_fn,
         args=args,
     )
+
     trainer.train()
 
 
