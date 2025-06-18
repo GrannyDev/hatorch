@@ -21,6 +21,7 @@ class Trainer:
     A "step" (also called "training step" or "optimization step") is a single forward pass + backward pass through the model.
     """
 
+    OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
     TRAIN_ARGS_FILENAME = "training_args.json"
     EVAL_LOSS_LOG_FILENAME = "eval_loss_log.csv"
     EVAL_TOP1_LOG_FILENAME = "eval_top1_log.csv"
@@ -81,6 +82,19 @@ class Trainer:
         with open(training_args_save_path, "w") as f:
             json.dump(args_dict, f, indent=4)
 
+    # save optimizer state dict as text file and checkpoint file
+    def save_optimizer(self):
+        optimizer_save_path = os.path.join(
+            self.args.output_dir, self.OPTIMIZER_PARAM_FILENAME
+        )
+        optimizer_state_dict = self.optimizer.state_dict()
+        optimizer_param = {
+            "optimizer_name": self.optimizer.__class__.__name__,
+            "param_groups": optimizer_state_dict["param_groups"],
+        }
+        with open(optimizer_save_path, "w") as f:
+            json.dump(optimizer_param, f, indent=4)
+
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -90,6 +104,7 @@ class Trainer:
 
         self.prepare_output_dir()
         self.save_training_args()
+        self.save_optimizer()
 
         global_step = 0
         best_vloss = float("+inf")
@@ -144,7 +159,7 @@ class Trainer:
                     self.model.model.train(True)
 
                 if avg_vloss < best_vloss:
-                    self.save_checkpoint(epoch + 1)
+                    self.save_checkpoint(epoch)
                     best_vloss = avg_vloss
 
         # Finish training
