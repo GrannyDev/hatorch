@@ -12,87 +12,81 @@ class TrainingArguments:
     Attributes:
         output_dir (Optional[str]):
             Directory where the model predictions and checkpoints will be written.
-            Default is None.
-
-        overwrite_output_dir (bool):
-            Whether to overwrite the content of the output directory.
-            Use this to continue training if `output_dir` points to a checkpoint directory.
-            Default is False.
+            Default: None.
 
         do_train (bool):
-            Whether to run training. Default is True.
+            Whether to run training.
+            Default: True.
 
         do_eval (bool):
-            Whether to run evaluation on the validation set. Default is True.
+            Whether to run evaluation on the validation set.
+            Default: True.
 
         seed (int):
-            Random seed that will be set at the beginning of training for reproducibility.
-            Default is 42.
+            Random seed for reproducibility.
+            Default: 42.
 
         full_determinism (bool):
-            If True, ensures full reproducibility at the cost of performance.
-            Default is False.
+            Whether to ensure full reproducibility at the cost of performance.
+            Default: False.
 
         num_epochs (int):
-            Total number of training epochs to perform. Default is 50.
+            Total number of training epochs.
+            Default: 50.
 
         save_strategy (SaveStrategy):
-            The checkpoint save strategy to adopt during training. Possible values are:
-
-                - "no": No checkpoints are saved during training.
-                - "epoch": Checkpoint is saved at the end of each epoch.
-                - "steps": Checkpoint is saved every `save_steps`.
-                - "best": Checkpoint is saved whenever a new best top1 score is achieved.
-
-            If "epoch" or "steps" is chosen, saving will also be performed at the
-            very end of training, always.
-            Default is SaveStrategy.STEPS.
+            The checkpoint saving strategy. Options:
+                - SaveStrategy.NO: No checkpoints are saved.
+                - SaveStrategy.EPOCH: Save at end of each epoch and at end of training.
+                - SaveStrategy.STEPS: Save every `save_steps` steps and at end of training.
+                - SaveStrategy.BEST: Save when a new best metric is achieved.
+            Default: SaveStrategy.BEST.
 
         save_steps (int):
-            Number of update steps between two model saves when using `save_strategy="steps"`.
-            Default is 500.
+            Number of update steps between checkpoint saves when using SaveStrategy.STEPS.
+            Default: 500.
 
         amp (bool):
-            Whether to use automatic mixed precision training (if supported).
-            Default is False.
+            Whether to use automatic mixed precision.
+            Default: False.
 
         eval_strategy (EvaluationStrategy):
-            The evaluation strategy to adopt during training. Possible values are:
-
-                - "no": No evaluation is performed during training.
-                - "steps": Evaluation is run every `eval_steps`.
-                - "epoch": Evaluation is run at the end of each epoch.
-
-            Default is EvaluationStrategy.NO.
+            The evaluation strategy. Options:
+                - EvaluationStrategy.NO: No evaluation is performed.
+                - EvaluationStrategy.STEPS: Evaluate every `eval_steps` steps.
+                - EvaluationStrategy.EPOCH: Evaluate at end of every epoch.
+            Default: EvaluationStrategy.EPOCH.
 
         eval_on_start (bool):
             Whether to run evaluation before the first training step.
-            Default is False.
+            Default: False.
 
         eval_steps (int):
-            Number of update steps between evaluations when `eval_strategy="steps"`.
-            Default is 100.
+            Number of update steps between evaluations when using EvaluationStrategy.STEPS.
+            Default: 100.
 
         per_device_train_batch_size (int):
-            Batch size to use per device during training.
-            Default is 8.
+            Training batch size per device.
+            Default: 8.
 
         per_device_eval_batch_size (int):
-            Batch size to use per device during evaluation.
-            Default is 8.
+            Evaluation batch size per device.
+            Default: 8.
 
         logging_strategy (LoggingStrategy):
-            The logging strategy to adopt during training. Possible values are:
-
-                - "no": No logging is performed.
-                - "steps": Logs are recorded every `logging_steps`.
-                - "epoch": Logs are recorded at the end of each epoch.
-
-            Default is LoggingStrategy.EPOCH.
+            The logging strategy. Options:
+                - LoggingStrategy.NO: No logging is performed.
+                - LoggingStrategy.STEPS: Log every `logging_steps` steps.
+                - LoggingStrategy.EPOCH: Log at end of every epoch.
+            Default: LoggingStrategy.EPOCH.
 
         logging_steps (int):
-            Number of update steps between logging outputs when `logging_strategy="steps"`.
-            Default is 100.
+            Number of update steps between logs when using LoggingStrategy.STEPS.
+            Default: 100.
+
+        tqdm_steps (int):
+            Number of steps between tqdm progress bar updates.
+            Default: 300.
     """
 
     output_dir: Optional[str] = None
