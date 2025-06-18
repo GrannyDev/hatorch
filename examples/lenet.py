@@ -28,6 +28,7 @@ def main():
     EPOCHS = 3
     optimizer = torch.optim.Adam(model.model.parameters(), lr=0.001)
     loss_fn = torch.nn.CrossEntropyLoss()
+    lr_scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     # Train
     args = TrainingArguments(
@@ -44,6 +45,7 @@ def main():
         optimizer,
         loss_fn,
         args=args,
+        lr_scheduler=lr_scheduler,
     )
 
     trainer.train()

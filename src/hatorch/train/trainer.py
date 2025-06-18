@@ -22,6 +22,7 @@ class Trainer:
     """
 
     OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
+    LR_SCHEDULER_PARAM_FILENAME = "lr_scheduler_param.json"
     TRAIN_ARGS_FILENAME = "training_args.json"
     EVAL_LOSS_LOG_FILENAME = "eval_loss_log.csv"
     EVAL_TOP1_LOG_FILENAME = "eval_top1_log.csv"
@@ -95,6 +96,18 @@ class Trainer:
         with open(optimizer_save_path, "w") as f:
             json.dump(optimizer_param, f, indent=4)
 
+    def save_lr_scheduler(self):
+        lr_scheduler_save_path = os.path.join(
+            self.args.output_dir, self.LR_SCHEDULER_PARAM_FILENAME
+        )
+        lr_scheduler_state_dict = self.lr_scheduler.state_dict()
+        lr_scheduler_dict = {
+            "name": self.lr_scheduler.__class__.__name__,
+            "state_dict": lr_scheduler_state_dict,
+        }
+        with open(lr_scheduler_save_path, "w") as f:
+            json.dump(lr_scheduler_dict, f, indent=4)
+
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -105,6 +118,7 @@ class Trainer:
         self.prepare_output_dir()
         self.save_training_args()
         self.save_optimizer()
+        self.save_lr_scheduler()
 
         global_step = 0
         best_vloss = float("+inf")
