@@ -1,5 +1,6 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
+from torch.utils.tensorboard import SummaryWriter
 
 
 from hatorch.models import Model
@@ -7,7 +8,6 @@ from hatorch.utils.logger import logger
 
 from .training_args import TrainingArguments
 from .utils import *
-from .metric_logger import MetricLogger
 
 import json
 import csv
@@ -17,17 +17,9 @@ from tqdm import tqdm
 
 
 class Trainer:
-    """
-    A "step" (also called "training step" or "optimization step") is a single forward pass + backward pass through the model.
-    """
-
     OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
     LR_SCHEDULER_PARAM_FILENAME = "lr_scheduler_param.json"
     TRAIN_ARGS_FILENAME = "training_args.json"
-    EVAL_LOSS_LOG_FILENAME = "eval_loss_log.csv"
-    EVAL_TOP1_LOG_FILENAME = "eval_top1_log.csv"
-    EVAL_TOP5_LOG_FILENAME = "eval_top5_log.csv"
-    TRAIN_LOSS_LOG_FILENAME = "train_loss_log.csv"
 
     def __init__(
         self,
@@ -124,15 +116,13 @@ class Trainer:
         best_vloss = float("+inf")
 
         # Setup loggers
-        # TODO: use SummaryWriter() (tensorboard)
-        metric_logger = MetricLogger()
+        summary_writer = SummaryWriter(log_dir=args.output_dir)
 
-        # TODO: Save optimzer, lr_scheduler from Trainer
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            metric_logger.log("eval_loss", 0, avg_vloss)
-            metric_logger.log("eval_top1", 0, top1_acc)
-            metric_logger.log("eval_top5", 0, top5_acc)
+            summary_writer.add_scalar("Evaluation/Top1", top1_acc, 0)
+            summary_writer.add_scalar("Evaluation/Top5", top5_acc, 0)
+            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, 0)
 
         self.model.model.train(True)
 
@@ -142,20 +132,20 @@ class Trainer:
 
         for epoch in range(1, args.num_epochs + 1):
             global_step, avg_epoch_loss = self.train_one_epoch(
-                epoch, global_step, metric_logger, scaler
+                epoch, global_step, scaler, summary_writer
             )
 
             # TODO: Refactor .EPOCH below
             # Epoch-level logging (epoch)
             if args.logging_strategy == LoggingStrategy.EPOCH:
-                metric_logger.log("train_loss", epoch, avg_epoch_loss)
+                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
 
             # Epoch-level evaluation (epoch)
             if args.do_eval and args.eval_strategy == EvaluationStrategy.EPOCH:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                metric_logger.log("eval_loss", epoch, avg_vloss)
-                metric_logger.log("eval_top1", epoch, top1_acc)
-                metric_logger.log("eval_top5", epoch, top5_acc)
+                summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
+                summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
+                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
 
                 self.model.model.train(True)
 
@@ -167,9 +157,9 @@ class Trainer:
                     args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
                 ):
                     avg_vloss, top1_acc, top5_acc = self.evaluate()
-                    metric_logger.log("eval_loss", epoch, avg_vloss)
-                    metric_logger.log("eval_top1", epoch, top1_acc)
-                    metric_logger.log("eval_top5", epoch, top5_acc)
+                    summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
+                    summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
+                    summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
                     self.model.model.train(True)
 
                 if avg_vloss < best_vloss:
@@ -182,29 +172,13 @@ class Trainer:
         # Final evaluation
         if args.do_eval and not args.eval_strategy == EvaluationStrategy.EPOCH:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            metric_logger.log("eval_loss", epoch, avg_vloss)
-            metric_logger.log("eval_top1", epoch, top1_acc)
-            metric_logger.log("eval_top5", epoch, top5_acc)
+            summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
+            summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
+            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
 
-        # Save logging
-        if args.logging_strategy != LoggingStrategy.NO:
-            metric_logger.save_all(
-                output_dir=args.output_dir,
-                name_to_filename={
-                    "train_loss": self.TRAIN_LOSS_LOG_FILENAME,
-                    "eval_loss": self.EVAL_LOSS_LOG_FILENAME,
-                    "eval_top1": self.EVAL_TOP1_LOG_FILENAME,
-                    "eval_top5": self.EVAL_TOP5_LOG_FILENAME,
-                },
-                headers={
-                    "train_loss": ["n", "loss"],
-                    "eval_loss": ["n", "loss"],
-                    "eval_top1": ["n", "top1"],
-                    "eval_top5": ["n", "top5"],
-                },
-            )
-
-    def train_one_epoch(self, epoch: int, global_step: int, metric_logger, scaler):
+    def train_one_epoch(
+        self, epoch: int, global_step: int, scaler, summary_writer: SummaryWriter
+    ):
         args = self.args
         self.model.model.train(True)
 
@@ -249,9 +223,9 @@ class Trainer:
                 and global_step % args.eval_steps == 0
             ):
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                metric_logger.log("eval_loss", global_step, avg_vloss)
-                metric_logger.log("eval_top1", global_step, top1_acc)
-                metric_logger.log("eval_top5", global_step, top5_acc)
+                summary_writer.add_scalar("Evaluation/Top1", top1_acc, global_step)
+                summary_writer.add_scalar("Evaluation/Top5", top5_acc, global_step)
+                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, global_step)
                 self.model.model.train(True)
 
             # Checkpoint Saving (steps)
@@ -266,7 +240,7 @@ class Trainer:
                 args.logging_strategy == LoggingStrategy.STEPS
                 and global_step % args.logging_steps == 0
             ):
-                metric_logger.log("train_loss", global_step, step_loss)
+                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, global_step)
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
         return global_step, avg_epoch_loss
