@@ -37,6 +37,7 @@ def main():
         eval_on_start=True,
         save_strategy=SaveStrategy.BEST,
         amp=False,
+        log_parameters=True,
     )
     trainer = Trainer(
         model,

@@ -139,6 +139,7 @@ class Trainer:
             # Epoch-level logging (epoch)
             if args.logging_strategy == LoggingStrategy.EPOCH:
                 summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
+                self.save_histogram(summary_writer, epoch)
 
             # Epoch-level evaluation (epoch)
             if args.do_eval and args.eval_strategy == EvaluationStrategy.EPOCH:
@@ -241,6 +242,7 @@ class Trainer:
                 and global_step % args.logging_steps == 0
             ):
                 summary_writer.add_scalar("Training/Loss", avg_epoch_loss, global_step)
+                self.save_histogram(summary_writer, global_step)
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
         return global_step, avg_epoch_loss
@@ -299,3 +301,33 @@ class Trainer:
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
         logger.info(f"Saving checkpoint to {ckpt_path}")
         torch.save(self.model.model.state_dict(), ckpt_path)
+
+    def save_histogram(self, summary_writer, step):
+        if self.args.log_parameters:
+            for layer_name, layer in self.model.model.named_modules():
+                layer_name = layer_name.replace(".", "/")
+                if hasattr(layer, "qweight"):
+                    summary_writer.add_histogram(
+                        layer_name + "/qweight",
+                        layer.qweight().data.cpu().numpy(),
+                        global_step=step,
+                    )
+                elif hasattr(layer, "weight"):
+                    summary_writer.add_histogram(
+                        layer_name + "/weight",
+                        layer.weight.data.cpu().numpy(),
+                        global_step=step,
+                    )
+
+                if hasattr(layer, "qbias"):
+                    summary_writer.add_histogram(
+                        layer_name + "/qbias",
+                        layer.qbias().data.cpu().numpy(),
+                        global_step=step,
+                    )
+                elif hasattr(layer, "bias"):
+                    summary_writer.add_histogram(
+                        layer_name + "/bias",
+                        layer.bias.data.cpu().numpy(),
+                        global_step=step,
+                    )

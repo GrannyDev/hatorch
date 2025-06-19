@@ -87,6 +87,10 @@ class TrainingArguments:
         tqdm_steps (int):
             Number of steps between tqdm progress bar updates.
             Default: 300.
+
+        log_parameters (bool):
+            Log parameters using TensorBoard
+            Default: False
     """
 
     output_dir: Optional[str] = None
@@ -106,3 +110,4 @@ class TrainingArguments:
     logging_strategy: LoggingStrategy = LoggingStrategy.EPOCH
     logging_steps: int = 100
     tqdm_steps: int = 300
+    log_parameters: bool = False
