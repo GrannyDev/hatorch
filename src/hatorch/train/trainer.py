@@ -110,7 +110,9 @@ class Trainer:
         self.prepare_output_dir()
         self.save_training_args()
         self.save_optimizer()
-        self.save_lr_scheduler()
+
+        if self.lr_scheduler is not None:
+            self.save_lr_scheduler()
 
         global_step = 0
         best_vloss = float("+inf")
@@ -181,8 +183,6 @@ class Trainer:
         self, epoch: int, global_step: int, scaler, summary_writer: SummaryWriter
     ):
         args = self.args
-        self.model.model.train(True)
-
         epoch_loss = 0.0
         progress_bar = tqdm(
             self.train_loader,
@@ -203,9 +203,6 @@ class Trainer:
             scaler.scale(loss).backward()
             scaler.step(self.optimizer)
             scaler.update()
-
-            if self.lr_scheduler:
-                self.lr_scheduler.step()
 
             step_loss = loss.item()
             epoch_loss += step_loss
@@ -243,6 +240,9 @@ class Trainer:
             ):
                 summary_writer.add_scalar("Training/Loss", avg_epoch_loss, global_step)
                 self.save_histogram(summary_writer, global_step)
+
+        if self.lr_scheduler:
+            self.lr_scheduler.step()
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
         return global_step, avg_epoch_loss
@@ -302,32 +302,54 @@ class Trainer:
         logger.info(f"Saving checkpoint to {ckpt_path}")
         torch.save(self.model.model.state_dict(), ckpt_path)
 
-    def save_histogram(self, summary_writer, step):
+    def save_histogram(self, summary_writer, step: int):
         if self.args.log_parameters:
             for layer_name, layer in self.model.model.named_modules():
                 layer_name = layer_name.replace(".", "/")
-                if hasattr(layer, "qweight"):
-                    summary_writer.add_histogram(
+                # TODO: Refactor
+                if hasattr(layer, "qweight") and layer.Qw is not None:
+                    qweight = layer.qweight()
+                    self._save_quantized_params(
                         layer_name + "/qweight",
-                        layer.qweight().data.cpu().numpy(),
-                        global_step=step,
+                        qweight,
+                        summary_writer,
+                        step,
                     )
                 elif hasattr(layer, "weight"):
+                    weight = layer.weight.data.cpu().numpy()
                     summary_writer.add_histogram(
                         layer_name + "/weight",
-                        layer.weight.data.cpu().numpy(),
+                        weight,
                         global_step=step,
                     )
 
-                if hasattr(layer, "qbias"):
-                    summary_writer.add_histogram(
+                if hasattr(layer, "qbias") and layer.Qb is not None:
+                    qbias = layer.qbias()
+                    self._save_quantized_params(
                         layer_name + "/qbias",
-                        layer.qbias().data.cpu().numpy(),
-                        global_step=step,
+                        qbias,
+                        summary_writer,
+                        step,
                     )
                 elif hasattr(layer, "bias"):
+                    bias = layer.bias.data.cpu().numpy()
                     summary_writer.add_histogram(
                         layer_name + "/bias",
-                        layer.bias.data.cpu().numpy(),
+                        bias,
                         global_step=step,
                     )
+
+    def _save_quantized_params(
+        self, tag_name: str, qparam, summary_writer: SummaryWriter, step: int
+    ):
+        w = qparam.data.cpu().numpy().ravel()
+        # get the unique values *and* how many times each occurs
+        levels, counts = np.unique(w, return_counts=True)
+
+        # spacing between adjacent quant levels
+        mid_edges = (levels[1:] - levels[:-1]) / 2
+        min_edge = np.min(levels)
+        max_edge = np.max(levels)
+        bins = np.concatenate([[min_edge], min_edge, [max_edge]], axis=None)
+
+        summary_writer.add_histogram(tag_name, w, global_step=step, bins=bins)

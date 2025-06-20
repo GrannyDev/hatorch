@@ -25,16 +25,14 @@ def main():
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
     # Hyperparameters
-    EPOCHS = 5
+    EPOCHS = 10
     optimizer = torch.optim.Adam(model.model.parameters(), lr=0.001)
     loss_fn = torch.nn.CrossEntropyLoss()
-    lr_scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     # Train
     args = TrainingArguments(
-        output_dir="lenet_exp/1",
+        output_dir="lenet_exp/FP32",
         num_epochs=EPOCHS,
-        eval_on_start=True,
         save_strategy=SaveStrategy.BEST,
         amp=False,
         log_parameters=True,
@@ -47,7 +45,6 @@ def main():
         optimizer,
         loss_fn,
         args=args,
-        lr_scheduler=lr_scheduler,
     )
 
     trainer.train()

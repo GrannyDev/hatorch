@@ -2,12 +2,15 @@ from typing import Any, Tuple
 
 import torch
 from torch import Tensor
+import numpy as np
 import math
+
 
 from .basequantizer import BaseQuantizer
 
 
 __all__ = ["LNS1", "lns1_zero_emulation"]
+
 
 class LNS1Quantizer(torch.autograd.Function):
     @staticmethod
@@ -26,16 +29,16 @@ class LNS1Quantizer(torch.autograd.Function):
 
         """
         abs_input = torch.abs(input)
-        clamp_input = torch.clamp(abs_input, max=1.0)
-        log_input = -torch.log(clamp_input) / math.log(base)
+        # clamp_input = torch.clamp(abs_input, max=1.0)
+        log_input = -torch.log(abs_input) / math.log(base)
         log_input = torch.clamp(log_input, min=min_ufix, max=max_ufix)
         # round log_input to ufix
         lx = ulp_ufix * torch.round(log_input / ulp_ufix)
 
-        mask = (lns_zero < clamp_input)
+        # mask = lns_zero / 2 < clamp_input
 
         # b^(-log_input)
-        return torch.pow(base, -lx) * torch.sgn(input) * mask
+        return torch.pow(base, -lx) * torch.sgn(input)
 
     @staticmethod
     def setup_context(
@@ -102,9 +105,21 @@ class LNS1(BaseQuantizer):
     def __str__(self) -> str:
         return f"LNS1({self.base:.4f}, {self.msb}, {self.lsb})"
 
+    # def get_bucket_limits(self, min_edge: float, max_edge: float):
+    #     ufix_bits = self.msb - self.lsb + 1
+    #     ulp_ufix = np.power(2.0, self.lsb)
+    #     ufix_range = np.arange(0, ufix_bits + 1) * ulp_ufix
+    #     positive_lns = np.pow(self.base, -ufix_range)
+    #     negative_lns = -positive_lns
+    #     lns1 = np.concat([negative_lns, [0], np.flip(positive_lns)])
+    #     mid_edges = (lns1[1:] + lns1[:-1]) / 2
+    #     edges = np.concat([[min_edge], mid_edges, [max_edge]])
+    #     return edges
+
+
 def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> float:
     # k = 2**(msb - lsb + 1) + 1
-    left_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**lsb_lns))
-    right_b = math.pow(2, -(lsb_sfix - 1)/(4 - 2**(lsb_lns+1)))
-    mid_b = (left_b + right_b)/2
+    left_b = math.pow(2, -(lsb_sfix - 1) / (4 - 2**lsb_lns))
+    right_b = math.pow(2, -(lsb_sfix - 1) / (4 - 2 ** (lsb_lns + 1)))
+    mid_b = (left_b + right_b) / 2
     return LNS1(mid_b, 1, lsb_lns, device)
