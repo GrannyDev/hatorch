@@ -1,7 +1,7 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 from torch.utils.tensorboard import SummaryWriter
-
+import matplotlib.pyplot as plt
 
 from hatorch.models import Model
 from hatorch.utils.logger import logger
@@ -316,7 +316,7 @@ class Trainer:
                         step,
                     )
                 elif hasattr(layer, "weight"):
-                    weight = layer.weight.data.cpu().numpy()
+                    weight = layer.weight.detach().cpu().numpy()
                     summary_writer.add_histogram(
                         layer_name + "/weight",
                         weight,
@@ -332,7 +332,7 @@ class Trainer:
                         step,
                     )
                 elif hasattr(layer, "bias"):
-                    bias = layer.bias.data.cpu().numpy()
+                    bias = layer.bias.detach().cpu().numpy()
                     summary_writer.add_histogram(
                         layer_name + "/bias",
                         bias,
@@ -340,16 +340,21 @@ class Trainer:
                     )
 
     def _save_quantized_params(
-        self, tag_name: str, qparam, summary_writer: SummaryWriter, step: int
+        self, tag: str, qparam, summary_writer: SummaryWriter, step: int
     ):
-        w = qparam.data.cpu().numpy().ravel()
+        w = qparam.detach().cpu().numpy().ravel()
         # get the unique values *and* how many times each occurs
         levels, counts = np.unique(w, return_counts=True)
 
-        # spacing between adjacent quant levels
-        mid_edges = (levels[1:] - levels[:-1]) / 2
-        min_edge = np.min(levels)
-        max_edge = np.max(levels)
-        bins = np.concatenate([[min_edge], min_edge, [max_edge]], axis=None)
+        # minimum gap
+        min_gap = np.min(levels[1:] - levels[:-1])
 
-        summary_writer.add_histogram(tag_name, w, global_step=step, bins=bins)
+        # Plot manually
+        fig, ax = plt.subplots()
+        ax.bar(levels, counts, width=min_gap / 2)
+        ax.set_xlabel("Quantized Value")
+        ax.set_ylabel("Count")
+
+        # Add to tensorboard
+        summary_writer.add_figure(tag, fig, global_step=step)
+        plt.close(fig)

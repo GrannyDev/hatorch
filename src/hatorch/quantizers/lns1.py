@@ -23,22 +23,32 @@ class LNS1Quantizer(torch.autograd.Function):
         lns_zero: float,
     ) -> Tensor:
         r"""
-        The formula used is:
+        Quantize a tensor in Logarithmic Number System (LNS).
 
-            TODO
+        The quantization is performed by converting the absolute input values to
+        the log-domain, clamping to the specified unsigned fixed-point range,
+        rounding to the nearest representable ULP, and converting back. Inputs
+        below half the zero threshold are set to zero.
 
+        The formula is:
+
+            y              = -log_b(|x|)
+            y_clamped      = clamp(y, min_ufix, max_ufix)
+            y_quantized    = round(y_clamped / ulp_ufix) * ulp_ufix
+            x_quantized    = sign(x) * b^(-y_quantized)   if |x| > lns_zero / 2
+                           = 0                            otherwise
         """
         abs_input = torch.abs(input)
-        # clamp_input = torch.clamp(abs_input, max=1.0)
         log_input = -torch.log(abs_input) / math.log(base)
         log_input = torch.clamp(log_input, min=min_ufix, max=max_ufix)
         # round log_input to ufix
         lx = ulp_ufix * torch.round(log_input / ulp_ufix)
 
-        # mask = lns_zero / 2 < clamp_input
+        # Zero emulation
+        mask = lns_zero / 2 < abs_input
 
-        # b^(-log_input)
-        return torch.pow(base, -lx) * torch.sgn(input)
+        # b^(-lx)
+        return torch.pow(base, -lx) * torch.sgn(input) * mask
 
     @staticmethod
     def setup_context(
@@ -104,17 +114,6 @@ class LNS1(BaseQuantizer):
 
     def __str__(self) -> str:
         return f"LNS1({self.base:.4f}, {self.msb}, {self.lsb})"
-
-    # def get_bucket_limits(self, min_edge: float, max_edge: float):
-    #     ufix_bits = self.msb - self.lsb + 1
-    #     ulp_ufix = np.power(2.0, self.lsb)
-    #     ufix_range = np.arange(0, ufix_bits + 1) * ulp_ufix
-    #     positive_lns = np.pow(self.base, -ufix_range)
-    #     negative_lns = -positive_lns
-    #     lns1 = np.concat([negative_lns, [0], np.flip(positive_lns)])
-    #     mid_edges = (lns1[1:] + lns1[:-1]) / 2
-    #     edges = np.concat([[min_edge], mid_edges, [max_edge]])
-    #     return edges
 
 
 def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> float:

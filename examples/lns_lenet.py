@@ -55,7 +55,7 @@ def main():
 
     # Train
     args = TrainingArguments(
-        output_dir="lenet_exp/LNSW4",
+        output_dir="lenet_exp/LNS",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.BEST,
         amp=False,

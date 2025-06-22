@@ -23,6 +23,7 @@ dependencies = [
   "torchaudio",
   "tqdm",
   "pytorchcv",
+  "matplotlib",
 ]
 
 [project.optional-dependencies]
