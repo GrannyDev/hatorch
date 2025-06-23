@@ -19,7 +19,9 @@ from hatorch.utils import ModelQuantizer, QuantizeConfig
 from hatorch.quantizers import LsqWeights
 from hatorch.utils import QuantizedLinear, QuantizedConv2d
 
+PRETRAINED = False
 DEVICE = torch.device("cpu")
+
 MODEL_CLASSES = [
     AlexNet,
     Lenet,
@@ -39,7 +41,7 @@ MODEL_CLASSES = [
 @pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
 def test_layer_replacement(ModelClass):
     # Instantiate model
-    model_instance = ModelClass(DEVICE)
+    model_instance = ModelClass(PRETRAINED)
     # Collect original layers
     original_layers = [
         layer

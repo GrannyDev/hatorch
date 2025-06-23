@@ -13,10 +13,11 @@ SQUEEZE_NET_CUSTOM_WEIGHTS_PATH = os.path.join(
 
 def test_custom_weights_loading():
     # Default (scratch) vs custom-loaded weights
-    scratch = Squeezenet(DEVICE)
-    custom = Squeezenet(
-        DEVICE, pretrained=False, custom_weights_uri=SQUEEZE_NET_CUSTOM_WEIGHTS_PATH
-    )
+    squeezenet_scratch = Squeezenet(pretrained=False)
+    squeezenet_trained = Squeezenet(pretrained=False)
+    squeezenet_trained.load_custom_weights(SQUEEZE_NET_CUSTOM_WEIGHTS_PATH, DEVICE)
     # Compare parameters
-    for p_s, p_c in zip(scratch.model.parameters(), custom.model.parameters()):
+    for p_s, p_c in zip(
+        squeezenet_scratch.model.parameters(), squeezenet_trained.model.parameters()
+    ):
         assert not torch.allclose(p_s.data, p_c.data)

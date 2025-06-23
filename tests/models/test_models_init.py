@@ -17,7 +17,7 @@ from hatorch.models import (
     ResNet56,
 )
 
-DEVICE = torch.device("cpu")
+PRETRAINED = False
 
 MODEL_CLASSES = [
     AlexNet,
@@ -38,5 +38,5 @@ MODEL_CLASSES = [
 @pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
 def test_model_initialization(ModelClass):
     # Ensure each model can be constructed without errors
-    model = ModelClass(DEVICE)
+    model = ModelClass(PRETRAINED)
     assert model is not None

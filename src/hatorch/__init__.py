@@ -1,6 +1,1 @@
-from hatorch import (
-    datasets,
-    models,
-    quantizers,
-    utils,
-)
+from hatorch import datasets, models, quantizers, utils, train

@@ -7,9 +7,9 @@ class ResNet20(Model):
     name = "ResNet20"
     recommended_input_size = [32, 32]
 
-    def __init__(self, device: torch.device, pretrained: bool = False, is_cifar_100: bool = False):
+    def __init__(self, pretrained: bool = False, is_cifar_100: bool = False):
         self.is_cifar_100 = is_cifar_100
-        super().__init__(device, pretrained)
+        super().__init__(pretrained)
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         model_name = "resnet20_cifar100" if self.is_cifar_100 else "resnet20_cifar10"
