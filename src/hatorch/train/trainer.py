@@ -331,7 +331,7 @@ class Trainer:
                         summary_writer,
                         step,
                     )
-                elif hasattr(layer, "bias"):
+                elif hasattr(layer, "bias") and layer.bias is not None:
                     bias = layer.bias.detach().cpu().numpy()
                     summary_writer.add_histogram(
                         layer_name + "/bias",
