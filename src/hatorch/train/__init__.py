@@ -7,7 +7,6 @@ from .utils import (
     EvaluationStrategy,
     SaveStrategy,
 )
-from .metric_logger import MetricLogger
 
 __all__ = [
     "Trainer",
@@ -17,5 +16,4 @@ __all__ = [
     "SaveStrategy",
     "set_seed",
     "enable_full_determinism",
-    "MetricLogger",
 ]

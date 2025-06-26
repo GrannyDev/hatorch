@@ -9,6 +9,7 @@ from hatorch.utils.logger import logger
 from .training_args import TrainingArguments
 from .utils import *
 
+
 import json
 import csv
 import datetime
@@ -47,11 +48,7 @@ class Trainer:
 
         # Output dir
         if self.args.output_dir is None:
-            model_name = self.model.name
-            current_time = datetime.datetime.now()
-            # Format current time to HH:MM_DD-MM-YYYY
-            current_time_str = current_time.strftime("%H:%M_%d-%m-%y")
-            self.args.output_dir = f"{model_name}_{current_time_str}"
+            self._init_args_output_dir()
 
         # Seed
         if self.args.full_determinism:
@@ -59,7 +56,14 @@ class Trainer:
         else:
             set_seed(self.args.seed)
 
-    def prepare_output_dir(self):
+    def _init_args_output_dir(self):
+        model_name = self.model.name
+        current_time = datetime.datetime.now()
+        # Format current time to HH:MM_DD-MM-YYYY
+        current_time_str = current_time.strftime("%H:%M_%d-%m-%y")
+        self.args.output_dir = f"{model_name}_{current_time_str}"
+
+    def _create_output_dir(self):
         if os.path.exists(self.args.output_dir):
             logger.warn(f"Output directory {self.args.output_dir} already exists")
             # TODO: Handle overwrite logic
@@ -107,7 +111,7 @@ class Trainer:
     ):
         args = self.args
 
-        self.prepare_output_dir()
+        self._create_output_dir()
         self.save_training_args()
         self.save_optimizer()
 
