@@ -75,9 +75,8 @@ class Trainer:
         training_args_save_path = os.path.join(
             self.args.output_dir, self.TRAIN_ARGS_FILENAME
         )
-        args_dict = dataclass_to_dict_with_enum(self.args)
         with open(training_args_save_path, "w") as f:
-            json.dump(args_dict, f, indent=4)
+            f.write(self.args.to_json_string())
 
     # save optimizer state dict as text file and checkpoint file
     def save_optimizer(self):

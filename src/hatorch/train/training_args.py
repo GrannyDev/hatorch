@@ -1,4 +1,6 @@
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass, field, fields
+from enum import Enum
 from typing import Optional
 
 from .utils import SaveStrategy, EvaluationStrategy, LoggingStrategy
@@ -111,3 +113,31 @@ class TrainingArguments:
     logging_steps: int = 100
     tqdm_steps: int = 300
     log_parameters: bool = False
+
+    def __post_init__(self):
+        # TODO: Refactoring here !
+        pass
+
+    def to_dict(self):
+        """
+        Serializes this instance while replace `Enum` by their values (for JSON serialization support). It obfuscates
+        the token values by removing their value.
+        """
+        # filter out fields that are defined as field(init=False)
+        d = {
+            field.name: getattr(self, field.name)
+            for field in fields(self)
+            if field.init
+        }
+
+        for k, v in d.items():
+            if isinstance(v, Enum):
+                d[k] = v.value
+
+        return d
+
+    def to_json_string(self):
+        """
+        Serializes this instance to a JSON string.
+        """
+        return json.dumps(self.to_dict(), indent=2)
