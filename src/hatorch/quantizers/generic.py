@@ -55,7 +55,7 @@ class GenericQuantizer(torch.autograd.Function):
 
     @staticmethod
     def setup_context(
-        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor], output: Any
+        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, Tensor], output: Any
     ) -> None:
         """
         (Optional) Save context for backward pass.
@@ -89,7 +89,7 @@ class GenericQuantizer(torch.autograd.Function):
         if ctx.needs_input_grad[0]:  # input
             grad_input = grad_output * 1  # STE
 
-        return grad_input, None, None
+        return grad_input, None, None, None
 
 
 class Generic(BaseQuantizer):
