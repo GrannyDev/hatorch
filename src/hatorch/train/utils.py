@@ -1,6 +1,8 @@
-import numpy as np
-import os
+from enum import Enum
 import random
+import os
+
+import numpy as np
 import torch
 
 
