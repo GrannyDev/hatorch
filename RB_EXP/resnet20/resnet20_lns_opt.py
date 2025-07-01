@@ -33,6 +33,7 @@ def main():
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
     # Quantize
+    # LNS1(4.5198, 1, -1)
     model_quantizer = ModelQuantizer(
         model,
         linear_quantizers=QuantizeConfig(
