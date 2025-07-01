@@ -1,3 +1,9 @@
+from typing import Dict
+
+from .trainer_state import TrainerState
+from .trainer_control import TrainerControl
+
+
 class TrainerCallback:
     def on_train_begin(self, state: TrainerState, control: TrainerControl):
         pass

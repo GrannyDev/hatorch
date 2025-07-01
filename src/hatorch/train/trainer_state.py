@@ -8,9 +8,8 @@ class TrainerState:
     A class containing the [`Trainer`] inner state
 
 
-    epoch (`float`, *optional*):
-        Only set during training, will represent the epoch the training is at (TODO: the decimal part being the
-        percentage of the current epoch completed).
+    epoch (`int`, *optional*):
+        Only set during training, will represent the epoch the training is at.
 
     global_step (`int`, *optional*, defaults to 0):
         During training, represents the number of update steps completed.
@@ -26,7 +25,7 @@ class TrainerState:
         Used for setting `best_model_checkpoint`.
     """
 
-    epoch: Optional[float] = None
+    epoch: Optional[int] = None
     global_step: int = 0
     log_history: list[dict[str, float]] = None
     best_metric: Optional[float] = None

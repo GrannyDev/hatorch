@@ -6,6 +6,9 @@ import matplotlib.pyplot as plt
 from hatorch.models import Model
 from hatorch.utils.logger import logger
 
+from .trainer_state import TrainerState
+from .trainer_control import TrainerControl
+from .trainer_callback import TrainerCallback
 from .training_args import TrainingArguments
 from .utils import *
 
@@ -15,6 +18,10 @@ import csv
 import datetime
 from typing import Callable, Optional
 from tqdm import tqdm
+import torch
+
+from torch.optim.lr_scheduler import LRScheduler
+from typing import Optional, List
 
 
 class Trainer:
@@ -31,10 +38,11 @@ class Trainer:
         optimizer: torch.optim.Optimizer,
         compute_loss_func: Optional[Callable],
         args: TrainingArguments = None,
-        lr_scheduler: torch.optim.lr_scheduler.LRScheduler = None,
+        lr_scheduler: LRScheduler = None,
+        callbacks: Optional[List[TrainerCallback]] = None,
     ):
         if args is None:
-            logger.info(f"No `TrainingArguments`. Using default")
+            logger.info("No `TrainingArguments`. Using default")
             args = TrainingArguments()
 
         self.model = model
@@ -45,8 +53,13 @@ class Trainer:
         self.compute_loss_func = compute_loss_func
         self.args = args
         self.lr_scheduler = lr_scheduler
+        self.callbacks = callbacks
+
+        self.state = TrainerState()
+        self.control = TrainerControl()
 
         # Output dir
+        # TODO: Refactor
         if self.args.output_dir is None:
             self._init_args_output_dir()
 
@@ -117,7 +130,6 @@ class Trainer:
         if self.lr_scheduler is not None:
             self.save_lr_scheduler()
 
-        global_step = 0
         best_vloss = float("+inf")
 
         # Setup loggers
@@ -129,34 +141,47 @@ class Trainer:
             summary_writer.add_scalar("Evaluation/Top5", top5_acc, 0)
             summary_writer.add_scalar("Evaluation/Loss", avg_vloss, 0)
 
-        self.model.model.train(True)
-
         if args.amp:
             logger.info("Using Automatic Mixed Precision (AMP)")
         scaler = torch.GradScaler(device=self.device, enabled=args.amp)
 
+        # Train !
+        # Reset training de TrainerControl
+        self.control.new_training()
+
+        # Reset training de TrainerState
+        self.state.epoch = 0
+        self.state.global_step = 0
+
         for epoch in range(1, args.num_epochs + 1):
-            global_step, avg_epoch_loss = self.train_one_epoch(
-                epoch, global_step, scaler, summary_writer
+            # Reset epoch de TrainerControl
+            self.control.new_epoch()
+
+            self.state.epoch += 1
+
+            avg_epoch_loss = self.train_one_epoch(scaler, summary_writer)
+
+            # TrainerControl flags
+            # Epoch eval
+            self.control.should_evaluate = (
+                args.eval_strategy == EvaluationStrategy.EPOCH
             )
+            # Epoch save
+            self.control.should_save = args.save_strategy == SaveStrategy.EPOCH
+            # Epoch log
+            self.control.should_log = args.logging_strategy == LoggingStrategy.EPOCH
 
-            # TODO: Refactor .EPOCH below
-            # Epoch-level logging (epoch)
-            if args.logging_strategy == LoggingStrategy.EPOCH:
-                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
-                self.save_histogram(summary_writer, epoch)
-
-            # Epoch-level evaluation (epoch)
-            if args.do_eval and args.eval_strategy == EvaluationStrategy.EPOCH:
+            if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
                 summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
                 summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
                 summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
 
-                self.model.model.train(True)
+            if self.control.should_log:
+                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
+                self.save_histogram(summary_writer, epoch)
 
-            # Epoch-level checkpoint saving
-            if args.save_strategy == SaveStrategy.EPOCH:
+            if self.control.should_save:
                 self.save_checkpoint(epoch)
             elif args.save_strategy == SaveStrategy.BEST:
                 if not (
@@ -172,9 +197,6 @@ class Trainer:
                     self.save_checkpoint(epoch)
                     best_vloss = avg_vloss
 
-        # Finish training
-        self.model.model.train(False)
-
         # Final evaluation
         if args.do_eval and not args.eval_strategy == EvaluationStrategy.EPOCH:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
@@ -182,17 +204,20 @@ class Trainer:
             summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
             summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
 
-    def train_one_epoch(
-        self, epoch: int, global_step: int, scaler, summary_writer: SummaryWriter
-    ):
+    def train_one_epoch(self, scaler: torch.GradScaler, summary_writer: SummaryWriter):
         args = self.args
         epoch_loss = 0.0
         progress_bar = tqdm(
             self.train_loader,
-            desc=f"Epoch {epoch}/{args.num_epochs} | Step {global_step}",
+            desc=f"Epoch {self.state.epoch}/{args.num_epochs} | Step {self.state.global_step}",
         )
 
+        self.model.model.train(True)
+
         for step, (input, target) in enumerate(progress_bar):
+            # Reset step de TrainerControl
+            self.control.new_step()
+
             self.optimizer.zero_grad()
 
             # Enables autocasting for the forward pass (model + loss)
@@ -209,46 +234,61 @@ class Trainer:
 
             step_loss = loss.item()
             epoch_loss += step_loss
-            global_step += 1
+            self.state.global_step += 1
+
+            # TrainerControl flags
+            # Step eval
+            self.control.should_evaluate = (
+                args.eval_strategy == EvaluationStrategy.STEPS
+                and self.state.global_step % args.eval_steps == 0
+            )
+            # Step save
+            self.control.should_save = (
+                args.save_strategy == SaveStrategy.STEPS
+                and self.state.global_step % args.save_steps == 0
+            )
+            # Step logging
+            self.control.should_log = (
+                args.logging_strategy == LoggingStrategy.STEPS
+                and self.state.global_step % args.logging_steps == 0
+            )
 
             # TQDM Description
-            if global_step % args.tqdm_steps == 0:
+            if self.state.global_step % args.tqdm_steps == 0:
                 progress_bar.set_description(
-                    f"Epoch {epoch}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
+                    f"Epoch {self.state.epoch}/{args.num_epochs} | Step {self.state.global_step} | Loss {step_loss:.4f}"
                 )
 
-            # TODO: Refactor .STEPS below
-            # Evaluation (steps)
-            if (
-                args.eval_strategy == EvaluationStrategy.STEPS
-                and global_step % args.eval_steps == 0
-            ):
+            if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                summary_writer.add_scalar("Evaluation/Top1", top1_acc, global_step)
-                summary_writer.add_scalar("Evaluation/Top5", top5_acc, global_step)
-                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, global_step)
+                summary_writer.add_scalar(
+                    "Evaluation/Top1", top1_acc, self.state.global_step
+                )
+                summary_writer.add_scalar(
+                    "Evaluation/Top5", top5_acc, self.state.global_step
+                )
+                summary_writer.add_scalar(
+                    "Evaluation/Loss", avg_vloss, self.state.global_step
+                )
                 self.model.model.train(True)
 
-            # Checkpoint Saving (steps)
-            if (
-                args.save_strategy == SaveStrategy.STEPS
-                and global_step % args.save_steps == 0
-            ):
-                self.save_checkpoint(global_step)
+            if self.control.should_save:
+                self.save_checkpoint(self.state.global_step)
 
-            # Logging (steps)
-            if (
-                args.logging_strategy == LoggingStrategy.STEPS
-                and global_step % args.logging_steps == 0
-            ):
-                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, global_step)
-                self.save_histogram(summary_writer, global_step)
+            if self.control.should_log:
+                summary_writer.add_scalar(
+                    "Training/Loss", step_loss, self.state.global_step
+                )
+                self.save_histogram(summary_writer, self.state.global_step)
 
         if self.lr_scheduler:
             self.lr_scheduler.step()
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
-        return global_step, avg_epoch_loss
+
+        self.model.model.eval()
+
+        return avg_epoch_loss
 
     def evaluate(self):
         self.model.model.eval()
