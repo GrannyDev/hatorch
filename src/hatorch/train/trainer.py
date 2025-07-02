@@ -1,7 +1,18 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
+
+import datetime
+import json
+import shutil
+import os
+from typing import Optional, Callable, List
+
+import torch
 from torch.utils.tensorboard import SummaryWriter
+from torch.optim.lr_scheduler import LRScheduler
 import matplotlib.pyplot as plt
+from tqdm import tqdm
+import numpy as np
 
 from hatorch.models import Model
 from hatorch.utils.logger import logger
@@ -10,18 +21,14 @@ from .trainer_state import TrainerState
 from .trainer_control import TrainerControl
 from .trainer_callback import TrainerCallback
 from .training_args import TrainingArguments
-from .utils import *
 
-import shutil
-import json
-import csv
-import datetime
-from typing import Callable, Optional
-from tqdm import tqdm
-import torch
-
-from torch.optim.lr_scheduler import LRScheduler
-from typing import Optional, List
+from .utils import (
+    enable_full_determinism,
+    set_seed,
+    EvaluationStrategy,
+    SaveStrategy,
+    LoggingStrategy,
+)
 
 
 class Trainer:
@@ -191,7 +198,7 @@ class Trainer:
 
             self.state.epoch += 1
 
-            avg_epoch_loss = self.train_one_epoch(scaler, summary_writer)
+            avg_epoch_loss = self._train_one_epoch(scaler, summary_writer)
             metrics["Training/Loss"] = avg_epoch_loss
 
             # TrainerControl flags
@@ -224,11 +231,11 @@ class Trainer:
                 self._log(self.state.epoch, summary_writer, metrics)
 
             if self.control.should_save:
-                self.save_checkpoint(epoch)
+                self._save_checkpoint(epoch)
 
         # TODO: Final evaluation
 
-    def train_one_epoch(self, scaler: torch.GradScaler, summary_writer: SummaryWriter):
+    def _train_one_epoch(self, scaler: torch.GradScaler, summary_writer: SummaryWriter):
         args = self.args
         epoch_loss = 0.0
         progress_bar = tqdm(
@@ -296,7 +303,7 @@ class Trainer:
                 metrics["Evaluation/Top5"] = top5_acc
 
             if self.control.should_save:
-                self.save_checkpoint(self.state.global_step)
+                self._save_checkpoint(self.state.global_step)
 
             if self.control.should_log:
                 self._log(self.state.global_step, summary_writer, metrics)
@@ -361,13 +368,13 @@ class Trainer:
         )
         return avg_vloss, top1_accuracy, top5_accuracy
 
-    def save_checkpoint(self, step):
+    def _save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
-        logger.info(f"Saving checkpoint to {ckpt_path}")
+        logger.info("Saving checkpoint to '%s'.", ckpt_path)
         torch.save(self.model.model.state_dict(), ckpt_path)
 
-    def save_histogram(self, summary_writer, step: int):
+    def _save_histogram(self, summary_writer, step: int):
         if self.args.log_parameters:
             for layer_name, layer in self.model.model.named_modules():
                 layer_name = layer_name.replace(".", "/")

@@ -1,5 +1,5 @@
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Optional
 
@@ -111,8 +111,9 @@ class TrainingArguments:
 
     def to_dict(self):
         """
-        Serializes this instance while replace `Enum` by their values (for JSON serialization support). It obfuscates
-        the token values by removing their value.
+        Serializes this instance.
+        
+        Replace `Enum` by their values (for JSON serialization support).
         """
         # filter out fields that are defined as field(init=False)
         d = {
