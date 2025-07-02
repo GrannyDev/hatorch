@@ -137,6 +137,15 @@ class Trainer:
         for cb in self.callbacks:
             getattr(cb, event_name)(self.state, self.control, **kwargs)
 
+    def _log(self, step: int, summary_writer: SummaryWriter, metrics: dict[str, float]):
+        for key, value in metrics.items():
+            summary_writer.add_scalar(key, value, step)
+
+        # Historic
+        self.state.log_history.append(metrics.copy())
+        # # Callback
+        # self._call_callbacks("on_log", logs=metrics)
+
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -151,14 +160,18 @@ class Trainer:
         if self.lr_scheduler is not None:
             self.save_lr_scheduler()
 
+        # Setup metrics
+        metrics = {}
+
         # Setup loggers
         summary_writer = SummaryWriter(log_dir=args.output_dir)
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            summary_writer.add_scalar("Evaluation/Top1", top1_acc, 0)
-            summary_writer.add_scalar("Evaluation/Top5", top5_acc, 0)
-            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, 0)
+            metrics["Evaluation/Loss"] = avg_vloss
+            metrics["Evaluation/Top1"] = top1_acc
+            metrics["Evaluation/Top5"] = top5_acc
+            self._log(self.state.epoch, summary_writer, metrics)
 
         if args.amp:
             logger.info("Using Automatic Mixed Precision (AMP)")
@@ -179,6 +192,7 @@ class Trainer:
             self.state.epoch += 1
 
             avg_epoch_loss = self.train_one_epoch(scaler, summary_writer)
+            metrics["Training/Loss"] = avg_epoch_loss
 
             # TrainerControl flags
             # Epoch eval
@@ -193,9 +207,10 @@ class Trainer:
 
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-                summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
+                # Save validation metrics for current epoch
+                metrics["Evaluation/Loss"] = avg_vloss
+                metrics["Evaluation/Top1"] = top1_acc
+                metrics["Evaluation/Top5"] = top5_acc
 
                 if self.state.best_metric is None or avg_vloss < self.state.best_metric:
                     self.state.best_metric = avg_vloss
@@ -206,8 +221,7 @@ class Trainer:
                     )
 
             if self.control.should_log:
-                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
-                self.save_histogram(summary_writer, epoch)
+                self._log(self.state.epoch, summary_writer, metrics)
 
             if self.control.should_save:
                 self.save_checkpoint(epoch)
@@ -224,8 +238,10 @@ class Trainer:
 
         self.model.model.train(True)
 
-        for step, (input, target) in enumerate(progress_bar):
-            # Reset step de TrainerControl
+        # metrics for current step
+        metrics = {}
+        for input, target in progress_bar:
+            # Reset step of TrainerControl
             self.control.new_step()
 
             self.optimizer.zero_grad()
@@ -244,7 +260,9 @@ class Trainer:
 
             step_loss = loss.item()
             epoch_loss += step_loss
-            self.state.global_step += 1
+
+            # Save training metrics for current step
+            metrics["Training/Loss"] = step_loss
 
             # TrainerControl flags
             # Step eval
@@ -271,25 +289,19 @@ class Trainer:
 
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                summary_writer.add_scalar(
-                    "Evaluation/Top1", top1_acc, self.state.global_step
-                )
-                summary_writer.add_scalar(
-                    "Evaluation/Top5", top5_acc, self.state.global_step
-                )
-                summary_writer.add_scalar(
-                    "Evaluation/Loss", avg_vloss, self.state.global_step
-                )
                 self.model.model.train(True)
+                # Save validation metrics for current step
+                metrics["Evaluation/Loss"] = avg_vloss
+                metrics["Evaluation/Top1"] = top1_acc
+                metrics["Evaluation/Top5"] = top5_acc
 
             if self.control.should_save:
                 self.save_checkpoint(self.state.global_step)
 
             if self.control.should_log:
-                summary_writer.add_scalar(
-                    "Training/Loss", step_loss, self.state.global_step
-                )
-                self.save_histogram(summary_writer, self.state.global_step)
+                self._log(self.state.global_step, summary_writer, metrics)
+
+            self.state.global_step += 1
 
         if self.lr_scheduler:
             self.lr_scheduler.step()
