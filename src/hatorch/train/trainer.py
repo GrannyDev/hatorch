@@ -151,8 +151,6 @@ class Trainer:
         if self.lr_scheduler is not None:
             self.save_lr_scheduler()
 
-        best_vloss = float("+inf")
-
         # Setup loggers
         summary_writer = SummaryWriter(log_dir=args.output_dir)
 
@@ -189,6 +187,7 @@ class Trainer:
             )
             # Epoch save
             self.control.should_save = args.save_strategy == SaveStrategy.EPOCH
+
             # Epoch log
             self.control.should_log = args.logging_strategy == LoggingStrategy.EPOCH
 
@@ -198,32 +197,22 @@ class Trainer:
                 summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
                 summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
 
+                if self.state.best_metric is None or avg_vloss < self.state.best_metric:
+                    self.state.best_metric = avg_vloss
+                    self.state.best_global_step = self.state.global_step
+                    self.control.should_save = (
+                        self.control.should_save
+                        or args.save_strategy == SaveStrategy.BEST
+                    )
+
             if self.control.should_log:
                 summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
                 self.save_histogram(summary_writer, epoch)
 
             if self.control.should_save:
                 self.save_checkpoint(epoch)
-            elif args.save_strategy == SaveStrategy.BEST:
-                if not (
-                    args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
-                ):
-                    avg_vloss, top1_acc, top5_acc = self.evaluate()
-                    summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-                    summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-                    summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
-                    self.model.model.train(True)
 
-                if avg_vloss < best_vloss:
-                    self.save_checkpoint(epoch)
-                    best_vloss = avg_vloss
-
-        # Final evaluation
-        if args.do_eval and not args.eval_strategy == EvaluationStrategy.EPOCH:
-            avg_vloss, top1_acc, top5_acc = self.evaluate()
-            summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-            summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
+        # TODO: Final evaluation
 
     def train_one_epoch(self, scaler: torch.GradScaler, summary_writer: SummaryWriter):
         args = self.args

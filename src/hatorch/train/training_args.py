@@ -16,14 +16,6 @@ class TrainingArguments:
             Directory where the model predictions and checkpoints will be written.
             Default: None.
 
-        do_train (bool):
-            Whether to run training.
-            Default: True.
-
-        do_eval (bool):
-            Whether to run evaluation on the validation set.
-            Default: True.
-
         seed (int):
             Random seed for reproducibility.
             Default: 42.
@@ -76,6 +68,10 @@ class TrainingArguments:
             Default: 8.
 
         logging_strategy (LoggingStrategy):
+            TODO:
+                - logging train loss/top 1/top 5/validation loss should be always on
+                - logging parameters then
+
             The logging strategy. Options:
                 - LoggingStrategy.NO: No logging is performed.
                 - LoggingStrategy.STEPS: Log every `logging_steps` steps.
@@ -97,8 +93,6 @@ class TrainingArguments:
 
     output_dir: Optional[str] = None
     overwrite_output_dir: bool = True
-    do_train: bool = True
-    do_eval: bool = True
     seed: int = 42
     full_determinism: bool = False
     num_epochs: int = 50
