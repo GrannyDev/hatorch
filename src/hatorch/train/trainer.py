@@ -240,8 +240,12 @@ class Trainer:
         epoch_loss = 0.0
         progress_bar = tqdm(
             self.train_loader,
-            desc=f"Epoch {self.state.epoch}/{args.num_epochs} | Step {self.state.global_step}",
+            desc=f"Epoch {self.state.epoch}/{args.num_epochs}",
+            unit="batch",
+            dynamic_ncols=True,
+            colour="cyan",
         )
+        progress_bar.set_postfix(step=self.state.global_step, loss=f"{0:.4f}")
 
         self.model.model.train(True)
 
@@ -291,7 +295,10 @@ class Trainer:
             # TQDM Description
             if self.state.global_step % args.tqdm_steps == 0:
                 progress_bar.set_description(
-                    f"Epoch {self.state.epoch}/{args.num_epochs} | Step {self.state.global_step} | Loss {step_loss:.4f}"
+                    f"Epoch {self.state.epoch}/{args.num_epochs}"
+                )
+                progress_bar.set_postfix(
+                    step=self.state.global_step, loss=f"{step_loss:.4f}"
                 )
 
             if self.control.should_evaluate:
@@ -364,7 +371,12 @@ class Trainer:
         avg_vloss = total_loss / len(self.valid_loader)
 
         logger.info(
-            f"Avg-vloss: {avg_vloss:.4f} | Top-1: {top1_accuracy:.2f}% | Top-5: {top5_accuracy:.2f}%"
+            "Eval (E%d|S%d) - Loss: %.4f | Top-1: %.2f%% | Top-5: %.2f%%",
+            self.state.epoch,
+            self.state.global_step,
+            avg_vloss,
+            top1_accuracy,
+            top5_accuracy,
         )
         return avg_vloss, top1_accuracy, top5_accuracy
 
