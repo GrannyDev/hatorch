@@ -96,6 +96,7 @@ class TrainingArguments:
     """
 
     output_dir: Optional[str] = None
+    overwrite_output_dir: bool = True
     do_train: bool = True
     do_eval: bool = True
     seed: int = 42
@@ -113,10 +114,6 @@ class TrainingArguments:
     logging_steps: int = 100
     tqdm_steps: int = 300
     log_parameters: bool = False
-
-    def __post_init__(self):
-        # TODO: Refactoring here !
-        pass
 
     def to_dict(self):
         """

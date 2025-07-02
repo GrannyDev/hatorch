@@ -12,7 +12,7 @@ from .trainer_callback import TrainerCallback
 from .training_args import TrainingArguments
 from .utils import *
 
-
+import shutil
 import json
 import csv
 import datetime
@@ -53,13 +53,16 @@ class Trainer:
         self.compute_loss_func = compute_loss_func
         self.args = args
         self.lr_scheduler = lr_scheduler
-        self.callbacks = callbacks
+
+        if callbacks is None:
+            self.callbacks = []  # TODO: Default callbacks list
+        else:
+            self.callbacks = callbacks
 
         self.state = TrainerState()
         self.control = TrainerControl()
 
         # Output dir
-        # TODO: Refactor
         if self.args.output_dir is None:
             self._init_args_output_dir()
 
@@ -78,10 +81,24 @@ class Trainer:
 
     def _create_output_dir(self):
         if os.path.exists(self.args.output_dir):
-            logger.warn(f"Output directory {self.args.output_dir} already exists")
-            # TODO: Handle overwrite logic
+            logger.info("Output directory '%s' already exists.", self.args.output_dir)
+
+            # Overwriting logic
+            if self.args.overwrite_output_dir:
+                logger.warning(
+                    "Overwriting output directory '%s'.", self.args.output_dir
+                )
+                shutil.rmtree(self.args.output_dir)
+                os.makedirs(self.args.output_dir, exist_ok=False)
+            else:
+                error_msg = (
+                    f"Output directory '{self.args.output_dir}' already exists and "
+                    f"`overwrite_output_dir` is False."
+                )
+                logger.error(error_msg)
+                raise FileExistsError(error_msg)
         else:
-            logger.info(f"Creating output directory {self.args.output_dir}")
+            logger.info("Creating output directory '%s'.", self.args.output_dir)
             os.makedirs(self.args.output_dir, exist_ok=False)
 
     def save_training_args(self):
@@ -115,6 +132,10 @@ class Trainer:
         }
         with open(lr_scheduler_save_path, "w") as f:
             json.dump(lr_scheduler_dict, f, indent=4)
+
+    def _call_callbacks(self, event_name: str, **kwargs):
+        for cb in self.callbacks:
+            getattr(cb, event_name)(self.state, self.control, **kwargs)
 
     def train(
         self,
