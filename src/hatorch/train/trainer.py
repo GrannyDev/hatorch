@@ -202,15 +202,7 @@ class Trainer:
             metrics["Training/Loss"] = avg_epoch_loss
 
             # TrainerControl flags
-            # Epoch eval
-            self.control.should_evaluate = (
-                args.eval_strategy == EvaluationStrategy.EPOCH
-            )
-            # Epoch save
-            self.control.should_save = args.save_strategy == SaveStrategy.EPOCH
-
-            # Epoch log
-            self.control.should_log = args.logging_strategy == LoggingStrategy.EPOCH
+            self._update_control_flags()
 
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
@@ -222,10 +214,7 @@ class Trainer:
                 if self.state.best_metric is None or avg_vloss < self.state.best_metric:
                     self.state.best_metric = avg_vloss
                     self.state.best_global_step = self.state.global_step
-                    self.control.should_save = (
-                        self.control.should_save
-                        or args.save_strategy == SaveStrategy.BEST
-                    )
+                    self.control.should_save |= args.save_strategy == SaveStrategy.BEST
 
             if self.control.should_log:
                 self._log(self.state.epoch, summary_writer, metrics)
@@ -276,21 +265,7 @@ class Trainer:
             metrics["Training/Loss"] = step_loss
 
             # TrainerControl flags
-            # Step eval
-            self.control.should_evaluate = (
-                args.eval_strategy == EvaluationStrategy.STEPS
-                and self.state.global_step % args.eval_steps == 0
-            )
-            # Step save
-            self.control.should_save = (
-                args.save_strategy == SaveStrategy.STEPS
-                and self.state.global_step % args.save_steps == 0
-            )
-            # Step logging
-            self.control.should_log = (
-                args.logging_strategy == LoggingStrategy.STEPS
-                and self.state.global_step % args.logging_steps == 0
-            )
+            self._update_control_flags()
 
             # TQDM Description
             if self.state.global_step % args.tqdm_steps == 0:
@@ -379,6 +354,34 @@ class Trainer:
             top5_accuracy,
         )
         return avg_vloss, top1_accuracy, top5_accuracy
+
+    def _update_control_flags(self):
+        args = self.args
+
+        # Epoch logic
+        ## evaluation
+        self.control.should_evaluate = args.eval_strategy == EvaluationStrategy.EPOCH
+        ## save
+        self.control.should_save = args.save_strategy == SaveStrategy.EPOCH
+        ## log
+        self.control.should_log = args.logging_strategy == LoggingStrategy.EPOCH
+
+        # Step logic
+        ## evaluation
+        self.control.should_evaluate |= (
+            args.eval_strategy == EvaluationStrategy.STEPS
+            and self.state.global_step % args.eval_steps == 0
+        )
+        ## save
+        self.control.should_save |= (
+            args.save_strategy == SaveStrategy.STEPS
+            and self.state.global_step % args.save_steps == 0
+        )
+        ## log
+        self.control.should_log |= (
+            args.logging_strategy == LoggingStrategy.STEPS
+            and self.state.global_step % args.logging_steps == 0
+        )
 
     def _save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"
