@@ -1,4 +1,5 @@
 import pytest
+import math
 
 import torch
 import torch.nn as nn
@@ -14,6 +15,8 @@ from hatorch.train import (
 )
 
 TEST_DEVICE = "cpu"
+INPUT_SIZE = (2, 2)
+NUM_CLASSES = 3
 NUM_EPOCHS = 1
 BATCH_SIZE = 2
 DATASET_SIZE = 4
@@ -23,16 +26,18 @@ SEED = 0xC0FFEE
 class _DummyModel(nn.Module):
     def __init__(self):
         super().__init__()
-
-        self.lin = torch.nn.Linear(BATCH_SIZE, 1)
+        self.conv = torch.nn.Conv2d(in_channels=1, out_channels=4, kernel_size=1)
+        self.lin = torch.nn.Linear(4 * 2 * 2, NUM_CLASSES)
 
     def forward(self, x):
+        x = self.conv(x)
+        x = torch.flatten(x, 1)
         return self.lin(x)
 
 
 class DummyModel(Model):
     name = "DummyModel"
-    recommended_input_size = None
+    recommended_input_size = INPUT_SIZE
 
     def get_model(self, _pretrained: bool) -> torch.nn.Module:
         return _DummyModel()
@@ -46,10 +51,9 @@ def make_trainer(
     eval_steps=1,
     save_steps=1,
 ):
-
-    # Dataset trivial x = y
-    inps = torch.arange(DATASET_SIZE, dtype=torch.float32)
-    tgts = torch.arange(DATASET_SIZE, dtype=torch.float32)
+    inps = torch.ones((DATASET_SIZE, 1, *INPUT_SIZE), dtype=torch.float32)
+    class_one = torch.tensor(1)
+    tgts = class_one.repeat(DATASET_SIZE)
     dataset = TensorDataset(inps, tgts)
     loader = DataLoader(dataset, batch_size=BATCH_SIZE)
 
@@ -76,7 +80,7 @@ def make_trainer(
         train_loader=loader,
         valid_loader=loader,
         optimizer=optimizer,
-        compute_loss_func=nn.MSELoss(),
+        compute_loss_func=nn.CrossEntropyLoss(),
         args=args,
     )
 
@@ -84,9 +88,57 @@ def make_trainer(
 def test_trainer_state():
     trainer = make_trainer()
     trainer.train()
-    # Dataset size = 4, batch_size = 2 => 2 steps/epoch => 4 steps total
-    assert trainer.state.global_step == DATASET_SIZE / BATCH_SIZE
+    assert trainer.state.global_step == 2  # DATASET_SIZE / BATCH_SIZE
     assert trainer.state.epoch == NUM_EPOCHS
     assert trainer.state.best_metric == None
     assert trainer.state.best_global_step == None
     assert trainer.state.log_history == []
+
+
+def test_eval_every_step():
+    trainer = make_trainer(
+        eval_strategy=EvaluationStrategy.STEPS,
+        eval_steps=1,
+    )
+    trainer.train()
+    assert trainer.state.log_history == []
+    assert math.isclose(
+        trainer.state.best_metric,
+        0.17028550803661346,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert trainer.state.best_global_step == 2
+
+
+def test_log_every_step():
+    trainer = make_trainer(
+        logging_strategy=LoggingStrategy.STEPS,
+        eval_strategy=EvaluationStrategy.STEPS,
+        eval_steps=1,
+        logging_steps=1,
+    )
+    trainer.train()
+
+    # Logging
+    assert len(trainer.state.log_history) == 3
+    first_step = trainer.state.log_history[0]
+    assert first_step["Evaluation/Top1"] == 100.0
+    assert first_step["Evaluation/Top5"] == 100.0
+    assert math.isclose(
+        first_step["Training/Loss"],
+        1.149220585823059,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert math.isclose(
+        first_step["Evaluation/Loss"],
+        0.854855477809906,
+        rel_tol=1e-6,  # relative tolerance
+    )
+
+    # Evaluation
+    assert math.isclose(
+        trainer.state.best_metric,
+        0.6319864392280579,  # ???
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert trainer.state.best_global_step == 2

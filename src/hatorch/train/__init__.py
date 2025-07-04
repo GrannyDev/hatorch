@@ -11,6 +11,8 @@ from .utils import (
     SaveStrategy,
 )
 
+from .trainer_callback import LogParametersHistogramCallback
+
 __all__ = [
     "Trainer",
     "TrainingArguments",
@@ -20,6 +22,4 @@ __all__ = [
     "LoggingStrategy",
     "EvaluationStrategy",
     "SaveStrategy",
-    "set_seed",
-    "enable_full_determinism",
 ]

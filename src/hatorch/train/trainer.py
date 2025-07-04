@@ -142,16 +142,19 @@ class Trainer:
 
     def _call_callbacks(self, event_name: str, **kwargs):
         for cb in self.callbacks:
-            getattr(cb, event_name)(self.state, self.control, **kwargs)
+            getattr(cb, event_name)(
+                self.model, self.state, self.control, self.args, **kwargs
+            )
 
     def _log(self, step: int, summary_writer: SummaryWriter, metrics: dict[str, float]):
+        # TODO: put it in a call back
         for key, value in metrics.items():
             summary_writer.add_scalar(key, value, step)
 
         # Historic
         self.state.log_history.append(metrics.copy())
-        # # Callback
-        # self._call_callbacks("on_log", logs=metrics)
+        # Callback
+        self._call_callbacks("on_log", logs=metrics, summary_writer=summary_writer)
 
     def train(
         self,
@@ -315,31 +318,43 @@ class Trainer:
                     target = target.to(self.device)
                     output = self.model.model(input)
 
+                batch_size, num_classes = output.shape
                 # Top-1
                 _, top1_prediction = torch.max(output, dim=1)
                 top1_correct += (top1_prediction == target).sum().item()
 
                 # Top-5
-                # outputs.topk(k=5) returns a tuple (values, indices)
-                _, top5_prediction = output.topk(k=5, dim=1, largest=True, sorted=True)
-                # Check if the correct label is among the top 5 predictions for each sample
+                # Top-k : min entre 5 et num_classes
+                k = min(5, num_classes)
+                _, topk_prediction = output.topk(k=k, dim=1, largest=True, sorted=True)
                 top5_correct += (
-                    (
-                        top5_prediction.eq(
-                            target.view(-1, 1).expand_as(top5_prediction)
-                        ).sum(dim=1)
-                        > 0
-                    )
+                    topk_prediction.eq(target.view(-1, 1))
+                    .sum(dim=1)
+                    .clamp(max=1)
                     .sum()
                     .item()
                 )
+
+                # # outputs.topk(k=5) returns a tuple (values, indices)
+                # _, top5_prediction = output.topk(k=5, dim=1, largest=True, sorted=True)
+                # # Check if the correct label is among the top 5 predictions for each sample
+                # top5_correct += (
+                #     (
+                #         top5_prediction.eq(
+                #             target.view(-1, 1).expand_as(top5_prediction)
+                #         ).sum(dim=1)
+                #         > 0
+                #     )
+                #     .sum()
+                #     .item()
+                # )
 
                 # Loss
                 loss = self.compute_loss_func(output, target)
                 total_loss += loss.item()
 
-                # Total
-                total += target.size(0)
+                # Total samples
+                total += batch_size
 
         top1_accuracy = 100 * top1_correct / total
         top5_accuracy = 100 * top5_correct / total
