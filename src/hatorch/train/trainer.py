@@ -1,7 +1,6 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 
-import json
 import os
 from typing import Optional, Callable, List
 import shutil
@@ -19,7 +18,9 @@ from .trainer_control import TrainerControl
 from .training_args import TrainingArguments
 from .callbacks import (
     TrainerCallback,
-    LogParametersHistogramCallback,
+    SaveTrainingArgsCallback,
+    SaveOptimizerCallback,
+    SaveLRSchedulerCallback,
 )
 from .utils import (
     enable_full_determinism,
@@ -29,13 +30,14 @@ from .utils import (
     LoggingStrategy,
 )
 
-DEFAULT_CALLBACKS = []
+DEFAULT_CALLBACKS = [
+    SaveTrainingArgsCallback(),
+    SaveOptimizerCallback(),
+    SaveLRSchedulerCallback(),
+]
 
 
 class Trainer:
-    OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
-    LR_SCHEDULER_PARAM_FILENAME = "lr_scheduler_param.json"
-    TRAIN_ARGS_FILENAME = "training_args.json"
 
     def __init__(
         self,
@@ -106,38 +108,6 @@ class Trainer:
             logger.info("Creating output directory '%s'.", args.output_dir)
             os.makedirs(args.output_dir, exist_ok=False)
 
-    def save_training_args(self):
-        training_args_save_path = os.path.join(
-            self.args.output_dir, self.TRAIN_ARGS_FILENAME
-        )
-        with open(training_args_save_path, "w") as f:
-            f.write(self.args.to_json_string())
-
-    # save optimizer state dict as text file and checkpoint file
-    def save_optimizer(self):
-        optimizer_save_path = os.path.join(
-            self.args.output_dir, self.OPTIMIZER_PARAM_FILENAME
-        )
-        optimizer_state_dict = self.optimizer.state_dict()
-        optimizer_param = {
-            "optimizer_name": self.optimizer.__class__.__name__,
-            "param_groups": optimizer_state_dict["param_groups"],
-        }
-        with open(optimizer_save_path, "w") as f:
-            json.dump(optimizer_param, f, indent=4)
-
-    def save_lr_scheduler(self):
-        lr_scheduler_save_path = os.path.join(
-            self.args.output_dir, self.LR_SCHEDULER_PARAM_FILENAME
-        )
-        lr_scheduler_state_dict = self.lr_scheduler.state_dict()
-        lr_scheduler_dict = {
-            "name": self.lr_scheduler.__class__.__name__,
-            "state_dict": lr_scheduler_state_dict,
-        }
-        with open(lr_scheduler_save_path, "w") as f:
-            json.dump(lr_scheduler_dict, f, indent=4)
-
     def _call_callbacks(self, event_name: str, **kwargs):
         for cb in self.callbacks:
             getattr(cb, event_name)(
@@ -182,12 +152,6 @@ class Trainer:
         scaler = torch.GradScaler(device=self.device, enabled=args.amp)
 
         self._call_callbacks("on_train_begin")
-
-        # TODO: in "on_train_begin"
-        self.save_training_args()
-        self.save_optimizer()
-        if self.lr_scheduler is not None:
-            self.save_lr_scheduler()
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()

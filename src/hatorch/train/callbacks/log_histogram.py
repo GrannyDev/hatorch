@@ -6,7 +6,6 @@ import torch
 from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
-from torch.utils.tensorboard import SummaryWriter
 
 from hatorch.models import Model
 from hatorch.train.trainer_state import TrainerState
