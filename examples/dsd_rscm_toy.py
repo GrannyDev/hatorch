@@ -1,22 +1,19 @@
 import torch
+from torch.optim.lr_scheduler import CosineAnnealingLR
 
-from datasets import ImageNet
 from hatorch.datasets import CIFAR100
-from hatorch.utils.device import get_device
 from hatorch.models import ResNet56
-from hatorch.utils.trainer import Trainer
-from hatorch.quantizers import LsqWeights, LsqWeightsRscm
+from hatorch.quantizers import LsqUniform, LsqNonUniform
 from hatorch.utils import ModelQuantizer, QuantizeConfig
-from torch.optim.lr_scheduler import CosineAnnealingLR, CosineAnnealingWarmRestarts
-
-from models import AlexNet
+from hatorch.utils.device import get_device
+from hatorch.utils.trainer import Trainer
 
 
 def main():
     device = get_device(True)
     targets = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(device)
     model = ResNet56(device, True, True)
-    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeightsRscm(targets, device)), QuantizeConfig(weight=LsqWeightsRscm(targets, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
+    quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqNonUniform(targets, device)), QuantizeConfig(weight=LsqNonUniform(targets, device)), QuantizeConfig(weight=LsqUniform(8, device)), QuantizeConfig(weight=LsqUniform(8, device)))
     quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01)

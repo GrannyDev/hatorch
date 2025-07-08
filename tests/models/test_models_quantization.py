@@ -16,7 +16,7 @@ from hatorch.models import (
     ResNet56,
 )
 from hatorch.utils import ModelQuantizer, QuantizeConfig
-from hatorch.quantizers import LsqWeights
+from hatorch.quantizers import LsqUniform
 from hatorch.utils import QuantizedLinear, QuantizedConv2d
 
 PRETRAINED = False
@@ -50,7 +50,7 @@ def test_layer_replacement(ModelClass):
     ]
 
     # Setup quantization config
-    configs = [QuantizeConfig(weight=LsqWeights(bits, DEVICE)) for bits in (2, 4, 6, 8)]
+    configs = [QuantizeConfig(weight=LsqUniform(bits, DEVICE)) for bits in (2, 4, 6, 8)]
     quantizer = ModelQuantizer(model_instance, *configs)
     quantizer.quantize_model()
 

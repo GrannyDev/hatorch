@@ -1,12 +1,10 @@
 import torch
+from torch.optim.lr_scheduler import CosineAnnealingLR
 
 from hatorch.datasets import CIFAR100
-from hatorch.utils.device import get_device
 from hatorch.models import ResNet56
+from hatorch.utils.device import get_device
 from hatorch.utils.trainer import Trainer
-from hatorch.quantizers import LsqWeights
-from hatorch.utils import ModelQuantizer, QuantizeConfig
-from torch.optim.lr_scheduler import CosineAnnealingLR
 
 
 def main():

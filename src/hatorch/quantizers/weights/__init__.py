@@ -1,2 +1,2 @@
-from .lsqweigths import LsqWeights
-from .lsqweigthsrscm import LsqWeightsRscm
+import weights.lsq_non_uniform_weights
+import weights.lsq_uniform_weights

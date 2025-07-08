@@ -4,7 +4,7 @@ from torch.optim.lr_scheduler import LinearLR
 
 from hatorch.datasets import MNIST, CIFAR100
 from hatorch.models import Lenet, ResNet20, ResNet56
-from hatorch.quantizers import LNS1, lns1_zero_emulation, LsqWeights
+from hatorch.quantizers import LNS1, lns1_zero_emulation, LsqUniform
 from hatorch.train import (
     Trainer,
     TrainingArguments,

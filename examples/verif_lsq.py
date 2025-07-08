@@ -1,22 +1,18 @@
-import pickle
-
 import torch
-import torch.nn.functional as F
-import math
 from torch.autograd import Variable
 import matplotlib.pyplot as plt
 import matplotlib
 
-from hatorch.quantizers.weights.lsqweigths import LsqWeightsQuantizer
-from hatorch.quantizers.weights.lsqweigthsrscm import LsqWeightsRscmQuantizer
+from autograd.lsq_uniform_quantizer import LsqUniformQuantizerWeights
+from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
 
-matplotlib.use("pgf")
-matplotlib.rcParams.update({
-    "pgf.texsystem": "pdflatex",
-    'font.family': 'serif',
-    'text.usetex': True,
-    'pgf.rcfonts': False,
-})
+# matplotlib.use("pgf")
+# matplotlib.rcParams.update({
+#     "pgf.texsystem": "pdflatex",
+#     'font.family': 'serif',
+#     'text.usetex': True,
+#     'pgf.rcfonts': False,
+# })
 
 ####################################################################################################
 # Stolen from hustzxd's github : https://github.com/hustzxd/LSQuantization/blob/master/STE_LSQ.ipynb
@@ -47,18 +43,19 @@ for i in range(4100):
     weight = Variable(torch.Tensor([value]), requires_grad=True)
     alpha_int4 = torch.ones(1, requires_grad=True)
     alpha_rscm = torch.ones(1, requires_grad=True)
+    is_init = torch.Tensor([True])
 
     ws.append(weight.data.item())
 
     # INT4 quantization
-    w_q_int4 = LsqWeightsQuantizer.apply(weight, alpha_int4, Qn, Qp, g)
+    w_q_int4 = LsqUniformQuantizerWeights.apply(weight, alpha_int4, Qn, Qp, g, is_init)
     wqs_int4.append(w_q_int4.data.item())
     w_q_int4.backward(retain_graph=True)
     alpha_grads_int4.append(alpha_int4.grad.item())
 
     # RSCM quantization (run separately to prevent in-place gradient overwrite)
     weight_rscm = Variable(torch.Tensor([value]), requires_grad=True)
-    w_q_rscm = LsqWeightsRscmQuantizer.apply(weight_rscm, alpha_rscm, targets, Qn_rscm, Qp_rscm, g)
+    w_q_rscm = LsqNonUniformQuantizer.apply(weight_rscm, alpha_rscm, targets, Qn_rscm, Qp_rscm, g)
     wqs_rscm.append(w_q_rscm.data.item())
     w_q_rscm.backward(retain_graph=True)
     alpha_grads_rscm.append(alpha_rscm.grad.item())
@@ -80,5 +77,5 @@ plt.ylabel('dvhat/ds', fontsize=15)
 plt.legend()
 
 plt.tight_layout()
-plt.savefig("lsq_comparison.pgf", format='pgf')
-#plt.show()
+# plt.savefig("lsq_comparison.pgf", format='pgf')
+plt.show()

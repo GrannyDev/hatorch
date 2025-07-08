@@ -1,7 +1,7 @@
 from .basequantizer import BaseQuantizer
-from .weights.lsqweigths import LsqWeights
-from .weights.lsqweigthsrscm import LsqWeightsRscm
+from weights.lsq_uniform_weights import LsqUniformWeights
+from weights.lsq_non_uniform_weights import LsqNonUniformWeights
 from .lns1 import (LNS1, lns1_zero_emulation)
 
 
-__all__ = ["BaseQuantizer", "LsqWeights", "LsqWeightsRscm", "LNS1", "lns1_zero_emulation"]
+__all__ = ["BaseQuantizer", "LsqUniformWeights", "LsqNonUniformWeights", "LNS1", "lns1_zero_emulation"]
