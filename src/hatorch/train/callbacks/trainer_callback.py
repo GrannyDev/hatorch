@@ -11,6 +11,28 @@ from hatorch.train.training_args import TrainingArguments
 
 
 class TrainerCallback:
+    def on_init_end(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        pass
+
+    def on_train_begin(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        pass
+
     def on_log(
         self,
         model: Model,

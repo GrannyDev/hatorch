@@ -2,9 +2,9 @@
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 
 import json
-import shutil
 import os
 from typing import Optional, Callable, List
+import shutil
 
 import torch
 from torch.utils.tensorboard import SummaryWriter
@@ -17,7 +17,10 @@ from hatorch.utils.logger import logger
 from .trainer_state import TrainerState
 from .trainer_control import TrainerControl
 from .training_args import TrainingArguments
-from .callbacks import TrainerCallback, LogParametersHistogramCallback
+from .callbacks import (
+    TrainerCallback,
+    LogParametersHistogramCallback,
+)
 from .utils import (
     enable_full_determinism,
     set_seed,
@@ -26,9 +29,7 @@ from .utils import (
     LoggingStrategy,
 )
 
-DEFAULT_CALLBACKS = [
-    LogParametersHistogramCallback(),
-]
+DEFAULT_CALLBACKS = []
 
 
 class Trainer:
@@ -64,10 +65,16 @@ class Trainer:
         if callbacks is None:
             self.callbacks = DEFAULT_CALLBACKS
         else:
-            self.callbacks = callbacks
+            self.callbacks = DEFAULT_CALLBACKS + callbacks
 
         self.state = TrainerState()
         self.control = TrainerControl()
+
+        # Create output directory before `SummaryWriter` init
+        self._create_output_dir()
+
+        # Setup loggers
+        self.summary_writer = SummaryWriter(self.args.output_dir)
 
         # Seed
         if self.args.full_determinism:
@@ -75,27 +82,29 @@ class Trainer:
         else:
             set_seed(self.args.seed)
 
+        # Callback "on_init_end"
+        self._call_callbacks("on_init_end")
+
     def _create_output_dir(self):
-        if os.path.exists(self.args.output_dir):
-            logger.info("Output directory '%s' already exists.", self.args.output_dir)
+        args = self.args
+        if os.path.isdir(args.output_dir):
+            logger.info("Output directory '%s' already exists.", args.output_dir)
 
             # Overwriting logic
-            if self.args.overwrite_output_dir:
-                logger.warning(
-                    "Overwriting output directory '%s'.", self.args.output_dir
-                )
-                shutil.rmtree(self.args.output_dir)
-                os.makedirs(self.args.output_dir, exist_ok=False)
+            if args.overwrite_output_dir:
+                logger.warning("Overwriting output directory '%s'.", args.output_dir)
+                shutil.rmtree(args.output_dir)
+                os.makedirs(args.output_dir, exist_ok=False)
             else:
                 error_msg = (
-                    f"Output directory '{self.args.output_dir}' already exists and "
+                    f"Output directory '{args.output_dir}' already exists and "
                     f"`overwrite_output_dir` is False."
                 )
                 logger.error(error_msg)
                 raise FileExistsError(error_msg)
         else:
-            logger.info("Creating output directory '%s'.", self.args.output_dir)
-            os.makedirs(self.args.output_dir, exist_ok=False)
+            logger.info("Creating output directory '%s'.", args.output_dir)
+            os.makedirs(args.output_dir, exist_ok=False)
 
     def save_training_args(self):
         training_args_save_path = os.path.join(
@@ -141,14 +150,14 @@ class Trainer:
                 **kwargs,
             )
 
-    def _log(self, step: int, summary_writer: SummaryWriter, metrics: dict[str, float]):
+    def _log(self, step: int, metrics: dict[str, float]):
         for key, value in metrics.items():
-            summary_writer.add_scalar(key, value, step)
+            self.summary_writer.add_scalar(key, value, step)
 
         # Historic
         self.state.log_history.append(metrics.copy())
         # Callback
-        self._call_callbacks("on_log", logs=metrics, summary_writer=summary_writer)
+        self._call_callbacks("on_log", logs=metrics, summary_writer=self.summary_writer)
 
     def train(
         self,
@@ -157,18 +166,28 @@ class Trainer:
     ):
         args = self.args
 
-        self._create_output_dir()
-        self.save_training_args()
-        self.save_optimizer()
+        # Reset training de TrainerControl
+        self.control.new_training()
 
-        if self.lr_scheduler is not None:
-            self.save_lr_scheduler()
+        # Reset training de TrainerState
+        self.state.epoch = 0
+        self.state.global_step = 0
 
-        # Setup metrics
+        # Reset metrics
         metrics = {}
 
-        # Setup loggers
-        summary_writer = SummaryWriter(log_dir=args.output_dir)
+        # AMP Initialization
+        if args.amp:
+            logger.info("Using Automatic Mixed Precision (AMP)")
+        scaler = torch.GradScaler(device=self.device, enabled=args.amp)
+
+        self._call_callbacks("on_train_begin")
+
+        # TODO: in "on_train_begin"
+        self.save_training_args()
+        self.save_optimizer()
+        if self.lr_scheduler is not None:
+            self.save_lr_scheduler()
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
@@ -177,25 +196,13 @@ class Trainer:
             metrics["Evaluation/Top5"] = top5_acc
             self._log(self.state.epoch, summary_writer, metrics)
 
-        if args.amp:
-            logger.info("Using Automatic Mixed Precision (AMP)")
-        scaler = torch.GradScaler(device=self.device, enabled=args.amp)
-
-        # Train !
-        # Reset training de TrainerControl
-        self.control.new_training()
-
-        # Reset training de TrainerState
-        self.state.epoch = 0
-        self.state.global_step = 0
-
         for epoch in range(1, args.num_epochs + 1):
             # Reset epoch de TrainerControl
             self.control.new_epoch()
 
             self.state.epoch += 1
 
-            avg_epoch_loss = self._train_one_epoch(scaler, summary_writer)
+            avg_epoch_loss = self._train_one_epoch(scaler)
             metrics["Training/Loss"] = avg_epoch_loss
 
             # TrainerControl flags : Epoch logic
@@ -228,7 +235,7 @@ class Trainer:
 
         # TODO: Final evaluation
 
-    def _train_one_epoch(self, scaler: torch.GradScaler, summary_writer: SummaryWriter):
+    def _train_one_epoch(self, scaler: torch.GradScaler):
         args = self.args
         epoch_loss = 0.0
         progress_bar = tqdm(
@@ -311,7 +318,7 @@ class Trainer:
                 self._save_checkpoint(self.state.global_step)
 
             if self.control.should_log:
-                self._log(self.state.global_step, summary_writer, metrics)
+                self._log(self.state.global_step, metrics)
 
             self.state.global_step += 1
 

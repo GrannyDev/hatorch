@@ -101,5 +101,4 @@ class LogParametersHistogramCallback(TrainerCallback):
         elif args.logging_strategy == LoggingStrategy.EPOCH:
             step = state.epoch
 
-        print("SAVE HISTOGRAM")
         self._save_histogram(model, summary_writer, step)
