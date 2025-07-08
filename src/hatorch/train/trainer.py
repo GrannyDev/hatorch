@@ -1,7 +1,6 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 
-import datetime
 import json
 import shutil
 import os
@@ -10,18 +9,15 @@ from typing import Optional, Callable, List
 import torch
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
-import matplotlib.pyplot as plt
 from tqdm import tqdm
-import numpy as np
 
 from hatorch.models import Model
 from hatorch.utils.logger import logger
 
 from .trainer_state import TrainerState
 from .trainer_control import TrainerControl
-from .trainer_callback import TrainerCallback
 from .training_args import TrainingArguments
-
+from .callbacks import TrainerCallback, LogParametersHistogramCallback
 from .utils import (
     enable_full_determinism,
     set_seed,
@@ -29,6 +25,10 @@ from .utils import (
     SaveStrategy,
     LoggingStrategy,
 )
+
+DEFAULT_CALLBACKS = [
+    LogParametersHistogramCallback(),
+]
 
 
 class Trainer:
@@ -45,7 +45,7 @@ class Trainer:
         optimizer: torch.optim.Optimizer,
         compute_loss_func: Optional[Callable],
         args: TrainingArguments = None,
-        lr_scheduler: LRScheduler = None,
+        lr_scheduler: Optional[LRScheduler] = None,
         callbacks: Optional[List[TrainerCallback]] = None,
     ):
         if args is None:
@@ -62,29 +62,18 @@ class Trainer:
         self.lr_scheduler = lr_scheduler
 
         if callbacks is None:
-            self.callbacks = []  # TODO: Default callbacks list
+            self.callbacks = DEFAULT_CALLBACKS
         else:
             self.callbacks = callbacks
 
         self.state = TrainerState()
         self.control = TrainerControl()
 
-        # Output dir
-        if self.args.output_dir is None:
-            self._init_args_output_dir()
-
         # Seed
         if self.args.full_determinism:
             enable_full_determinism(self.args.seed)
         else:
             set_seed(self.args.seed)
-
-    def _init_args_output_dir(self):
-        model_name = self.model.name
-        current_time = datetime.datetime.now()
-        # Format current time to HH:MM_DD-MM-YYYY
-        current_time_str = current_time.strftime("%H:%M_%d-%m-%y")
-        self.args.output_dir = f"{model_name}_{current_time_str}"
 
     def _create_output_dir(self):
         if os.path.exists(self.args.output_dir):
@@ -143,11 +132,16 @@ class Trainer:
     def _call_callbacks(self, event_name: str, **kwargs):
         for cb in self.callbacks:
             getattr(cb, event_name)(
-                self.model, self.state, self.control, self.args, **kwargs
+                self.model,
+                self.state,
+                self.control,
+                self.args,
+                self.optimizer,
+                self.lr_scheduler,
+                **kwargs,
             )
 
     def _log(self, step: int, summary_writer: SummaryWriter, metrics: dict[str, float]):
-        # TODO: put it in a call back
         for key, value in metrics.items():
             summary_writer.add_scalar(key, value, step)
 
@@ -401,60 +395,3 @@ class Trainer:
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
         logger.info("Saving checkpoint to '%s'.", ckpt_path)
         torch.save(self.model.model.state_dict(), ckpt_path)
-
-    def _save_histogram(self, summary_writer, step: int):
-        if self.args.log_parameters:
-            for layer_name, layer in self.model.model.named_modules():
-                layer_name = layer_name.replace(".", "/")
-                # TODO: Refactor
-                if hasattr(layer, "qweight") and layer.Qw is not None:
-                    qweight = layer.qweight()
-                    self._save_quantized_params(
-                        layer_name + "/qweight",
-                        qweight,
-                        summary_writer,
-                        step,
-                    )
-                elif hasattr(layer, "weight"):
-                    weight = layer.weight.detach().cpu().numpy()
-                    summary_writer.add_histogram(
-                        layer_name + "/weight",
-                        weight,
-                        global_step=step,
-                    )
-
-                if hasattr(layer, "qbias") and layer.Qb is not None:
-                    qbias = layer.qbias()
-                    self._save_quantized_params(
-                        layer_name + "/qbias",
-                        qbias,
-                        summary_writer,
-                        step,
-                    )
-                elif hasattr(layer, "bias") and layer.bias is not None:
-                    bias = layer.bias.detach().cpu().numpy()
-                    summary_writer.add_histogram(
-                        layer_name + "/bias",
-                        bias,
-                        global_step=step,
-                    )
-
-    def _save_quantized_params(
-        self, tag: str, qparam, summary_writer: SummaryWriter, step: int
-    ):
-        w = qparam.detach().cpu().numpy().ravel()
-        # get the unique values *and* how many times each occurs
-        levels, counts = np.unique(w, return_counts=True)
-
-        # minimum gap
-        min_gap = np.min(levels[1:] - levels[:-1])
-
-        # Plot manually
-        fig, ax = plt.subplots()
-        ax.bar(levels, counts, width=min_gap / 2)
-        ax.set_xlabel("Quantized Value")
-        ax.set_ylabel("Count")
-
-        # Add to tensorboard
-        summary_writer.add_figure(tag, fig, global_step=step)
-        plt.close(fig)

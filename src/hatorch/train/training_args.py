@@ -1,9 +1,13 @@
+# Credits to https://github.com/huggingface/transformers/blob/v4.53.1/src/transformers/training_args.py
+
 import json
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Optional
 
 from .utils import SaveStrategy, EvaluationStrategy, LoggingStrategy
+
+from hatorch.utils.logger import logger
 
 
 @dataclass
@@ -109,10 +113,18 @@ class TrainingArguments:
     tqdm_steps: int = 300
     log_parameters: bool = False
 
+    def __post_init__(self):
+        if self.output_dir is None:
+            self.output_dir = "trainer_output"
+            logger.info(
+                "No output directory specified, defaulting to 'trainer_output'. "
+                "To change this behavior, specify --output_dir when creating TrainingArguments."
+            )
+
     def to_dict(self):
         """
         Serializes this instance.
-        
+
         Replace `Enum` by their values (for JSON serialization support).
         """
         # filter out fields that are defined as field(init=False)
