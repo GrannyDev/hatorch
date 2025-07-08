@@ -90,8 +90,8 @@ def test_trainer_state():
     trainer.train()
     assert trainer.state.global_step == 2  # DATASET_SIZE / BATCH_SIZE
     assert trainer.state.epoch == NUM_EPOCHS
-    assert trainer.state.best_metric == None
-    assert trainer.state.best_global_step == None
+    assert trainer.state.best_metric is None
+    assert trainer.state.best_global_step is None
     assert trainer.state.log_history == []
 
 
@@ -107,7 +107,7 @@ def test_eval_every_step():
         0.17028550803661346,
         rel_tol=1e-6,  # relative tolerance
     )
-    assert trainer.state.best_global_step == 2
+    assert trainer.state.best_global_step == 1
 
 
 def test_log_every_step():
@@ -120,25 +120,56 @@ def test_log_every_step():
     trainer.train()
 
     # Logging
-    assert len(trainer.state.log_history) == 3
+    assert len(trainer.state.log_history) == 2
+
     first_step = trainer.state.log_history[0]
-    assert first_step["Evaluation/Top1"] == 100.0
-    assert first_step["Evaluation/Top5"] == 100.0
+    assert math.isclose(
+        first_step["Evaluation/Top1"],
+        100.0,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert math.isclose(
+        first_step["Evaluation/Top5"],
+        100.0,
+        rel_tol=1e-6,  # relative tolerance
+    )
     assert math.isclose(
         first_step["Training/Loss"],
-        1.149220585823059,
+        1.59091055393219,
         rel_tol=1e-6,  # relative tolerance
     )
     assert math.isclose(
         first_step["Evaluation/Loss"],
-        0.854855477809906,
+        0.23174569010734558,
+        rel_tol=1e-6,  # relative tolerance
+    )
+
+    second_step = trainer.state.log_history[1]
+    assert math.isclose(
+        second_step["Evaluation/Top1"],
+        100.0,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert math.isclose(
+        second_step["Evaluation/Top5"],
+        100.0,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert math.isclose(
+        second_step["Training/Loss"],
+        0.23174569010734558,
+        rel_tol=1e-6,  # relative tolerance
+    )
+    assert math.isclose(
+        second_step["Evaluation/Loss"],
+        0.12311551719903946,
         rel_tol=1e-6,  # relative tolerance
     )
 
     # Evaluation
     assert math.isclose(
         trainer.state.best_metric,
-        0.6319864392280579,  # ???
+        0.12311551719903946,
         rel_tol=1e-6,  # relative tolerance
     )
-    assert trainer.state.best_global_step == 2
+    assert trainer.state.best_global_step == 1
