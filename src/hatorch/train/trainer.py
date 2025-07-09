@@ -146,7 +146,7 @@ class Trainer:
         self.state.global_step = 0
 
         # Reset metrics
-        metrics = {}
+        epoch_metrics = {}
 
         # AMP Initialization
         if args.amp:
@@ -157,20 +157,21 @@ class Trainer:
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            metrics["Evaluation/Loss"] = avg_vloss
-            metrics["Evaluation/Top1"] = top1_acc
-            metrics["Evaluation/Top5"] = top5_acc
-            self._log(metrics)
+            self._update_metrics(epoch_metrics, avg_vloss, top1_acc, top5_acc)
+            self._log_evaluation_metrics(0, epoch_metrics)
+            self._update_best_metric(avg_vloss)
 
         # TODO: no early-stopping mechanism
         for epoch in range(1, args.num_epochs + 1):
+            # Reset metrics
+            epoch_metrics = {}
+
             # Epoch reset of TrainerControl
             self.control.new_epoch()
 
             self.state.epoch = epoch
 
             avg_epoch_loss = self._train_one_epoch(scaler)
-            metrics["Training/Loss"] = avg_epoch_loss
 
             # TrainerControl flags : Epoch logic
             ## evaluation
@@ -184,12 +185,14 @@ class Trainer:
 
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                # Save validation metrics for current epoch
-                self._save_evaluation_metrics(metrics, avg_vloss, top1_acc, top5_acc)
+                self._update_metrics(epoch_metrics, avg_vloss, top1_acc, top5_acc)
+                self._log_evaluation_metrics(self.state.epoch, epoch_metrics)
                 self._update_best_metric(avg_vloss)
 
             if self.control.should_log:
-                self._log(metrics)
+                epoch_metrics["Training/Loss"] = avg_epoch_loss
+                self._log_training_metrics(self.state.epoch, epoch_metrics)
+                self._log(epoch_metrics)
 
             if self.control.should_save:
                 self._save_checkpoint(epoch)
@@ -210,9 +213,10 @@ class Trainer:
 
         self.model.model.train(True)
 
-        # metrics for current step
-        metrics = {}
         for input, target in progress_bar:
+            # metrics for current step
+            step_metrics = {}
+
             # Reset step of TrainerControl
             self.control.new_step()
 
@@ -232,9 +236,6 @@ class Trainer:
 
             step_loss = loss.item()
             epoch_loss += step_loss
-
-            # Save training metrics for current step
-            metrics["Training/Loss"] = step_loss
 
             # TrainerControl flags
             ## evaluation
@@ -265,14 +266,17 @@ class Trainer:
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
                 self.model.model.train(True)
-                self._save_evaluation_metrics(metrics, avg_vloss, top1_acc, top5_acc)
+                self._update_metrics(step_metrics, avg_vloss, top1_acc, top5_acc)
+                self._log_evaluation_metrics(self.state.global_step, step_metrics)
                 self._update_best_metric(avg_vloss)
 
             if self.control.should_save:
                 self._save_checkpoint(self.state.global_step)
 
             if self.control.should_log:
-                self._log(metrics)
+                step_metrics["Training/Loss"] = step_loss
+                self._log_training_metrics(self.state.global_step, step_metrics)
+                self._log(step_metrics)
 
             self.state.global_step += 1
 
@@ -344,8 +348,8 @@ class Trainer:
         logger.info("Saving checkpoint to '%s'.", ckpt_path)
         torch.save(self.model.model.state_dict(), ckpt_path)
 
-    def _save_evaluation_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
-        # Save validation metrics for current step
+    def _update_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
+        # Save evaluation metrics for current step
         metrics["Evaluation/Loss"] = avg_vloss
         metrics["Evaluation/Top1"] = top1_acc
         metrics["Evaluation/Top5"] = top5_acc
@@ -356,3 +360,12 @@ class Trainer:
             self.state.best_global_step = self.state.global_step
             # TODO: bit ugly
             self.control.should_save |= self.args.save_strategy == SaveStrategy.BEST
+
+    def _log_evaluation_metrics(self, step, metrics):
+        for key in ["Evaluation/Loss", "Evaluation/Top1", "Evaluation/Top5"]:
+            value = metrics[key]
+            self.summary_writer.add_scalar(key, value, step)
+
+    def _log_training_metrics(self, step, metrics):
+        key = "Training/Loss"
+        self.summary_writer.add_scalar(key, metrics[key], step)

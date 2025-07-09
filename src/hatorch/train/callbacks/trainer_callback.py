@@ -46,3 +46,14 @@ class TrainerCallback:
         summary_writer: SummaryWriter,
     ):
         pass
+
+    def on_evaluate(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        pass
