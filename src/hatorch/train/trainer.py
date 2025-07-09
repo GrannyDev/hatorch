@@ -130,6 +130,7 @@ class Trainer:
             "on_log", last_metrics=last_metrics, summary_writer=self.summary_writer
         )
 
+    # TODO: resume_from_checkpoint is not used
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -137,10 +138,10 @@ class Trainer:
     ):
         args = self.args
 
-        # Reset training de TrainerControl
+        # Reset TrainerControl
         self.control.new_training()
 
-        # Reset training de TrainerState
+        # Reset TrainerState
         self.state.epoch = 0
         self.state.global_step = 0
 
@@ -161,11 +162,12 @@ class Trainer:
             metrics["Evaluation/Top5"] = top5_acc
             self._log(metrics)
 
+        # TODO: no early-stopping mechanism
         for epoch in range(1, args.num_epochs + 1):
-            # Reset epoch de TrainerControl
+            # Epoch reset of TrainerControl
             self.control.new_epoch()
 
-            self.state.epoch += 1
+            self.state.epoch = epoch
 
             avg_epoch_loss = self._train_one_epoch(scaler)
             metrics["Training/Loss"] = avg_epoch_loss
@@ -183,14 +185,8 @@ class Trainer:
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
                 # Save validation metrics for current epoch
-                metrics["Evaluation/Loss"] = avg_vloss
-                metrics["Evaluation/Top1"] = top1_acc
-                metrics["Evaluation/Top5"] = top5_acc
-
-                if self.state.best_metric is None or avg_vloss < self.state.best_metric:
-                    self.state.best_metric = avg_vloss
-                    self.state.best_global_step = self.state.global_step
-                    self.control.should_save |= args.save_strategy == SaveStrategy.BEST
+                self._save_evaluation_metrics(metrics, avg_vloss, top1_acc, top5_acc)
+                self._update_best_metric(avg_vloss)
 
             if self.control.should_log:
                 self._log(metrics)
@@ -269,15 +265,8 @@ class Trainer:
             if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
                 self.model.model.train(True)
-                # Save validation metrics for current step
-                metrics["Evaluation/Loss"] = avg_vloss
-                metrics["Evaluation/Top1"] = top1_acc
-                metrics["Evaluation/Top5"] = top5_acc
-                # TODO: Duplicated in train()
-                if self.state.best_metric is None or avg_vloss < self.state.best_metric:
-                    self.state.best_metric = avg_vloss
-                    self.state.best_global_step = self.state.global_step
-                    self.control.should_save |= args.save_strategy == SaveStrategy.BEST
+                self._save_evaluation_metrics(metrics, avg_vloss, top1_acc, top5_acc)
+                self._update_best_metric(avg_vloss)
 
             if self.control.should_save:
                 self._save_checkpoint(self.state.global_step)
@@ -316,6 +305,7 @@ class Trainer:
                 top1_correct += (top1_prediction == target).sum().item()
 
                 # Top-5
+                # TODO: user should give metrics
                 # Top-k : min entre 5 et num_classes
                 k = min(5, num_classes)
                 _, topk_prediction = output.topk(k=k, dim=1, largest=True, sorted=True)
@@ -326,20 +316,6 @@ class Trainer:
                     .sum()
                     .item()
                 )
-
-                # # outputs.topk(k=5) returns a tuple (values, indices)
-                # _, top5_prediction = output.topk(k=5, dim=1, largest=True, sorted=True)
-                # # Check if the correct label is among the top 5 predictions for each sample
-                # top5_correct += (
-                #     (
-                #         top5_prediction.eq(
-                #             target.view(-1, 1).expand_as(top5_prediction)
-                #         ).sum(dim=1)
-                #         > 0
-                #     )
-                #     .sum()
-                #     .item()
-                # )
 
                 # Loss
                 loss = self.compute_loss_func(output, target)
@@ -367,3 +343,16 @@ class Trainer:
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
         logger.info("Saving checkpoint to '%s'.", ckpt_path)
         torch.save(self.model.model.state_dict(), ckpt_path)
+
+    def _save_evaluation_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
+        # Save validation metrics for current step
+        metrics["Evaluation/Loss"] = avg_vloss
+        metrics["Evaluation/Top1"] = top1_acc
+        metrics["Evaluation/Top5"] = top5_acc
+
+    def _update_best_metric(self, avg_vloss):
+        if self.state.best_metric is None or avg_vloss < self.state.best_metric:
+            self.state.best_metric = avg_vloss
+            self.state.best_global_step = self.state.global_step
+            # TODO: bit ugly
+            self.control.should_save |= self.args.save_strategy == SaveStrategy.BEST
