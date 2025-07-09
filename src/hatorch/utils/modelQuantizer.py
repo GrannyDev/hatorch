@@ -58,7 +58,7 @@ class ModelQuantizer:
             # Replace nn.Linear layers with QuantizedLinear, if desired
             if isinstance(child, nn.Linear) and self.linear_quantizers is not None:
                 if self.nbLinearLayers + self.nbConvLayers == 1 and self.first_layer_quantizers is not None:
-                    quant_layer = QuantizedLinear(child, self.first_layer_quantizers)
+                    quant_layer = QuantizedLinear(child, self.first_layer_quantizers, True)
                 else :
                     quant_layer = QuantizedLinear(child, self.linear_quantizers)
                 model._modules[name] = quant_layer
@@ -71,7 +71,7 @@ class ModelQuantizer:
             # Replace nn.Conv2d layers with QuantizedConv2d, if desired
             elif isinstance(child, nn.Conv2d) and self.conv_quantizers is not None:
                 if self.nbLinearLayers + self.nbConvLayers == 1 and self.first_layer_quantizers is not None:
-                    quant_layer = QuantizedConv2d(child, self.first_layer_quantizers)
+                    quant_layer = QuantizedConv2d(child, self.first_layer_quantizers, True)
                 else :
                     quant_layer = QuantizedConv2d(child, self.conv_quantizers)
                 model._modules[name] = quant_layer

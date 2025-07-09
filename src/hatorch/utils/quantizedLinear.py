@@ -6,12 +6,13 @@ from .quantizeConfig import QuantizeConfig
 
 
 class QuantizedLinear(nn.Linear):
-    def __init__(self, linear_layer, quantizers_config: QuantizeConfig):
+    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
         super(QuantizedLinear, self).__init__(
             linear_layer.in_features,
             linear_layer.out_features,
             linear_layer.bias is not None,
         )
+        self.is_first_layer = is_first_layer
         self.weight = nn.Parameter(
             linear_layer.weight.clone(), True
         )  # Weights are learnable
@@ -59,7 +60,7 @@ class QuantizedLinear(nn.Linear):
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias, self.out_features)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_features, self.is_first_layer)
         else:
             return quant_params_dict
 

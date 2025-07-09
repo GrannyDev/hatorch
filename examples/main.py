@@ -19,8 +19,8 @@ def main():
     model = ResNet20(True, True)
     quantizer = ModelQuantizer(
         model,
-        QuantizeConfig(weight=LsqNonUniformWeights(targets), activation=LsqUniformActivations(4)),
-        QuantizeConfig(weight=LsqNonUniformWeights(targets), activation=LsqUniformActivations(4)),
+        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
+        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
         QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
         QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
     )

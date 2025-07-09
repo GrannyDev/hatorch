@@ -21,7 +21,6 @@ class LsqUniformQuantizerWeights(torch.autograd.Function):
 
         ctx.save_for_backward(x, scale)
         ctx.other = qn, qp, g
-        #print(scale)
         return (x / scale).clip(qn, qp).round() * scale
 
     # Quantizer outputs only a single tensor, so it gets only one gradient

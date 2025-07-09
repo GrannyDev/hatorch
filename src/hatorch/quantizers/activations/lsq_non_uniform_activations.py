@@ -12,7 +12,7 @@ class LsqNonUniformActivations(BaseQuantizer):
     def __init__(self, targets: torch.Tensor):
         self.targets = targets
 
-    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int):
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int, is_first_layer: bool):
         if torch.min(self.targets).item() < 0:
             raise TypeError("Targets for non-uniform activations quantization must be non-negative.")
 

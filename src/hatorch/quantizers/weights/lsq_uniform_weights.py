@@ -13,7 +13,7 @@ class LsqUniformWeights(BaseQuantizer):
     def __init__(self, bits: int):
         self.bits = bits
 
-    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int):
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int, is_first_layer: bool):
         qn = -(2 ** (self.bits - 1))
         qp = 2 ** (self.bits - 1) - 1
         g = 1.0 / math.sqrt(weights.numel() * qp)

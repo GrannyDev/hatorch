@@ -12,7 +12,7 @@ class LsqNonUniformWeights(BaseQuantizer):
     def __init__(self, targets: torch.Tensor):
         self.targets = targets
 
-    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int):
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int, is_first_layer: bool):
         qn = torch.min(self.targets).item()
         qp = torch.max(self.targets).item()
         g = 1.0 / math.sqrt(weights.numel() * qp)

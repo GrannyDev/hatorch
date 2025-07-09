@@ -6,7 +6,7 @@ from .quantizeConfig import QuantizeConfig
 
 
 class QuantizedConv2d(nn.Conv2d):
-    def __init__(self, conv_layer, quantizers_config: QuantizeConfig):
+    def __init__(self, conv_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
         super(QuantizedConv2d, self).__init__(
             conv_layer.in_channels,
             conv_layer.out_channels,
@@ -18,7 +18,7 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.bias is not None,
             conv_layer.padding_mode,
         )
-
+        self.is_first_layer = is_first_layer
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
             self.bias = nn.Parameter(conv_layer.bias.clone(), True)
@@ -62,7 +62,7 @@ class QuantizedConv2d(nn.Conv2d):
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels, self.is_first_layer)
         else:
             return quant_params_dict
 
