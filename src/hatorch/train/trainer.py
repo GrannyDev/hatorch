@@ -18,6 +18,7 @@ from .trainer_control import TrainerControl
 from .training_args import TrainingArguments
 from .callbacks import (
     TrainerCallback,
+    LogMetricsCallback,
     SaveTrainingArgsCallback,
     SaveOptimizerCallback,
     SaveLRSchedulerCallback,
@@ -34,6 +35,7 @@ DEFAULT_CALLBACKS = [
     SaveTrainingArgsCallback(),
     SaveOptimizerCallback(),
     SaveLRSchedulerCallback(),
+    LogMetricsCallback(),
 ]
 
 
@@ -120,14 +122,13 @@ class Trainer:
                 **kwargs,
             )
 
-    def _log(self, step: int, metrics: dict[str, float]):
-        for key, value in metrics.items():
-            self.summary_writer.add_scalar(key, value, step)
-
+    def _log(self, last_metrics: dict[str, float]):
         # Historic
-        self.state.log_history.append(metrics.copy())
+        self.state.log_history.append(last_metrics.copy())
         # Callback
-        self._call_callbacks("on_log", logs=metrics, summary_writer=self.summary_writer)
+        self._call_callbacks(
+            "on_log", last_metrics=last_metrics, summary_writer=self.summary_writer
+        )
 
     def train(
         self,
@@ -158,7 +159,7 @@ class Trainer:
             metrics["Evaluation/Loss"] = avg_vloss
             metrics["Evaluation/Top1"] = top1_acc
             metrics["Evaluation/Top5"] = top5_acc
-            self._log(self.state.epoch, summary_writer, metrics)
+            self._log(metrics)
 
         for epoch in range(1, args.num_epochs + 1):
             # Reset epoch de TrainerControl
@@ -192,7 +193,7 @@ class Trainer:
                     self.control.should_save |= args.save_strategy == SaveStrategy.BEST
 
             if self.control.should_log:
-                self._log(self.state.epoch, summary_writer, metrics)
+                self._log(metrics)
 
             if self.control.should_save:
                 self._save_checkpoint(epoch)
@@ -282,7 +283,7 @@ class Trainer:
                 self._save_checkpoint(self.state.global_step)
 
             if self.control.should_log:
-                self._log(self.state.global_step, metrics)
+                self._log(metrics)
 
             self.state.global_step += 1
 

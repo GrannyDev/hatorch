@@ -42,7 +42,7 @@ class TrainerCallback:
         optimizer: torch.optim.Optimizer,
         lr_scheduler: Optional[LRScheduler],
         # Specific to `on_log`:
-        logs: Dict[str, float],
+        last_metrics: Dict[str, float],
         summary_writer: SummaryWriter,
     ):
         pass

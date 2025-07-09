@@ -91,13 +91,13 @@ class LogParametersHistogramCallback(TrainerCallback):
         optimizer: torch.optim.Optimizer,
         lr_scheduler: Optional[LRScheduler],
         # Specific to `on_log`:
-        logs: Dict[str, float],
+        last_metrics: Dict[str, float],
         summary_writer: SummaryWriter,
     ):
         step = 0
         if args.logging_strategy == LoggingStrategy.STEPS:
             step = state.global_step
-        elif args.logging_strategy == LoggingStrategy.EPOCH:
+        else:
             step = state.epoch
 
         self._save_histogram(model, summary_writer, step)
