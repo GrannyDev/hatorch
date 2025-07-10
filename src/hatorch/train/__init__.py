@@ -1,5 +1,8 @@
 from .trainer import Trainer
 from .training_args import TrainingArguments
+from .callbacks import TrainerCallback
+from .trainer_control import TrainerControl
+from .trainer_state import TrainerState
 from .utils import (
     set_seed,
     enable_full_determinism,
@@ -7,15 +10,14 @@ from .utils import (
     EvaluationStrategy,
     SaveStrategy,
 )
-from .metric_logger import MetricLogger
 
 __all__ = [
     "Trainer",
     "TrainingArguments",
+    "TrainerCallback",
+    "TrainerControl",
+    "TrainerState",
     "LoggingStrategy",
     "EvaluationStrategy",
     "SaveStrategy",
-    "set_seed",
-    "enable_full_determinism",
-    "MetricLogger",
 ]

@@ -21,21 +21,22 @@ def main():
     model.to_device(device)
 
     # Dataset
-    dataset = MNIST(64)
+    dataset = MNIST(256)
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
     # Hyperparameters
-    EPOCHS = 10
+    EPOCHS = 3
     optimizer = torch.optim.Adam(model.model.parameters(), lr=0.001)
     loss_fn = torch.nn.CrossEntropyLoss()
 
     # Train
     args = TrainingArguments(
-        output_dir="lenet_exp/FP32",
+        output_dir="Refactor/FP32",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.BEST,
         amp=False,
         log_parameters=True,
+        overwrite_output_dir=True,
     )
     trainer = Trainer(
         model,
