@@ -19,23 +19,31 @@ def main():
     model = ResNet20(True, True)
     quantizer = ModelQuantizer(
         model,
-        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
-        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
+        QuantizeConfig(weight=LsqUniformWeights(3), activation=LsqUniformActivations(3)),
+        QuantizeConfig(weight=LsqUniformWeights(3), activation=LsqUniformActivations(3)),
         QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
         QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
     )
     quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01)
-    # scheduler = MultiStepLR(optimizer, milestones=[20, 40, 60, 80, 100], gamma=0.1)
-    scheduler = CosineAnnealingLR(optimizer, 10)
-    # scheduler = CosineAnnealingWarmRestarts(optimizer, T_0=10, T_mult=2)
+    # print all the parameters in the model
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.67, nesterov=True)
+    # scheduler = MultiStepLR(optimizer, milestones=[3, 8, 15], gamma=0.1)
+    scheduler = CosineAnnealingLR(optimizer, 30, eta_min=1e-5)
+    # scheduler = CosineAnnealingWarmRestarts(optimizer, T_0=10, T_mult=2, eta_min=1e-5)
+    # scheduler = CosineAnnealingLR(optimizer, T_max=150, eta_min=1e-5)
     #trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler, resume_from_previous_state="/home/smith/PycharmProjects/hatorch/checkpoints/_epoch_10.state_epoch_5.state")
     trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler)
     #trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()
-    trainer.train(train_loader, valid_loader, 20, do_file_logging=True, valid_freq=1, update_freq=100)
+    trainer.train(train_loader, valid_loader, 30, do_file_logging=True, valid_freq=1, update_freq=100)
+
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.67, nesterov=True)
+    scheduler = CosineAnnealingLR(optimizer, 30, eta_min=1e-6)
+    trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler)
+    train_loader, valid_loader = dataset.get_train_valid_loader()
+    trainer.train(train_loader, valid_loader, 30, do_file_logging=True, valid_freq=1, update_freq=100)
 
 if __name__ == "__main__":
     main()

@@ -222,19 +222,20 @@ class Trainer:
             progress_bar = tqdm(train_loader, desc=f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int}")
             for i, (images, labels) in enumerate(progress_bar):
                 inputs, labs = images.to(self.device), labels.to(self.device)
-                self.optimizer.zero_grad()
                 outputs = self.model.model(inputs)
                 loss = self.criterion(outputs, labs)
+                self.optimizer.zero_grad()
                 loss.backward()
                 self.optimizer.step()
-                if self.scheduler:
-                    self.scheduler.step()
 
                 # Update tqdm every 'update_freq' iterations
                 if i % update_freq == 0:
                     loss_int = loss.item()
                     progress_bar.set_description(f"Epoch {epoch + 1}/{epochs}. Loss: {loss_int:.4f}")
                     logger.debug("Loss updated")
+
+            if self.scheduler:
+                self.scheduler.step()
 
             if self.saving_freq is not None and (epoch + 1) % self.saving_freq == 0:
                 self.save(self.saving_uri)
