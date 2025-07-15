@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
+from autograd.fake.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
 from basequantizer import BaseQuantizer
 
 

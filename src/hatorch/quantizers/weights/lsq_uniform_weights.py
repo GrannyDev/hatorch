@@ -1,14 +1,13 @@
 import math
 
 import torch
-from typing_extensions import override
 
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizerWeights
+from autograd import LsqUniformQuantizer
 from basequantizer import BaseQuantizer
 
 
 class LsqUniformWeights(BaseQuantizer):
-    quantizer = LsqUniformQuantizerWeights
+    quantizer = LsqUniformQuantizer
 
     def __init__(self, bits: int):
         self.bits = bits

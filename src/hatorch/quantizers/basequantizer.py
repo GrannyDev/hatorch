@@ -12,7 +12,7 @@ class BaseQuantizer(ABC):
         pass
 
     @abstractmethod
-    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int, is_first_layer: bool) -> dict:
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int, is_first_layer: bool, is_scaled: torch.Tensor = torch.Tensor([True])) -> dict:
         pass
 
     @abstractmethod
