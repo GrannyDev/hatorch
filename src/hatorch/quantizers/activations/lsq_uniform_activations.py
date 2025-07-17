@@ -22,6 +22,7 @@ class LsqUniformActivations(BaseQuantizer):
 
         g = 1.0 / math.sqrt(channels * qp)
         scale = torch.zeros(1)
+        print(f"Activations: qn: {qn}, qp: {qp}, g: {g}, scale: {scale}")
         return {"scale": scale, "qn": qn, "qp": qp, "g": g, "is_init": torch.Tensor([False])}
 
     def learnable_params(self) -> dict:
