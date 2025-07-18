@@ -9,12 +9,19 @@ from hatorch.train import (
     TrainingArguments,
     SaveStrategy,
 )
+from hatorch.train.callbacks import LogGradCallback, LogParametersHistogramCallback
 
 
 EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 256
+
+
+# List of callbacks to be used during training
+# LogParametersHistogramCallback: on each log event, record histograms of model parameters
+# LogGradCallback: on each log event, record gradient of model parameters
+CALLBACKS = [LogParametersHistogramCallback(), LogGradCallback()]
 
 
 def main():
@@ -62,6 +69,7 @@ def main():
         optimizer,
         loss_fn,
         args=args,
+        callbacks=CALLBACKS,
     )
 
     # Execute training
