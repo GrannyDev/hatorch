@@ -22,3 +22,6 @@ checkpoints/
 dist/
 
 *.pdf
+
+# Examples
+examples_log/
