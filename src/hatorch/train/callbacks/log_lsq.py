@@ -1,7 +1,8 @@
+"""Callback for logging learned LSQ quantizer scales to TensorBoard."""
+
 from typing import Dict, Optional
 
 import torch
-from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 
@@ -15,6 +16,10 @@ from .trainer_callback import TrainerCallback
 
 
 class LogLSQScaleCallback(TrainerCallback):
+    """
+    Logs learned LSQ scale parameters (weight, bias, activation, output) to TensorBoard.
+    """
+
     def on_log(
         self,
         model: Model,

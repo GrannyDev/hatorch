@@ -1,3 +1,10 @@
+"""Base trainer callback interface.
+
+Inspired by Hugging Face Transformers’ TrainerCallback
+(https://github.com/huggingface/transformers/blob/main/src/transformers/trainer_callback.py),
+licensed under Apache License 2.0.
+"""
+
 from typing import Dict, Optional
 
 import torch
@@ -11,6 +18,10 @@ from hatorch.train.training_args import TrainingArguments
 
 
 class TrainerCallback:
+    """
+    Callback base class for Trainer events.
+    """
+
     def on_init_end(
         self,
         model: Model,
@@ -20,7 +31,9 @@ class TrainerCallback:
         optimizer: torch.optim.Optimizer,
         lr_scheduler: Optional[LRScheduler],
     ):
-        pass
+        """
+        Event called at the end of the Trainer initialization.
+        """
 
     def on_train_begin(
         self,
@@ -31,7 +44,48 @@ class TrainerCallback:
         optimizer: torch.optim.Optimizer,
         lr_scheduler: Optional[LRScheduler],
     ):
-        pass
+        """
+        Event called at the beginning of training.
+        """
+
+    def on_train_end(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        """
+        Event called at the end of training.
+        """
+
+    def on_epoch_begin(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        """
+        Event called at the beginning of an epoch.
+        """
+
+    def on_epoch_end(
+        self,
+        model: Model,
+        state: TrainerState,
+        control: TrainerControl,
+        args: TrainingArguments,
+        optimizer: torch.optim.Optimizer,
+        lr_scheduler: Optional[LRScheduler],
+    ):
+        """
+        Event called at the end of an epoch.
+        """
 
     def on_log(
         self,
@@ -45,7 +99,9 @@ class TrainerCallback:
         last_metrics: Dict[str, float],
         summary_writer: SummaryWriter,
     ):
-        pass
+        """
+        Event called after logging metrics.
+        """
 
     def on_evaluate(
         self,
@@ -56,4 +112,6 @@ class TrainerCallback:
         optimizer: torch.optim.Optimizer,
         lr_scheduler: Optional[LRScheduler],
     ):
-        pass
+        """
+        Event called after an evaluation phase.
+        """
