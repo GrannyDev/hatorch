@@ -8,11 +8,9 @@ HATorch for _Hardware Aware PyTorch_ is a quantization-aware training framework 
 
 HATorch is still in the early stages of development. Important features are missing.
 
-## Getting Started
+## Setup guide
 
 ### Dependencies
-
-#### Classic linux distribution
 
 You need:
 
@@ -33,6 +31,6 @@ This project uses nix flake:
 - to build and test with CUDA: `nix build`
 - to build and test without CUDA: `nix build .#hatorch-no-cuda`
 
-### Usage
+## Getting Started
 
 See `examples/`
