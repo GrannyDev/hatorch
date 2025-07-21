@@ -2,7 +2,7 @@ from torch import nn, Tensor
 from torch.nn import functional as F
 
 from hatorch.quantizers import BaseQuantizer
-from .quantizeConfig import QuantizeConfig
+from .quantize_config import QuantizeConfig
 
 
 class QuantizedConv2d(nn.Conv2d):

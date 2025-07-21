@@ -1,9 +1,10 @@
+"""Callback for saving optimizer parameters to JSON at the start of training."""
+
 from typing import Optional
 import json
 import os
 
 import torch
-from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 
 from hatorch.models import Model
@@ -18,6 +19,11 @@ OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
 
 
 class SaveOptimizerCallback(TrainerCallback):
+    """
+    Saves the optimizer’s class name and parameter groups to
+    `<output_dir>/optimizer_param.json` when training begins.
+    """
+
     def on_train_begin(
         self,
         model: Model,
@@ -33,5 +39,5 @@ class SaveOptimizerCallback(TrainerCallback):
             "optimizer_name": optimizer.__class__.__name__,
             "param_groups": optimizer_state_dict["param_groups"],
         }
-        with open(optimizer_save_path, "w") as f:
+        with open(optimizer_save_path, "w", encoding="utf-8") as f:
             json.dump(optimizer_param, f, indent=4)

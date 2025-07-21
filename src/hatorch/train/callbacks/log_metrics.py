@@ -1,9 +1,8 @@
+"""Callback that logs model metrics to TensorBoard during training."""
+
 from typing import Dict, Optional
 
-import numpy as np
-import matplotlib.pyplot as plt
 import torch
-from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 
@@ -17,6 +16,14 @@ from .trainer_callback import TrainerCallback
 
 
 class LogMetricsCallback(TrainerCallback):
+    """
+    Logs scalar metrics to TensorBoard during training.
+
+    Metrics are logged either per step or per epoch depending on the `logging_strategy`
+    specified in the training arguments. The appropriate step or epoch value is used as
+    the x-axis when writing scalar values with the SummaryWriter.
+    """
+
     def on_log(
         self,
         model: Model,
