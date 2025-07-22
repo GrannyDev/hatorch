@@ -3,6 +3,7 @@ Generic quantizer module: maps inputs to the nearest discrete levels using a STE
 """
 
 from typing import Any, Tuple
+import warnings
 import torch
 from torch import Tensor
 
@@ -13,25 +14,20 @@ __all__ = ["Generic"]
 
 
 class GenericQuantizer(torch.autograd.Function):
-    """
-    Autograd Function that quantizes input tensors to the nearest levels
-    using a straight-through estimator (STE) for the backward pass.
-    """
-
     @staticmethod
     def forward(
-        input: Tensor, min_level: Tensor, max_level: Tensor, levels: Tensor
+        x: Tensor, min_level: Tensor, max_level: Tensor, levels: Tensor
     ) -> Tensor:
         """
-        Quantize each element of `input` to the nearest value in `levels`.
+        Quantize each element of `x` to the nearest value in `levels`.
 
-        Clamps `input` to the range [`min_level`, `max_level`], computes the
+        Clamps `x` to the range [`min_level`, `max_level`], computes the
         absolute differences to each entry in `levels`, and selects the nearest
         level for each element.
 
         Parameters
         ----------
-        input : Tensor
+        x : Tensor
             The input tensor to be quantized.
         min_level : Tensor
             Scalar tensor representing the minimum quantization level.
@@ -46,7 +42,7 @@ class GenericQuantizer(torch.autograd.Function):
             A tensor of the same shape as `input`, where each element has been
             replaced by its nearest quantization level from `levels`.
         """
-        input_clamped = input.clamp(min=min_level, max=max_level)
+        input_clamped = x.clamp(min=min_level, max=max_level)
         # broadcast with levels (shape [..., 1] - [L] -> [..., L])
         diff = input_clamped.unsqueeze(-1) - levels
         # Smallest rounding error
@@ -67,23 +63,12 @@ class GenericQuantizer(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output):
         """
-        Straight-through estimator for gradients.
+        Define the formula for differentiating the `GenericQuantizer`
+        with backward mode automatic differentiation.
 
-        Passes the incoming gradient through unchanged for the `input`
-        tensor, and returns `None` for all other inputs.
-
-        Parameters
-        ----------
-        ctx : Context
-            Context object containing information about the forward pass.
-        grad_output : Tensor
-            Gradient of the loss with respect to the output.
-
-        Returns
-        -------
-        Tuple[Optional[Tensor], None, None, None]
-            Gradient(s) with respect to each forward input. Only the first
-            element (`input`) receives a non-None gradient.
+        The computed gradients are:
+        - (partial Q(x, min_levels, max_levels, levels))/(partial x) = 1 (STE)
+        - (partial Q(x,  min_levels, max_levels, levels))/(partial *) = None otherwise
         """
         grad_input = None
         if ctx.needs_input_grad[0]:  # input
@@ -93,20 +78,15 @@ class GenericQuantizer(torch.autograd.Function):
 
 
 class Generic(BaseQuantizer):
-    """
-    Generic quantizer module that wraps `GenericQuantizer` to provide
-    initialization of quantization levels and parameter settings.
-    """
-
     quantizer = GenericQuantizer
 
-    def __init__(self, levels: torch.Tensor, device: torch.device):
+    def __init__(self, levels: Tensor, device: torch.device):
         """
         Initialize the Generic quantizer.
 
         Parameters
         ----------
-        levels : torch.Tensor
+        levels : Tensor
             1D tensor of quantization levels. Must be one-dimensional.
         device : torch.device
             Device on which quantization will be performed.
@@ -115,8 +95,12 @@ class Generic(BaseQuantizer):
 
         super().__init__(device)
         self.levels = levels
+        warnings.warn(
+            "Use hatorch.quantizers.Step instead of hatorch.quantizers.Generic",
+            DeprecationWarning,
+        )
 
-    def initialize_params(self, _weights: torch.Tensor, _biases: torch.Tensor):
+    def initialize_params(self, _weights: Tensor, _biases: Tensor):
         """
         Compute and return the initial quantization parameters.
 
@@ -136,13 +120,4 @@ class Generic(BaseQuantizer):
         return {"min_level": min_level, "max_level": max_level, "levels": self.levels}
 
     def learnable_params(self) -> dict:
-        """
-        Specify which quantization parameters are learnable.
-
-        Returns
-        -------
-        dict
-            Mapping of parameter names to booleans indicating
-            whether they should be optimized (all False).
-        """
         return {"min_level": False, "max_level": False, "levels": False}

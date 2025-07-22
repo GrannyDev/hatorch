@@ -1,26 +1,45 @@
 # The class Trainer is simplified from:
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
+
+import os
+from typing import Optional, Callable, List
+import shutil
+
+import torch
 from torch.utils.tensorboard import SummaryWriter
-import matplotlib.pyplot as plt
+from torch.optim.lr_scheduler import LRScheduler
+from tqdm import tqdm
 
 from hatorch.models import Model
 from hatorch.utils.logger import logger
 
+from .trainer_state import TrainerState
+from .trainer_control import TrainerControl
 from .training_args import TrainingArguments
-from .utils import *
+from .callbacks import (
+    TrainerCallback,
+    LogMetricsCallback,
+    SaveTrainingArgsCallback,
+    SaveOptimizerCallback,
+    SaveLRSchedulerCallback,
+)
+from .utils import (
+    enable_full_determinism,
+    set_seed,
+    EvaluationStrategy,
+    SaveStrategy,
+    LoggingStrategy,
+)
 
-
-import json
-import csv
-import datetime
-from typing import Callable, Optional
-from tqdm import tqdm
+DEFAULT_CALLBACKS = [
+    SaveTrainingArgsCallback(),
+    SaveOptimizerCallback(),
+    SaveLRSchedulerCallback(),
+    LogMetricsCallback(),
+]
 
 
 class Trainer:
-    OPTIMIZER_PARAM_FILENAME = "optimizer_param.json"
-    LR_SCHEDULER_PARAM_FILENAME = "lr_scheduler_param.json"
-    TRAIN_ARGS_FILENAME = "training_args.json"
 
     def __init__(
         self,
@@ -31,10 +50,11 @@ class Trainer:
         optimizer: torch.optim.Optimizer,
         compute_loss_func: Optional[Callable],
         args: TrainingArguments = None,
-        lr_scheduler: torch.optim.lr_scheduler.LRScheduler = None,
+        lr_scheduler: Optional[LRScheduler] = None,
+        callbacks: Optional[List[TrainerCallback]] = None,
     ):
         if args is None:
-            logger.info(f"No `TrainingArguments`. Using default")
+            logger.info("No `TrainingArguments`. Using default")
             args = TrainingArguments()
 
         self.model = model
@@ -46,9 +66,19 @@ class Trainer:
         self.args = args
         self.lr_scheduler = lr_scheduler
 
-        # Output dir
-        if self.args.output_dir is None:
-            self._init_args_output_dir()
+        if callbacks is None:
+            self.callbacks = DEFAULT_CALLBACKS
+        else:
+            self.callbacks = DEFAULT_CALLBACKS + callbacks
+
+        self.state = TrainerState()
+        self.control = TrainerControl()
+
+        # Create output directory before `SummaryWriter` init
+        self._create_output_dir()
+
+        # Setup loggers
+        self.summary_writer = SummaryWriter(self.args.output_dir)
 
         # Seed
         if self.args.full_determinism:
@@ -56,53 +86,51 @@ class Trainer:
         else:
             set_seed(self.args.seed)
 
-    def _init_args_output_dir(self):
-        model_name = self.model.name
-        current_time = datetime.datetime.now()
-        # Format current time to HH:MM_DD-MM-YYYY
-        current_time_str = current_time.strftime("%H:%M_%d-%m-%y")
-        self.args.output_dir = f"{model_name}_{current_time_str}"
+        # Callback "on_init_end"
+        self._call_callbacks("on_init_end")
 
     def _create_output_dir(self):
-        if os.path.exists(self.args.output_dir):
-            logger.warn(f"Output directory {self.args.output_dir} already exists")
-            # TODO: Handle overwrite logic
+        args = self.args
+        if os.path.isdir(args.output_dir):
+            logger.info("Output directory '%s' already exists.", args.output_dir)
+
+            # Overwriting logic
+            if args.overwrite_output_dir:
+                logger.warning("Overwriting output directory '%s'.", args.output_dir)
+                shutil.rmtree(args.output_dir)
+                os.makedirs(args.output_dir, exist_ok=False)
+            else:
+                error_msg = (
+                    f"Output directory '{args.output_dir}' already exists and "
+                    f"`overwrite_output_dir` is False."
+                )
+                logger.error(error_msg)
+                raise FileExistsError(error_msg)
         else:
-            logger.info(f"Creating output directory {self.args.output_dir}")
-            os.makedirs(self.args.output_dir, exist_ok=False)
+            logger.info("Creating output directory '%s'.", args.output_dir)
+            os.makedirs(args.output_dir, exist_ok=False)
 
-    def save_training_args(self):
-        training_args_save_path = os.path.join(
-            self.args.output_dir, self.TRAIN_ARGS_FILENAME
+    def _call_callbacks(self, event_name: str, **kwargs):
+        for cb in self.callbacks:
+            getattr(cb, event_name)(
+                self.model,
+                self.state,
+                self.control,
+                self.args,
+                self.optimizer,
+                self.lr_scheduler,
+                **kwargs,
+            )
+
+    def _log(self, last_metrics: dict[str, float]):
+        # Historic
+        self.state.log_history.append(last_metrics.copy())
+        # Callback
+        self._call_callbacks(
+            "on_log", last_metrics=last_metrics, summary_writer=self.summary_writer
         )
-        with open(training_args_save_path, "w") as f:
-            f.write(self.args.to_json_string())
 
-    # save optimizer state dict as text file and checkpoint file
-    def save_optimizer(self):
-        optimizer_save_path = os.path.join(
-            self.args.output_dir, self.OPTIMIZER_PARAM_FILENAME
-        )
-        optimizer_state_dict = self.optimizer.state_dict()
-        optimizer_param = {
-            "optimizer_name": self.optimizer.__class__.__name__,
-            "param_groups": optimizer_state_dict["param_groups"],
-        }
-        with open(optimizer_save_path, "w") as f:
-            json.dump(optimizer_param, f, indent=4)
-
-    def save_lr_scheduler(self):
-        lr_scheduler_save_path = os.path.join(
-            self.args.output_dir, self.LR_SCHEDULER_PARAM_FILENAME
-        )
-        lr_scheduler_state_dict = self.lr_scheduler.state_dict()
-        lr_scheduler_dict = {
-            "name": self.lr_scheduler.__class__.__name__,
-            "state_dict": lr_scheduler_state_dict,
-        }
-        with open(lr_scheduler_save_path, "w") as f:
-            json.dump(lr_scheduler_dict, f, indent=4)
-
+    # TODO: resume_from_checkpoint is not used
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -110,89 +138,88 @@ class Trainer:
     ):
         args = self.args
 
-        self._create_output_dir()
-        self.save_training_args()
-        self.save_optimizer()
+        # Reset TrainerControl
+        self.control.new_training()
 
-        if self.lr_scheduler is not None:
-            self.save_lr_scheduler()
+        # Reset TrainerState
+        self.state.epoch = 0
+        self.state.global_step = 0
 
-        global_step = 0
-        best_vloss = float("+inf")
+        # Reset metrics
+        epoch_metrics = {}
 
-        # Setup loggers
-        summary_writer = SummaryWriter(log_dir=args.output_dir)
-
-        if args.eval_on_start:
-            avg_vloss, top1_acc, top5_acc = self.evaluate()
-            summary_writer.add_scalar("Evaluation/Top1", top1_acc, 0)
-            summary_writer.add_scalar("Evaluation/Top5", top5_acc, 0)
-            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, 0)
-
-        self.model.model.train(True)
-
+        # AMP Initialization
         if args.amp:
             logger.info("Using Automatic Mixed Precision (AMP)")
         scaler = torch.GradScaler(device=self.device, enabled=args.amp)
 
-        for epoch in range(1, args.num_epochs + 1):
-            global_step, avg_epoch_loss = self.train_one_epoch(
-                epoch, global_step, scaler, summary_writer
-            )
+        self._call_callbacks("on_train_begin")
 
-            # TODO: Refactor .EPOCH below
-            # Epoch-level logging (epoch)
-            if args.logging_strategy == LoggingStrategy.EPOCH:
-                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, epoch)
-                self.save_histogram(summary_writer, epoch)
-
-            # Epoch-level evaluation (epoch)
-            if args.do_eval and args.eval_strategy == EvaluationStrategy.EPOCH:
-                avg_vloss, top1_acc, top5_acc = self.evaluate()
-                summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-                summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
-
-                self.model.model.train(True)
-
-            # Epoch-level checkpoint saving
-            if args.save_strategy == SaveStrategy.EPOCH:
-                self.save_checkpoint(epoch)
-            elif args.save_strategy == SaveStrategy.BEST:
-                if not (
-                    args.eval_strategy == EvaluationStrategy.EPOCH and args.do_eval
-                ):
-                    avg_vloss, top1_acc, top5_acc = self.evaluate()
-                    summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-                    summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-                    summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
-                    self.model.model.train(True)
-
-                if avg_vloss < best_vloss:
-                    self.save_checkpoint(epoch)
-                    best_vloss = avg_vloss
-
-        # Finish training
-        self.model.model.train(False)
-
-        # Final evaluation
-        if args.do_eval and not args.eval_strategy == EvaluationStrategy.EPOCH:
+        if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
-            summary_writer.add_scalar("Evaluation/Top1", top1_acc, epoch)
-            summary_writer.add_scalar("Evaluation/Top5", top5_acc, epoch)
-            summary_writer.add_scalar("Evaluation/Loss", avg_vloss, epoch)
+            self._update_metrics(epoch_metrics, avg_vloss, top1_acc, top5_acc)
+            self._log_evaluation_metrics(0, epoch_metrics)
+            self._update_best_metric(avg_vloss)
 
-    def train_one_epoch(
-        self, epoch: int, global_step: int, scaler, summary_writer: SummaryWriter
-    ):
+        # TODO: no early-stopping mechanism
+        for epoch in range(1, args.num_epochs + 1):
+            # Reset metrics
+            epoch_metrics = {}
+
+            # Epoch reset of TrainerControl
+            self.control.new_epoch()
+
+            self.state.epoch = epoch
+
+            avg_epoch_loss = self._train_one_epoch(scaler)
+
+            # TrainerControl flags : Epoch logic
+            ## evaluation
+            self.control.should_evaluate = (
+                args.eval_strategy == EvaluationStrategy.EPOCH
+            )
+            ## save
+            self.control.should_save = args.save_strategy == SaveStrategy.EPOCH
+            ## log
+            self.control.should_log = args.logging_strategy == LoggingStrategy.EPOCH
+
+            if self.control.should_evaluate:
+                avg_vloss, top1_acc, top5_acc = self.evaluate()
+                self._update_metrics(epoch_metrics, avg_vloss, top1_acc, top5_acc)
+                self._log_evaluation_metrics(self.state.epoch, epoch_metrics)
+                self._update_best_metric(avg_vloss)
+
+            if self.control.should_log:
+                epoch_metrics["Training/Loss"] = avg_epoch_loss
+                self._log_training_metrics(self.state.epoch, epoch_metrics)
+                self._log(epoch_metrics)
+
+            if self.control.should_save:
+                self._save_checkpoint(epoch)
+
+        # TODO: Final evaluation
+
+    def _train_one_epoch(self, scaler: torch.GradScaler):
         args = self.args
         epoch_loss = 0.0
         progress_bar = tqdm(
             self.train_loader,
-            desc=f"Epoch {epoch}/{args.num_epochs} | Step {global_step}",
+            desc=f"Epoch {self.state.epoch}/{args.num_epochs}",
+            unit="batch",
+            dynamic_ncols=True,
+            colour="cyan",
         )
+        progress_bar.set_postfix(step=self.state.global_step, loss=f"{0:.4f}")
 
-        for step, (input, target) in enumerate(progress_bar):
+        self.model.model.train(True)
+
+        for input, target in progress_bar:
+            # metrics for current step
+            step_metrics = {}
+
+            # Reset step of TrainerControl
+            self.control.new_step()
+
             self.optimizer.zero_grad()
 
             # Enables autocasting for the forward pass (model + loss)
@@ -209,46 +236,58 @@ class Trainer:
 
             step_loss = loss.item()
             epoch_loss += step_loss
-            global_step += 1
+
+            # TrainerControl flags
+            ## evaluation
+            self.control.should_evaluate = (
+                args.eval_strategy == EvaluationStrategy.STEPS
+                and self.state.global_step % args.eval_steps == 0
+            )
+            ## save
+            self.control.should_save = (
+                args.save_strategy == SaveStrategy.STEPS
+                and self.state.global_step % args.save_steps == 0
+            )
+            ## log
+            self.control.should_log = (
+                args.logging_strategy == LoggingStrategy.STEPS
+                and self.state.global_step % args.logging_steps == 0
+            )
 
             # TQDM Description
-            if global_step % args.tqdm_steps == 0:
+            if self.state.global_step % args.tqdm_steps == 0:
                 progress_bar.set_description(
-                    f"Epoch {epoch}/{args.num_epochs} | Step {global_step} | Loss {step_loss:.4f}"
+                    f"Epoch {self.state.epoch}/{args.num_epochs}"
+                )
+                progress_bar.set_postfix(
+                    step=self.state.global_step, loss=f"{step_loss:.4f}"
                 )
 
-            # TODO: Refactor .STEPS below
-            # Evaluation (steps)
-            if (
-                args.eval_strategy == EvaluationStrategy.STEPS
-                and global_step % args.eval_steps == 0
-            ):
+            if self.control.should_evaluate:
                 avg_vloss, top1_acc, top5_acc = self.evaluate()
-                summary_writer.add_scalar("Evaluation/Top1", top1_acc, global_step)
-                summary_writer.add_scalar("Evaluation/Top5", top5_acc, global_step)
-                summary_writer.add_scalar("Evaluation/Loss", avg_vloss, global_step)
                 self.model.model.train(True)
+                self._update_metrics(step_metrics, avg_vloss, top1_acc, top5_acc)
+                self._log_evaluation_metrics(self.state.global_step, step_metrics)
+                self._update_best_metric(avg_vloss)
 
-            # Checkpoint Saving (steps)
-            if (
-                args.save_strategy == SaveStrategy.STEPS
-                and global_step % args.save_steps == 0
-            ):
-                self.save_checkpoint(global_step)
+            if self.control.should_save:
+                self._save_checkpoint(self.state.global_step)
 
-            # Logging (steps)
-            if (
-                args.logging_strategy == LoggingStrategy.STEPS
-                and global_step % args.logging_steps == 0
-            ):
-                summary_writer.add_scalar("Training/Loss", avg_epoch_loss, global_step)
-                self.save_histogram(summary_writer, global_step)
+            if self.control.should_log:
+                step_metrics["Training/Loss"] = step_loss
+                self._log_training_metrics(self.state.global_step, step_metrics)
+                self._log(step_metrics)
+
+            self.state.global_step += 1
 
         if self.lr_scheduler:
             self.lr_scheduler.step()
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
-        return global_step, avg_epoch_loss
+
+        self.model.model.eval()
+
+        return avg_epoch_loss
 
     def evaluate(self):
         self.model.model.eval()
@@ -264,21 +303,20 @@ class Trainer:
                     target = target.to(self.device)
                     output = self.model.model(input)
 
+                batch_size, num_classes = output.shape
                 # Top-1
                 _, top1_prediction = torch.max(output, dim=1)
                 top1_correct += (top1_prediction == target).sum().item()
 
                 # Top-5
-                # outputs.topk(k=5) returns a tuple (values, indices)
-                _, top5_prediction = output.topk(k=5, dim=1, largest=True, sorted=True)
-                # Check if the correct label is among the top 5 predictions for each sample
+                # TODO: user should give metrics
+                # Top-k : min entre 5 et num_classes
+                k = min(5, num_classes)
+                _, topk_prediction = output.topk(k=k, dim=1, largest=True, sorted=True)
                 top5_correct += (
-                    (
-                        top5_prediction.eq(
-                            target.view(-1, 1).expand_as(top5_prediction)
-                        ).sum(dim=1)
-                        > 0
-                    )
+                    topk_prediction.eq(target.view(-1, 1))
+                    .sum(dim=1)
+                    .clamp(max=1)
                     .sum()
                     .item()
                 )
@@ -287,77 +325,47 @@ class Trainer:
                 loss = self.compute_loss_func(output, target)
                 total_loss += loss.item()
 
-                # Total
-                total += target.size(0)
+                # Total samples
+                total += batch_size
 
         top1_accuracy = 100 * top1_correct / total
         top5_accuracy = 100 * top5_correct / total
         avg_vloss = total_loss / len(self.valid_loader)
 
         logger.info(
-            f"Avg-vloss: {avg_vloss:.4f} | Top-1: {top1_accuracy:.2f}% | Top-5: {top5_accuracy:.2f}%"
+            "Eval (E%d|S%d) - Loss: %.4f | Top-1: %.2f%% | Top-5: %.2f%%",
+            self.state.epoch,
+            self.state.global_step,
+            avg_vloss,
+            top1_accuracy,
+            top5_accuracy,
         )
         return avg_vloss, top1_accuracy, top5_accuracy
 
-    def save_checkpoint(self, step):
+    def _save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
-        logger.info(f"Saving checkpoint to {ckpt_path}")
+        logger.info("Saving checkpoint to '%s'.", ckpt_path)
         torch.save(self.model.model.state_dict(), ckpt_path)
 
-    def save_histogram(self, summary_writer, step: int):
-        if self.args.log_parameters:
-            for layer_name, layer in self.model.model.named_modules():
-                layer_name = layer_name.replace(".", "/")
-                # TODO: Refactor
-                if hasattr(layer, "qweight") and layer.Qw is not None:
-                    qweight = layer.qweight()
-                    self._save_quantized_params(
-                        layer_name + "/qweight",
-                        qweight,
-                        summary_writer,
-                        step,
-                    )
-                elif hasattr(layer, "weight"):
-                    weight = layer.weight.detach().cpu().numpy()
-                    summary_writer.add_histogram(
-                        layer_name + "/weight",
-                        weight,
-                        global_step=step,
-                    )
+    def _update_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
+        # Save evaluation metrics for current step
+        metrics["Evaluation/Loss"] = avg_vloss
+        metrics["Evaluation/Top1"] = top1_acc
+        metrics["Evaluation/Top5"] = top5_acc
 
-                if hasattr(layer, "qbias") and layer.Qb is not None:
-                    qbias = layer.qbias()
-                    self._save_quantized_params(
-                        layer_name + "/qbias",
-                        qbias,
-                        summary_writer,
-                        step,
-                    )
-                elif hasattr(layer, "bias") and layer.bias is not None:
-                    bias = layer.bias.detach().cpu().numpy()
-                    summary_writer.add_histogram(
-                        layer_name + "/bias",
-                        bias,
-                        global_step=step,
-                    )
+    def _update_best_metric(self, avg_vloss):
+        if self.state.best_metric is None or avg_vloss < self.state.best_metric:
+            self.state.best_metric = avg_vloss
+            self.state.best_global_step = self.state.global_step
+            # TODO: bit ugly
+            self.control.should_save |= self.args.save_strategy == SaveStrategy.BEST
 
-    def _save_quantized_params(
-        self, tag: str, qparam, summary_writer: SummaryWriter, step: int
-    ):
-        w = qparam.detach().cpu().numpy().ravel()
-        # get the unique values *and* how many times each occurs
-        levels, counts = np.unique(w, return_counts=True)
+    def _log_evaluation_metrics(self, step, metrics):
+        for key in ["Evaluation/Loss", "Evaluation/Top1", "Evaluation/Top5"]:
+            value = metrics[key]
+            self.summary_writer.add_scalar(key, value, step)
 
-        # minimum gap
-        min_gap = np.min(levels[1:] - levels[:-1])
-
-        # Plot manually
-        fig, ax = plt.subplots()
-        ax.bar(levels, counts, width=min_gap / 2)
-        ax.set_xlabel("Quantized Value")
-        ax.set_ylabel("Count")
-
-        # Add to tensorboard
-        summary_writer.add_figure(tag, fig, global_step=step)
-        plt.close(fig)
+    def _log_training_metrics(self, step, metrics):
+        key = "Training/Loss"
+        self.summary_writer.add_scalar(key, metrics[key], step)

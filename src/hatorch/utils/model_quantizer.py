@@ -1,9 +1,9 @@
 from torch import nn
 from torch.fx.experimental.unification.unification_tools import first
 
-from .quantizedLinear import QuantizedLinear
-from .quantizedConv2d import QuantizedConv2d
-from .quantizeConfig import QuantizeConfig
+from .quantized_linear import QuantizedLinear
+from .quantized_conv2d import QuantizedConv2d
+from .quantize_config import QuantizeConfig
 from .logger import logger
 
 class ModelQuantizer:
