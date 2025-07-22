@@ -3,6 +3,7 @@ Generic quantizer module: maps inputs to the nearest discrete levels using a STE
 """
 
 from typing import Any, Tuple
+import warnings
 import torch
 from torch import Tensor
 
@@ -79,13 +80,13 @@ class GenericQuantizer(torch.autograd.Function):
 class Generic(BaseQuantizer):
     quantizer = GenericQuantizer
 
-    def __init__(self, levels: torch.Tensor, device: torch.device):
+    def __init__(self, levels: Tensor, device: torch.device):
         """
         Initialize the Generic quantizer.
 
         Parameters
         ----------
-        levels : torch.Tensor
+        levels : Tensor
             1D tensor of quantization levels. Must be one-dimensional.
         device : torch.device
             Device on which quantization will be performed.
@@ -94,8 +95,12 @@ class Generic(BaseQuantizer):
 
         super().__init__(device)
         self.levels = levels
+        warnings.warn(
+            "Use hatorch.quantizers.Step instead of hatorch.quantizers.Generic",
+            DeprecationWarning,
+        )
 
-    def initialize_params(self, _weights: torch.Tensor, _biases: torch.Tensor):
+    def initialize_params(self, _weights: Tensor, _biases: Tensor):
         """
         Compute and return the initial quantization parameters.
 
