@@ -25,3 +25,7 @@ dist/
 
 # Examples
 examples_log/
+
+# pytorch
+*.pt
+*.tfevents.*

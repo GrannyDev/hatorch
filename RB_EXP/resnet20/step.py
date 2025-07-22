@@ -7,22 +7,22 @@ from hatorch.train import (
     TrainingArguments,
     SaveStrategy,
 )
-from hatorch.quantizers import LNS1
+from hatorch.train.callbacks import LogParametersHistogramCallback
+from hatorch.quantizers import Step
 from hatorch.utils import ModelQuantizer, QuantizeConfig
 
+import constants
+
+BASE_DIR = "NEW_RB_EXP_DATA/resnet20"
 DEVICE = "cuda"
-EPOCHS = 20
-BATCH_SIZE = 256
+EPOCHS = 50
+BATCH_SIZE = 128
 LR = 0.001
-OPTIMIZER_CLASS = torch.optim.Adam
-
-# LNS quantization
-BASE = 2.0
-LSB = -1
-MSB = 1
+OPTIMIZER_CLASS = torch.optim.SGD
+CALLBACKS = [LogParametersHistogramCallback()]
 
 
-def main():
+def full_exp(levels: torch.Tensor, output_dir: str):
     model = ResNet20(pretrained=True, is_cifar_100=True)
     model.to_device(DEVICE)
 
@@ -33,18 +33,12 @@ def main():
     # Quantize
     model_quantizer = ModelQuantizer(
         model,
-        linear_quantizers=QuantizeConfig(
-            weight=LNS1(base=BASE, msb=MSB, lsb=LSB, device=DEVICE)
-        ),
-        conv_quantizers=QuantizeConfig(
-            weight=LNS1(base=BASE, msb=MSB, lsb=LSB, device=DEVICE)
-        ),
+        linear_quantizers=QuantizeConfig(weight=Step(levels=levels, device=DEVICE)),
+        conv_quantizers=QuantizeConfig(weight=Step(levels=levels, device=DEVICE)),
         first_layer_quantizers=QuantizeConfig(
-            weight=LNS1(base=BASE, msb=MSB, lsb=LSB, device=DEVICE)
+            weight=Step(levels=levels, device=DEVICE)
         ),
-        last_layer_quantizers=QuantizeConfig(
-            weight=LNS1(base=BASE, msb=MSB, lsb=LSB, device=DEVICE)
-        ),
+        last_layer_quantizers=QuantizeConfig(weight=Step(levels=levels, device=DEVICE)),
     )
     model_quantizer.quantize_model()
 
@@ -55,12 +49,10 @@ def main():
 
     # Train
     args = TrainingArguments(
-        output_dir="RB_EXP_DATA/resnet20/LNS-W4-ADAM",
+        output_dir=output_dir,
         num_epochs=EPOCHS,
-        eval_on_start=False,
         save_strategy=SaveStrategy.BEST,
-        amp=False,
-        log_parameters=True,
+        overwrite_output_dir=True,
     )
 
     trainer = Trainer(
@@ -72,9 +64,23 @@ def main():
         loss_fn,
         args=args,
         lr_scheduler=lr_scheduler,
+        callbacks=CALLBACKS,
     )
 
     trainer.train()
+
+
+def main():
+    runs = [
+        (constants.LNS_2_1_1, f"{BASE_DIR}/LNS_2_1_1-SGD"),
+        (constants.LNS_OPTB_1_1, f"{BASE_DIR}/LNS_OPTB_1_1-SGD"),
+        (constants.CUSTOM_1, f"{BASE_DIR}/CUSTOM1-SGD"),
+        (constants.SCALED_LNS_2_1_1, f"{BASE_DIR}/SCALED_LNS_2_1_1-SGD"),
+    ]
+
+    for levels, output_dir in runs:
+        levels = levels.to(DEVICE)
+        full_exp(levels, output_dir)
 
 
 if __name__ == "__main__":
