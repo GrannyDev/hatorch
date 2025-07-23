@@ -81,8 +81,7 @@ class LNS1Quantizer(torch.autograd.Function):
 class LNS1(BaseQuantizer):
     quantizer = LNS1Quantizer
 
-    def __init__(self, base: float, msb: int, lsb: int, device: torch.device):
-        super(LNS1, self).__init__(device)
+    def __init__(self, base: float, msb: int, lsb: int):
         assert base > 0
         assert msb > lsb
         self.base = base

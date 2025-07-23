@@ -1,10 +1,10 @@
 from torch import nn
-from torch.fx.experimental.unification.unification_tools import first
 
-from .quantizedLinear import QuantizedLinear
-from .quantizedConv2d import QuantizedConv2d
-from .quantizeConfig import QuantizeConfig
 from .logger import logger
+from .quantizeConfig import QuantizeConfig
+from .quantizedConv2d import QuantizedConv2d
+from .quantizedLinear import QuantizedLinear
+
 
 class ModelQuantizer:
     def __init__(
@@ -35,17 +35,19 @@ class ModelQuantizer:
             if self.last_layer_quantizers is not None:
                 self.lastLinearLayer = QuantizedLinear(self.lastLinearLayer, self.last_layer_quantizers)
                 self.lastLinearLayerModule._modules[self.lastName] = self.lastLinearLayer
-                print("Quantizing last linear layer:", self.lastName, "with quantizers:", self.last_layer_quantizers)
+                logger.info(f"Quantized last Linear layer {self.nbLinearLayers + self.nbConvLayers} with QuantizedLinear")
             else:
-                self.model.model._modules[self.lastName] = self.lastLinearLayer
+                self.model.model._modules[self.lastName] = self.lastLinearLayer # Restore the last Linear layer without quantization
+                logger.info(f"Restored last Linear layer {self.nbLinearLayers + self.nbConvLayers} without quantization")
 
         if self.lastConv2dLayer is not None:
             if self.last_layer_quantizers is not None:
                 self.lastConv2dLayer = QuantizedConv2d(self.lastConv2dLayer, self.last_layer_quantizers)
                 self.lastConv2dLayerModule._modules[self.lastName] = self.lastConv2dLayer
-                print("Quantizing last conv layer:", self.lastName, "with quantizers:", self.last_layer_quantizers)
+                logger.info(f"Quantized last Conv2d layer {self.nbLinearLayers + self.nbConvLayers} with QuantizedConv2d")
             else:
-                self.model.model._modules[self.lastName] = self.lastConv2dLayer
+                self.model.model._modules[self.lastName] = self.lastConv2dLayer # Restore the last Conv2d layer without quantization
+                logger.info(f"Restored last Conv2d layer {self.nbLinearLayers + self.nbConvLayers} without quantization")
 
         logger.info(f"Quantized {self.nbLinearLayers} Linear layers and {self.nbConvLayers} Conv2d layers of {self.model.__class__.__name__}")
 
@@ -67,10 +69,10 @@ class ModelQuantizer:
                     if self.nbLinearLayers + self.nbConvLayers == 1:
                         if self.first_layer_quantizers is not None:
                             model._modules[name] = QuantizedLinear(child, self.first_layer_quantizers, True)
-                            print("Quantizing first linear layer:", name, "with quantizers:", self.first_layer_quantizers)
+                            logger.info(f"Quantizing first linear layer (number {self.nbLinearLayers + self.nbConvLayers}) with QuantizedLinear")
                     else :
                         model._modules[name] = QuantizedLinear(child, self.linear_quantizers)
-                        print("Quantizing linear layer:", name, "with quantizers:", self.linear_quantizers)
+                        logger.info(f"Quantizing linear layer {self.nbLinearLayers + self.nbConvLayers} with QuantizedLinear")
                 self.lastName = name
                 self.lastLinearLayer = child
                 self.lastLinearLayerModule = model
@@ -83,10 +85,10 @@ class ModelQuantizer:
                     if self.nbLinearLayers + self.nbConvLayers == 1:
                         if self.first_layer_quantizers is not None:
                             model._modules[name] = QuantizedConv2d(child, self.first_layer_quantizers, True)
-                            print("Quantizing first conv layer:", name, "with quantizers:", self.first_layer_quantizers)
+                            logger.info(f"Quantizing first conv layer (number {self.nbLinearLayers + self.nbConvLayers}) with QuantizedConv2d")
                     else :
                         model._modules[name] = QuantizedConv2d(child, self.conv_quantizers)
-                        print("Quantizing conv layer:", name, "with quantizers:", self.conv_quantizers)
+                        logger.info(f"Quantizing conv layer {self.nbLinearLayers + self.nbConvLayers} with QuantizedConv2d")
                 self.lastName = name
                 self.lastLinearLayer = None
                 self.lastLinearLayerModule = None

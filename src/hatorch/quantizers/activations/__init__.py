@@ -1,2 +1,1 @@
-import activations.lsq_non_uniform_activations
 import activations.lsq_uniform_activations

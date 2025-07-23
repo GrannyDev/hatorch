@@ -5,6 +5,8 @@ from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet56
 from hatorch.utils.device import get_device
 from hatorch.utils.trainer import Trainer
+from hatorch.quantizers import LsqUniformWeights
+from utils import ModelQuantizer, QuantizeConfig
 
 
 def main():
@@ -12,7 +14,7 @@ def main():
 
     # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
     model = ResNet56(device, True, True)
-    # quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(4, device)), QuantizeConfig(weight=LsqWeights(8, device)), QuantizeConfig(weight=LsqWeights(8, device)))
+    # quantizer = ModelQuantizer(model, QuantizeConfig(weight=LsqUniformWeights(4)), QuantizeConfig(weight=LsqUniformWeights(4)), QuantizeConfig(weight=LsqUniformWeights(8)), QuantizeConfig(weight=LsqUniformWeights(8)))
     # quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
     optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01)
