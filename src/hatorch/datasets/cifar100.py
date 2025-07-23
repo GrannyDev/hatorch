@@ -1,7 +1,23 @@
-from .dataloader import DataLoader
 from torchvision import transforms, datasets
+from .dataloader import DataLoader
+
 
 class CIFAR100(DataLoader):
+    """
+    CIFAR100 DataLoader
+
+    A DataLoader subclass for the CIFAR-100 dataset, which consists of 60000
+    32x32 colour images in 100 classes, with 600 images per class.
+    There are:
+    - 500 training images per class
+    - 100 testing images per class
+    - 100 classes grouped into 20 superclasses.
+
+    References
+    ----------
+    For more information, see:
+    https://www.cs.toronto.edu/~kriz/cifar.html
+    """
 
     def get_transforms(self):
         if self.image_size is None:

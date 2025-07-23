@@ -22,4 +22,9 @@ checkpoints/
 dist/
 
 *.pdf
+
+# Examples
+examples_log/
 *.csv
+
+tests/test_trainer

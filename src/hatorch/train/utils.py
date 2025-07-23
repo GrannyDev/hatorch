@@ -1,9 +1,9 @@
-import numpy as np
-import os
-import random
-import torch
 from enum import Enum
-from dataclasses import asdict
+import random
+import os
+
+import numpy as np
+import torch
 
 
 class EvaluationStrategy(Enum):
@@ -68,12 +68,3 @@ def enable_full_determinism(seed: int, warn_only: bool = False):
     # Enable CUDNN deterministic mode
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
-
-
-def dataclass_to_dict_with_enum(obj):
-    def convert(value):
-        if isinstance(value, Enum):
-            return value.value
-        return value
-
-    return {k: convert(v) for k, v in asdict(obj).items()}

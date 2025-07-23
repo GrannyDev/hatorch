@@ -1,9 +1,9 @@
 from torch import nn
 
 from .logger import logger
-from .quantizeConfig import QuantizeConfig
-from .quantizedConv2d import QuantizedConv2d
-from .quantizedLinear import QuantizedLinear
+from .quantized_linear import QuantizedLinear
+from .quantized_conv2d import QuantizedConv2d
+from .quantize_config import QuantizeConfig
 
 
 class ModelQuantizer:

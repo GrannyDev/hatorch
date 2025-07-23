@@ -4,6 +4,7 @@ import torch
 from tqdm import tqdm
 from .logger import logger
 import csv
+import warnings
 
 from hatorch.models import Model
 
@@ -95,6 +96,8 @@ class Trainer:
         if resume_from_previous_state:
             logger.info(f"Resuming from {resume_from_previous_state}.")
             self.resume(resume_from_previous_state)
+
+        warnings.warn("Use hatorch.train.Trainer instead of hatorch.utils.Trainer", DeprecationWarning)
 
     @staticmethod
     def set_seed(seed):

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hatorch"
-version = "0.1.0"
+version = "1.0.0"
 description = "Hardware Aware PyTorch"
 # At least Python 3.9 for PyTorch
 requires-python = ">=3.9"

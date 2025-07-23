@@ -2,24 +2,26 @@ from torch import nn, Tensor
 from torch.nn import functional as F
 
 from hatorch.quantizers import BaseQuantizer
-from .quantizeConfig import QuantizeConfig
+from .quantize_config import QuantizeConfig
 
 
-class QuantizedLinear(nn.Linear):
-    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
-        super(QuantizedLinear, self).__init__(
-            linear_layer.in_features,
-            linear_layer.out_features,
-            linear_layer.bias is not None,
+class QuantizedConv2d(nn.Conv2d):
+    def __init__(self, conv_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
+        super(QuantizedConv2d, self).__init__(
+            conv_layer.in_channels,
+            conv_layer.out_channels,
+            conv_layer.kernel_size,
+            conv_layer.stride,
+            conv_layer.padding,
+            conv_layer.dilation,
+            conv_layer.groups,
+            conv_layer.bias is not None,
+            conv_layer.padding_mode,
         )
         self.is_first_layer = is_first_layer
-        self.weight = nn.Parameter(
-            linear_layer.weight.clone(), True
-        )  # Weights are learnable
+        self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
-            self.bias = nn.Parameter(
-                linear_layer.bias.clone(), True
-            )  # Bias is learnable
+            self.bias = nn.Parameter(conv_layer.bias.clone(), True)
 
         self.quant_weights_params = self.initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
@@ -60,7 +62,7 @@ class QuantizedLinear(nn.Linear):
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias, self.out_features, self.is_first_layer)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels, self.is_first_layer)
         else:
             return quant_params_dict
 
@@ -96,7 +98,9 @@ class QuantizedLinear(nn.Linear):
         if self.Qa is not None:
             activation = self.Qa(activation, *self.quant_activations_params.values())
 
-        out = F.linear(activation, weight, bias)
+        out = F.conv2d(
+            activation, weight, bias, self.stride, self.padding, self.dilation, self.groups
+        )
 
         if self.Qo is not None:
             return self.Qo(out, *self.quant_output_params.values())
