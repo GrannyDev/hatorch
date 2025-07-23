@@ -5,7 +5,7 @@ import torch
 from torch import Tensor
 
 
-class LsqUniformQuantizerWeights(torch.autograd.Function):
+class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
     def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: int, is_init: Tensor) -> Tensor:
         r"""

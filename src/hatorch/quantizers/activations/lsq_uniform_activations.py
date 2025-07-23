@@ -2,12 +2,12 @@ import math
 
 import torch
 
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizerWeights
+from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 from basequantizer import BaseQuantizer
 
 
 class LsqUniformActivations(BaseQuantizer):
-    quantizer = LsqUniformQuantizerWeights
+    quantizer = LsqUniformQuantizer
 
     def __init__(self, bits: int):
         self.bits = bits

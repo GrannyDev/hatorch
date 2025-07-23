@@ -12,23 +12,25 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, MultiStepLR, CosineAnnea
 
 
 def main():
-    device = get_device(True)
+    device = get_device(True) # Automatically selects GPU if available, otherwise CPU
     targets = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(device)
 
-    # model = Squeezenet(device, False, "/home/smith/PycharmProjects/hatorch/weights/squeezenet/squeezenet_trained_cifar10.pth")
     model = ResNet20(True, True)
-    quantizer = ModelQuantizer(
-        model,
-        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
-        QuantizeConfig(weight=LsqUniformWeights(4), activation=LsqUniformActivations(4)),
-        QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
-        QuantizeConfig(weight=LsqUniformWeights(8), activation=LsqUniformActivations(8)),
-    )
-    quantizer.quantize_model()
     dataset = CIFAR100(128, (32, 32))
 
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.67, nesterov=True)
-    scheduler = CosineAnnealingLR(optimizer, 20, eta_min=1e-5)
+    print(model)
+
+    quantizer = ModelQuantizer(
+        model,
+        None,
+        QuantizeConfig(activation=LsqUniformWeights(4), weight=LsqUniformWeights(4), bias=None, output=None),
+        None,
+        None
+    )
+    quantizer.quantize_model()
+
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=0.01, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, 20)
     trainer = Trainer(model, optimizer, torch.nn.CrossEntropyLoss(), device, 42, scheduler)
 
     train_loader, valid_loader = dataset.get_train_valid_loader()

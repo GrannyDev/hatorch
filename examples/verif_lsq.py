@@ -3,7 +3,7 @@ from torch.autograd import Variable
 import matplotlib.pyplot as plt
 import matplotlib
 
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizerWeights
+from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
 
 # matplotlib.use("pgf")
@@ -48,7 +48,7 @@ for i in range(4100):
     ws.append(weight.data.item())
 
     # INT4 quantization
-    w_q_int4 = LsqUniformQuantizerWeights.apply(weight, alpha_int4, Qn, Qp, g, is_init)
+    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, Qn, Qp, g, is_init)
     wqs_int4.append(w_q_int4.data.item())
     w_q_int4.backward(retain_graph=True)
     alpha_grads_int4.append(alpha_int4.grad.item())

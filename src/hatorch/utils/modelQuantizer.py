@@ -29,7 +29,7 @@ class ModelQuantizer:
         self.lastName = None
 
     def quantize_model(self):
-        self.quantize_layers(self.model.model)
+        self.__quantize_layers(self.model.model)
 
         if self.lastLinearLayer is not None:
             if self.last_layer_quantizers is not None:
@@ -49,11 +49,11 @@ class ModelQuantizer:
 
         logger.info(f"Quantized {self.nbLinearLayers} Linear layers and {self.nbConvLayers} Conv2d layers of {self.model.__class__.__name__}")
 
-    def quantize_layers(self, model):
+    def __quantize_layers(self, model):
         # Recursively traverse the model and replace layers in-place
         for name, child in model.named_children():
             # First, apply recursion so that submodules get quantized
-            self.quantize_layers(child)
+            self.__quantize_layers(child)
 
             if isinstance(child, nn.Conv2d):
                 self.nbConvLayers += 1

@@ -2,7 +2,7 @@ import pickle
 import os
 import torch
 from torch.autograd import Variable
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizerWeights
+from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
 
 test_device = "cpu"
@@ -22,7 +22,7 @@ def test_lsq_weights_forward():
     for i in range(1000):
         weight = Variable(torch.Tensor([(i * 0.01) - 5]))
         scale = torch.ones(1, requires_grad=True)
-        w_q = LsqUniformQuantizerWeights.apply(weight, scale, Qn, Qp, g)
+        w_q = LsqUniformQuantizer.apply(weight, scale, Qn, Qp, g)
         wqs.append(w_q.data[0])
 
     assert precomputed == wqs
@@ -62,7 +62,7 @@ def test_lsq_weights_backward():
     for i in range(1000):
         weight = Variable(torch.Tensor([(i * 0.01) - 5]), requires_grad=True)
         scale = torch.ones(1, requires_grad=True)
-        w_q = LsqUniformQuantizerWeights.apply(weight, scale, Qn, Qp, g)
+        w_q = LsqUniformQuantizer.apply(weight, scale, Qn, Qp, g)
         w_q.backward(retain_graph=True)
         scale_grads.append(scale.grad)
 
