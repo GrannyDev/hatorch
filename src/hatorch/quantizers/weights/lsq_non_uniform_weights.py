@@ -2,8 +2,8 @@ import math
 
 import torch
 
-from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
-from basequantizer import BaseQuantizer
+from hatorch.quantizers.autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
+from hatorch.quantizers.basequantizer import BaseQuantizer
 
 
 class LsqNonUniformWeights(BaseQuantizer):

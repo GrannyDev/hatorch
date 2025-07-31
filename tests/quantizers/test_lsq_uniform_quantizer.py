@@ -2,7 +2,7 @@ import pickle
 import os
 import torch
 from torch.autograd import Variable
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
+from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 
 test_device = "cpu"
 

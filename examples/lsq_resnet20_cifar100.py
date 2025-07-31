@@ -3,7 +3,7 @@
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
-from activations.lsq_uniform_activations import LsqUniformActivations
+from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet20
 from hatorch.quantizers import LsqUniformWeights

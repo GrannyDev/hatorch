@@ -2,8 +2,8 @@ import math
 
 import torch
 
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
-from basequantizer import BaseQuantizer
+from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer
+from hatorch.quantizers.basequantizer import BaseQuantizer
 
 
 class LsqUniformActivations(BaseQuantizer):
