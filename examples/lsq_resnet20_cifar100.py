@@ -1,59 +1,61 @@
-"""pre-trained ResNet20 QAT with chosen int weights"""
+"""pre-trained ResNet20 QAT with int weights & activations"""
 
 import torch
+from torch.optim.lr_scheduler import CosineAnnealingLR
 
+from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet20
-from hatorch.quantizers import LsqWeights
+from hatorch.quantizers import LsqUniformWeights
+from hatorch.utils import ModelQuantizer, QuantizeConfig
 from hatorch.train import (
     Trainer,
     TrainingArguments,
     SaveStrategy,
 )
-from hatorch.utils import ModelQuantizer, QuantizeConfig
-from hatorch.train.callbacks import LogParametersHistogramCallback, LogLSQScaleCallback
+from hatorch.train.callbacks import LogParametersHistogramCallback
 
 EPOCHS = 20
 DEVICE = "cuda"
 LR = 0.01
-BATCH_SIZE = 128
+BATCH_SIZE = 256
+LSQ_BITS = 4
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
-# LogLSQScaleCallback: on each log event, record scale of LSQ for each layer
-CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback()]
-LSQ_BITS = 8
-
+CALLBACKS = [LogParametersHistogramCallback()]
 
 def main():
-    model = ResNet20(pretrained=True, is_cifar_100=True)
-    model.to_device(DEVICE)
+    model = ResNet20(True, True)
 
     # CIFAR100
     dataset = CIFAR100(BATCH_SIZE, (32, 32))
     train_loader, valid_loader = dataset.get_train_valid_loader()
 
-    # Quantize to INT8 and RSCM8
+    # Quantize weights and activations to INT4 and INT8 depending on layer
     quantizer = ModelQuantizer(
         model,
-        linear_quantizers=QuantizeConfig(weight=LsqWeights(LSQ_BITS, DEVICE)),
-        conv_quantizers=QuantizeConfig(weight=LsqWeights(LSQ_BITS, DEVICE)),
-        first_layer_quantizers=QuantizeConfig(weight=LsqWeights(LSQ_BITS, DEVICE)),
-        last_layer_quantizers=QuantizeConfig(weight=LsqWeights(LSQ_BITS, DEVICE)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
+        QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8)),
+        QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8))
     )
-
-    # Quantize model
     quantizer.quantize_model()
+    # Move model after quantization to move additional buffers to the device
+    model.to_device(DEVICE)
 
     loss_fn = torch.nn.CrossEntropyLoss()
     # ! Create optimizer after quantizer !
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.67, nesterov=True)
+    scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=1e-5)
 
     args = TrainingArguments(
-        output_dir="examples_log/ResNet20/LSQ8",
+        output_dir="examples_log/ResNet20/INTW4_INTA4",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
+        amp=True,
+        seed=42,
     )
 
     trainer = Trainer(
@@ -63,6 +65,7 @@ def main():
         valid_loader,
         optimizer,
         loss_fn,
+        lr_scheduler=scheduler,
         args=args,
         callbacks=CALLBACKS,
     )
@@ -72,7 +75,6 @@ def main():
 
     # See training loss, validation loss, top-1 and top-5 accuracy during training with:
     # tensorboard --logdir examples_log/ResNet20/
-
 
 if __name__ == "__main__":
     main()

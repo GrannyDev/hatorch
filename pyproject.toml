@@ -31,5 +31,11 @@ test = [
   "pytest"
 ]
 
+[tool.pytest.ini_options]
+pythonpath = "src"
+addopts = [
+    "--import-mode=importlib",
+]
+
 [project.urls]
 Repository = "https://gitlab.inria.fr/romain-bouarah-phd/hatorch.git"

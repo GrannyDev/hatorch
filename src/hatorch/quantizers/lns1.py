@@ -78,15 +78,14 @@ class LNS1Quantizer(torch.autograd.Function):
 class LNS1(BaseQuantizer):
     quantizer = LNS1Quantizer
 
-    def __init__(self, base: float, msb: int, lsb: int, device: torch.device):
-        super().__init__(device)
+    def __init__(self, base: float, msb: int, lsb: int):
         assert base > 0
         assert msb > lsb
         self.base = base
         self.msb = msb
         self.lsb = lsb
 
-    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor):
+    def initialize_params(self, weights: torch.Tensor, biases: torch.Tensor, channels: int = None, is_first_layer: bool = None):
         ulp_ufix = math.pow(2.0, self.lsb)
         max_ufix = math.pow(2.0, self.msb + 1) - ulp_ufix
         min_ufix = 0
@@ -113,7 +112,7 @@ class LNS1(BaseQuantizer):
         return f"LNS1({self.base:.4f}, {self.msb}, {self.lsb})"
 
 
-def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> LNS1:
+def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int) -> LNS1:
     """
     Create an LNS1 format instance whose base ensures exactly one zero entry
     in the b**(-x) lookup table when converting from logarithmic to signed-fixed.
@@ -158,4 +157,4 @@ def lns1_zero_emulation(lsb_lns: int, lsb_sfix: int, device: torch.device) -> LN
     left_b = math.pow(2, -(lsb_sfix - 1) / (4 - 2**lsb_lns))
     right_b = math.pow(2, -(lsb_sfix - 1) / (4 - 2 ** (lsb_lns + 1)))
     mid_b = (left_b + right_b) / 2
-    return LNS1(mid_b, 1, lsb_lns, device)
+    return LNS1(mid_b, 1, lsb_lns)

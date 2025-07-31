@@ -80,7 +80,7 @@ class GenericQuantizer(torch.autograd.Function):
 class Generic(BaseQuantizer):
     quantizer = GenericQuantizer
 
-    def __init__(self, levels: Tensor, device: torch.device):
+    def __init__(self, levels: Tensor):
         """
         Initialize the Generic quantizer.
 
@@ -93,14 +93,13 @@ class Generic(BaseQuantizer):
         """
         assert levels.dim() == 1, "Levels tensor must be one-dimensional"
 
-        super().__init__(device)
         self.levels = levels
         warnings.warn(
             "Use hatorch.quantizers.Step instead of hatorch.quantizers.Generic",
             DeprecationWarning,
         )
 
-    def initialize_params(self, _weights: Tensor, _biases: Tensor):
+    def initialize_params(self, _weights: Tensor, _biases: Tensor, _channels: int = None, _is_first_layer: bool = None):
         """
         Compute and return the initial quantization parameters.
 
