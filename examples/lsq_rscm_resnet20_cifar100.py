@@ -14,8 +14,9 @@ from hatorch.train import (
 from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.utils import ModelQuantizer, QuantizeConfig
 from hatorch.quantizers import LsqNonUniformWeights, LsqUniformWeights
+from train.callbacks import LogLSQScaleCallback
 
-EPOCHS = 30
+EPOCHS = 20
 DEVICE = "cuda"
 LR = 0.01
 BATCH_SIZE = 256
@@ -27,7 +28,7 @@ TARGETS = torch.tensor(
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
-CALLBACKS = [LogParametersHistogramCallback()]
+CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback()]
 
 def main():
     model = ResNet20(True, True)

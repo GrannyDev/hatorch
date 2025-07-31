@@ -14,6 +14,7 @@ from hatorch.train import (
     SaveStrategy,
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
+from train.callbacks import LogLSQScaleCallback
 
 EPOCHS = 20
 DEVICE = "cuda"
@@ -23,7 +24,7 @@ LSQ_BITS = 4
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
-CALLBACKS = [LogParametersHistogramCallback()]
+CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback()]
 
 def main():
     model = ResNet20(True, True)
