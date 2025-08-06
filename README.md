@@ -1,5 +1,8 @@
 # HATorch
 
+[![Latest Release](https://gitlab.inria.fr/romain-bouarah-phd/hatorch/-/badges/release.svg)](https://gitlab.inria.fr/romain-bouarah-phd/hatorch/-/releases) 
+[![pipeline status](https://gitlab.inria.fr/romain-bouarah-phd/hatorch/badges/main/pipeline.svg)](https://gitlab.inria.fr/romain-bouarah-phd/hatorch/-/commits/main) 
+
 ## What is HATorch?
 
 HATorch for _Hardware Aware PyTorch_ is a quantization-aware training framework built on top of PyTorch.
@@ -11,18 +14,19 @@ HATorch is still in the early stages of development. Important features are miss
 ## Setup guide
 
 ### Dependencies
-
-You need:
-
 - Python >= 3.9
 - torch
-- torchvision
+- torchvisionc
 - torchaudio
 - pytorchcv
 - matplotlib
 - tqdm
 
-#### Nix
+### PyPI
+- Regular install `python -m pip install .`
+- Editable install `python -m pip install -e .`
+
+### Nix
 
 This project uses nix flake:
 
