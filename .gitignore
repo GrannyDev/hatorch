@@ -26,5 +26,10 @@ dist/
 # Examples
 examples_log/
 *.csv
-
 tests/test_trainer
+
+# PyTorch binary
+*.pth
+*.pt
+events.out.tfevents.*
+*.pkl
