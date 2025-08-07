@@ -6,12 +6,13 @@ from .quantize_config import QuantizeConfig
 
 
 class QuantizedLinear(nn.Linear):
-    def __init__(self, linear_layer, quantizers_config: QuantizeConfig):
+    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
         super(QuantizedLinear, self).__init__(
             linear_layer.in_features,
             linear_layer.out_features,
             linear_layer.bias is not None,
         )
+        self.is_first_layer = is_first_layer
         self.weight = nn.Parameter(
             linear_layer.weight.clone(), True
         )  # Weights are learnable
@@ -59,7 +60,7 @@ class QuantizedLinear(nn.Linear):
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_features, self.is_first_layer)
         else:
             return quant_params_dict
 
@@ -81,7 +82,7 @@ class QuantizedLinear(nn.Linear):
     def qbias(self) -> Tensor:
         return self.Qb(self.bias, *self.quant_biases_params.values())
 
-    def forward(self, input: Tensor) -> Tensor:
+    def forward(self, activation: Tensor) -> Tensor:
         if self.Qw is not None:
             weight = self.qweight()
         else:
@@ -93,9 +94,9 @@ class QuantizedLinear(nn.Linear):
             bias = self.bias
 
         if self.Qa is not None:
-            input = self.Qa(input, *self.quant_activations_params.values())
+            activation = self.Qa(activation, *self.quant_activations_params.values())
 
-        out = F.linear(input, weight, bias)
+        out = F.linear(activation, weight, bias)
 
         if self.Qo is not None:
             return self.Qo(out, *self.quant_output_params.values())

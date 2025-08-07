@@ -73,16 +73,15 @@ class StepQuantizer(torch.autograd.Function):
 class Step(BaseQuantizer):
     quantizer = StepQuantizer
 
-    def __init__(self, levels: Tensor, device: torch.device):
+    def __init__(self, levels: Tensor):
         assert levels.dim() == 1, "Levels tensor must be one-dimensional"
         assert torch.all(
             torch.diff(levels) > 0
         ), "Levels tensor must be sorted in increasing order"
 
-        super().__init__(device)
         self.levels = levels
 
-    def initialize_params(self, _weights: Tensor, _biases: Tensor):
+    def initialize_params(self, _weights: Tensor, _biases: Tensor, _channels: int = None, _is_first_layer: bool = None) -> dict:
         midpoints = (self.levels[:-1] + self.levels[1:]) / 2
         return {
             "levels": self.levels,

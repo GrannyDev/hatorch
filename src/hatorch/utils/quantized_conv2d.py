@@ -6,7 +6,7 @@ from .quantize_config import QuantizeConfig
 
 
 class QuantizedConv2d(nn.Conv2d):
-    def __init__(self, conv_layer, quantizers_config: QuantizeConfig):
+    def __init__(self, conv_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
         super(QuantizedConv2d, self).__init__(
             conv_layer.in_channels,
             conv_layer.out_channels,
@@ -18,6 +18,7 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.bias is not None,
             conv_layer.padding_mode,
         )
+        self.is_first_layer = is_first_layer
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
             self.bias = nn.Parameter(conv_layer.bias.clone(), True)
@@ -61,7 +62,7 @@ class QuantizedConv2d(nn.Conv2d):
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels, self.is_first_layer)
         else:
             return quant_params_dict
 
@@ -83,7 +84,7 @@ class QuantizedConv2d(nn.Conv2d):
     def qbias(self) -> Tensor:
         return self.Qb(self.bias, *self.quant_biases_params.values())
 
-    def forward(self, input: Tensor) -> Tensor:
+    def forward(self, activation: Tensor) -> Tensor:
         if self.Qw is not None:
             weight = self.qweight()
         else:
@@ -95,10 +96,10 @@ class QuantizedConv2d(nn.Conv2d):
             bias = self.bias
 
         if self.Qa is not None:
-            input = self.Qa(input, *self.quant_activations_params.values())
+            activation = self.Qa(activation, *self.quant_activations_params.values())
 
         out = F.conv2d(
-            input, weight, bias, self.stride, self.padding, self.dilation, self.groups
+            activation, weight, bias, self.stride, self.padding, self.dilation, self.groups
         )
 
         if self.Qo is not None:

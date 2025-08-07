@@ -8,15 +8,15 @@ test_device = "cpu"
 def test_init_generic():
     with pytest.raises(AssertionError):
         levels = torch.Tensor([[0], [1], [2], [3]])
-        Generic(levels, torch.device(test_device))
+        Generic(levels)
 
     levels = torch.Tensor([0, 1, 2, 3])
-    Generic(levels, torch.device(test_device))
+    Generic(levels)
 
 
 def test_generic_quantizer():
     levels = torch.Tensor([-4, -2, -1, -0.5, 0, 0.5, 1, 2])
-    generic_nb_fmt = Generic(levels, torch.device(test_device))
+    generic_nb_fmt = Generic(levels)
     generic_constants = generic_nb_fmt.initialize_params(torch.empty(0), torch.empty(0))
     min_level = generic_constants["min_level"]
     max_level = generic_constants["max_level"]

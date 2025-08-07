@@ -9,19 +9,16 @@ def test_init_step():
     with pytest.raises(AssertionError):
         Step(
             levels=torch.tensor([[0], [1], [2]]),
-            device=test_device,
         )
 
     with pytest.raises(AssertionError):
         Step(
             levels=torch.tensor([0, 1, 1]),
-            device=test_device,
         )
 
     with pytest.raises(AssertionError):
         Step(
             levels=torch.tensor([0, 2, 1]),
-            device=test_device,
         )
 
 

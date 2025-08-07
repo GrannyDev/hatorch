@@ -10,8 +10,8 @@ from hatorch.train import (
     TrainingArguments,
     SaveStrategy,
 )
-from hatorch.utils import ModelQuantizer, QuantizeConfig
 from hatorch.train.callbacks import LogParametersHistogramCallback
+from hatorch.utils import ModelQuantizer, QuantizeConfig
 
 EPOCHS = 20
 DEVICE = "cuda"
@@ -37,7 +37,7 @@ def main():
 
     print(
         "Quantizing ResNet20 weights in ",
-        lns1_zero_emulation(lsb_lns, lsb_sfix, DEVICE),
+        lns1_zero_emulation(lsb_lns, lsb_sfix),
     )  # LNS1(4.5198, 1, -1)
 
     # Create a QuantizeConfig for each part of the network:
@@ -49,16 +49,16 @@ def main():
     quantizer = ModelQuantizer(
         model,
         linear_quantizers=QuantizeConfig(
-            weight=lns1_zero_emulation(lsb_lns, lsb_sfix, DEVICE)
+            weight=lns1_zero_emulation(lsb_lns, lsb_sfix)
         ),
         conv_quantizers=QuantizeConfig(
-            weight=lns1_zero_emulation(lsb_lns, lsb_sfix, DEVICE)
+            weight=lns1_zero_emulation(lsb_lns, lsb_sfix)
         ),
         first_layer_quantizers=QuantizeConfig(
-            weight=lns1_zero_emulation(lsb_lns, lsb_sfix, DEVICE)
+            weight=lns1_zero_emulation(lsb_lns, lsb_sfix)
         ),
         last_layer_quantizers=QuantizeConfig(
-            weight=lns1_zero_emulation(lsb_lns, lsb_sfix, DEVICE)
+            weight=lns1_zero_emulation(lsb_lns, lsb_sfix)
         ),
     )
 

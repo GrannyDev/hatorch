@@ -51,10 +51,10 @@ def generic_quantization():
     # Quantize with GenericQuantizer
     quantizer = ModelQuantizer(
         model,
-        linear_quantizers=QuantizeConfig(weight=Generic(LEVELS, DEVICE)),
-        conv_quantizers=QuantizeConfig(weight=Generic(LEVELS, DEVICE)),
-        first_layer_quantizers=QuantizeConfig(weight=Generic(LEVELS, DEVICE)),
-        last_layer_quantizers=QuantizeConfig(weight=Generic(LEVELS, DEVICE)),
+        linear_quantizers=QuantizeConfig(weight=Generic(LEVELS)),
+        conv_quantizers=QuantizeConfig(weight=Generic(LEVELS)),
+        first_layer_quantizers=QuantizeConfig(weight=Generic(LEVELS)),
+        last_layer_quantizers=QuantizeConfig(weight=Generic(LEVELS)),
     )
 
     # Quantize model
@@ -97,10 +97,10 @@ def step_quantization():
     # Quantize with GenericQuantizer
     quantizer = ModelQuantizer(
         model,
-        linear_quantizers=QuantizeConfig(weight=Step(LEVELS, DEVICE)),
-        conv_quantizers=QuantizeConfig(weight=Step(LEVELS, DEVICE)),
-        first_layer_quantizers=QuantizeConfig(weight=Step(LEVELS, DEVICE)),
-        last_layer_quantizers=QuantizeConfig(weight=Step(LEVELS, DEVICE)),
+        linear_quantizers=QuantizeConfig(weight=Step(LEVELS)),
+        conv_quantizers=QuantizeConfig(weight=Step(LEVELS)),
+        first_layer_quantizers=QuantizeConfig(weight=Step(LEVELS)),
+        last_layer_quantizers=QuantizeConfig(weight=Step(LEVELS)),
     )
 
     # Quantize model

@@ -64,16 +64,16 @@ def main():
     quantizer = ModelQuantizer(
         model,
         linear_quantizers=QuantizeConfig(
-            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns, device=DEVICE)
+            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns)
         ),
         conv_quantizers=QuantizeConfig(
-            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns, device=DEVICE)
+            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns)
         ),
         first_layer_quantizers=QuantizeConfig(
-            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns, device=DEVICE)
+            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns)
         ),
         last_layer_quantizers=QuantizeConfig(
-            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns, device=DEVICE)
+            weight=LNS1(base=base_lns, msb=msb_lns, lsb=lsb_lns)
         ),
     )
 
