@@ -9,42 +9,27 @@ from torch import Tensor
 from .basequantizer import BaseQuantizer
 
 
-__all__ = ["Step", "StepQuantizer"]
+__all__ = ["Step", "StepQuantizer", "TIE_BREAK_LEFT", "TIE_BREAK_RIGHT"]
+
+TIE_BREAK_LEFT = False
+TIE_BREAK_RIGHT = True
 
 
 class StepQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(x: Tensor, levels: Tensor, midpoints: Tensor) -> Tensor:
-        """
-        Quantize each element of `x` by assigning it to one of the provided `levels`,
-        using `midpoints` to define bin boundaries.
+    def forward(
+        x: Tensor, levels: Tensor, boundaries: Tensor, directions: Tensor
+    ) -> Tensor:
+        idx = torch.bucketize(x, boundaries, right=False)
 
-        Bucketization behavior (`right=False`) implies:
-          - If x < midpoints[i], it maps to levels[i].
-          - If x >= midpoints[i], it maps to levels[i+1].
-        Consequently, values exactly equal to a midpoint m_i are assigned to levels[i+1].
+        ties = x.unsqueeze(-1) == boundaries
 
-        Parameters
-        ----------
-        x : Tensor
-            Arbitrary-shape input tensor of real values.
-        levels : Tensor
-            1-D tensor of shape (L,) containing sorted quantization levels [l_1,...,l_L].
-        midpoints : Tensor
-            1-D tensor of shape (L-1,) with each m_i between levels[i] and levels[i+1].
-
-        Returns
-        -------
-        Tensor
-            Quantized tensor of same shape as `x`, where each element has been replaced by
-            the nearest level according to the step-function rule.
-        """
-        idx = torch.bucketize(x, midpoints, right=False)
-        return levels[idx]
+        idx_shift = (ties * directions).sum(dim=-1)
+        return levels[idx + idx_shift]
 
     @staticmethod
     def setup_context(
-        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor], output: Any
+        ctx: Any, inputs: Tuple[Tensor, Tensor, Tensor, Tensor], output: Any
     ) -> None:
         """
         (Optional) Save context for backward pass.
@@ -67,26 +52,53 @@ class StepQuantizer(torch.autograd.Function):
         if ctx.needs_input_grad[0]:  # input
             grad_input = grad_output * 1  # STE
 
-        return grad_input, None, None
+        return grad_input, None, None, None
 
 
 class Step(BaseQuantizer):
     quantizer = StepQuantizer
 
-    def __init__(self, levels: Tensor):
-        assert levels.dim() == 1, "Levels tensor must be one-dimensional"
-        assert torch.all(
-            torch.diff(levels) > 0
-        ), "Levels tensor must be sorted in increasing order"
+    def __init__(self, levels: Tensor, boundaries: Tensor, directions: Tensor):
+        # Validate shapes and ordering
+        if levels.dim() != 1:
+            raise ValueError(f"Expected levels to be 1-D, got {levels.dim()}-D tensor")
+        if boundaries.dim() != 1:
+            raise ValueError(
+                f"Expected boundaries to be 1-D, got {boundaries.dim()}-D tensor"
+            )
+        if boundaries.shape[0] != levels.shape[0] - 1:
+            raise ValueError(
+                f"boundaries length must be levels length minus one: "
+                f"got {boundaries.shape[0]} vs {levels.shape[0]-1}"
+            )
+        if directions.dim() != 1:
+            raise ValueError(
+                f"Expected directions to be 1-D, got {directions.dim()}-D tensor"
+            )
+        if directions.shape != boundaries.shape:
+            raise ValueError(
+                f"directions shape must match boundaries shape: "
+                f"got {directions.shape} vs {boundaries.shape}"
+            )
+        if not torch.all(torch.diff(boundaries) > 0):
+            raise ValueError("Boundaries tensor must be strictly increasing")
 
         self.levels = levels
+        self.boundaries = boundaries
+        self.directions = directions
 
-    def initialize_params(self, _weights: Tensor, _biases: Tensor, _channels: int = None, _is_first_layer: bool = None) -> dict:
-        midpoints = (self.levels[:-1] + self.levels[1:]) / 2
+    def initialize_params(
+        self,
+        _weights: Tensor,
+        _biases: Tensor,
+        _channels: int = None,
+        _is_first_layer: bool = None,
+    ) -> dict:
         return {
             "levels": self.levels,
-            "midpoints": midpoints,
+            "boundaries": self.boundaries,
+            "directions": self.directions,
         }
 
     def learnable_params(self) -> dict:
-        return {"levels": False, "midpoints": False}
+        return {"levels": False, "boundaries": False, "directions": False}
