@@ -1,6 +1,6 @@
 import pytest
 import torch
-from hatorch.quantizers import StepQuantizer, Step
+from hatorch.quantizers import StepQuantizerSTE, StepQuantizerPW, Step
 from hatorch.quantizers.step import TIE_BREAK_LEFT, TIE_BREAK_RIGHT
 
 test_device = "cpu"
@@ -77,7 +77,7 @@ def test_forward_step_quantizer_1():
     expected = torch.tensor([0.0, 0.0, 1.0, 2.0, 1.0, 2.0], device=test_device)
 
     # Run through the Function interface
-    out = StepQuantizer.apply(x, levels, boundaries, directions)
+    out = StepQuantizerSTE.apply(x, levels, boundaries, directions)
     assert torch.allclose(out, expected), f"got {out}, expected {expected}"
 
 
@@ -90,5 +90,46 @@ def test_forward_step_quantizer_2():
     x = torch.tensor([-2.0, -0.5, -0.1, 0.0, 0.5, 0.9, 1.0], device=test_device)
     expected = torch.tensor([-1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0], device=test_device)
 
-    out = StepQuantizer.apply(x, levels, boundaries, directions)
+    out = StepQuantizerSTE.apply(x, levels, boundaries, directions)
     assert torch.allclose(out, expected), f"got {out}, expected {expected}"
+
+
+def test_backward_ste():
+    # STE should pass gradients straight through (grad_input = upstream grad everywhere)
+    levels = torch.tensor([0.0, 1.0], device=test_device)
+    boundaries = torch.tensor([0.5], device=test_device)
+    directions = torch.tensor([TIE_BREAK_RIGHT], device=test_device)
+
+    x = torch.tensor([-1.0, 0.3, 0.5, 0.8, 2.0], device=test_device, requires_grad=True)
+
+    # forward + sum to get scalar loss
+    q = StepQuantizerSTE.apply(x, levels, boundaries, directions)
+    loss = q.sum()
+    loss.backward()
+
+    # all gradients should be 1
+    assert torch.allclose(
+        x.grad, torch.ones_like(x), atol=0, rtol=0
+    ), f"STE grad should be 1 everywhere, got {x.grad}"
+
+
+def test_backward_pw():
+    # PW should zero out gradients for x outside the [boundaries[0], boundaries[-1]] interval
+    levels = torch.tensor([0.0, 1.0, 2.0], device=test_device)
+    boundaries = torch.tensor([0.5, 1.5], device=test_device)
+    directions = torch.tensor([TIE_BREAK_LEFT, TIE_BREAK_RIGHT], device=test_device)
+
+    # test values below, at, between, and above the boundaries
+    x = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0], device=test_device, requires_grad=True)
+
+    q = StepQuantizerPW.apply(x, levels, boundaries, directions)
+    loss = q.sum()
+    loss.backward()
+
+    # build expected mask: gradients only where 0.5 <= x <= 1.5
+    in_range = (x >= boundaries[0]) & (x <= boundaries[-1])
+    expected_grad = in_range.to(torch.float32)
+
+    assert torch.allclose(
+        x.grad, expected_grad, atol=0, rtol=0
+    ), f"PW grad should be {expected_grad.tolist()}, got {x.grad.tolist()}"
