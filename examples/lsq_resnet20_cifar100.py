@@ -3,6 +3,7 @@
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
+from datasets import DatasetName
 from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet20
@@ -26,11 +27,8 @@ LSQ_BITS = 4
 CALLBACKS = [LogParametersHistogramCallback()]
 
 def main():
-    model = ResNet20(True, True)
-
-    # CIFAR100
-    dataset = CIFAR100(BATCH_SIZE, (32, 32))
-    train_loader, valid_loader = dataset.get_train_valid_loader()
+    model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+    train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize weights and activations to INT4 and INT8 depending on layer
     quantizer = ModelQuantizer(

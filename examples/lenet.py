@@ -2,6 +2,7 @@
 
 import torch
 
+from datasets import DatasetName
 from hatorch.datasets import MNIST
 from hatorch.models import Lenet
 from hatorch.train import (
@@ -36,14 +37,13 @@ def main():
     5. Sets up training arguments including output directory, number of epochs, save strategy.
     6. Trains the model using the Trainer class from HATORCH framework.
     """
-    model = Lenet(pretrained=False)
+    model = Lenet(DatasetName.MNIST, BATCH_SIZE, 0, pretrained=False)
     model.to_device(DEVICE)
 
     # Load MNIST dataset
     # 60,000 training images and 10,000 validation images of handwritten digits from 0 to 9.
     # The images are normalized to have pixel values between 0 and 1.
-    dataset = MNIST(BATCH_SIZE)
-    train_loader, valid_loader = dataset.get_train_valid_loader()
+    train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Hyperparameters
     optimizer = torch.optim.Adam(model.model.parameters(), lr=LR)

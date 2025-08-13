@@ -33,3 +33,6 @@ tests/test_trainer
 *.pt
 events.out.tfevents.*
 *.pkl
+
+# Test trainer
+tests/trainer/test_trainer/

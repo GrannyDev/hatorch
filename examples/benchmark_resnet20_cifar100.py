@@ -1,5 +1,6 @@
 import torch
 
+from datasets import DatasetName
 from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet20
 from hatorch.quantizers import Generic, Step
@@ -41,12 +42,11 @@ LEVELS = torch.tensor(
 
 
 def generic_quantization():
-    model = ResNet20(pretrained=True, is_cifar_100=True)
+    model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     model.to_device(DEVICE)
 
     # CIFAR100
-    dataset = CIFAR100(BATCH_SIZE, (32, 32))
-    train_loader, valid_loader = dataset.get_train_valid_loader()
+    train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize with GenericQuantizer
     quantizer = ModelQuantizer(

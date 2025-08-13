@@ -5,6 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from datasets import DatasetName
 from hatorch.models import Model
 from hatorch.train import (
     Trainer,
@@ -38,6 +39,8 @@ class _DummyModel(nn.Module):
 class DummyModel(Model):
     name = "DummyModel"
     recommended_input_size = INPUT_SIZE
+    compatible_datasets = [DatasetName.MNIST]
+    default_dataset = DatasetName.MNIST
 
     def get_model(self, _pretrained: bool) -> torch.nn.Module:
         return _DummyModel()

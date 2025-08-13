@@ -1,13 +1,13 @@
 # test_models_init.py
 import pytest
-import torch
 
 from hatorch.models import (
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -17,14 +17,13 @@ from hatorch.models import (
     ResNet56,
 )
 
-PRETRAINED = False
-
 MODEL_CLASSES = [
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -38,5 +37,5 @@ MODEL_CLASSES = [
 @pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
 def test_model_initialization(ModelClass):
     # Ensure each model can be constructed without errors
-    model = ModelClass(PRETRAINED)
+    model = ModelClass()
     assert model is not None

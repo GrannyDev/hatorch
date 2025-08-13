@@ -2,6 +2,7 @@ from typing import Optional
 
 import torch.nn as nn
 
+from datasets import DatasetName
 from .model import Model
 import torch
 
@@ -47,7 +48,8 @@ class _Lenet(nn.Module):
 
 class Lenet(Model):
     name = "Lenet"
-    recommended_input_size = [28, 28]
+    compatible_datasets = [DatasetName.MNIST]
+    default_dataset = DatasetName.MNIST
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         return _Lenet()

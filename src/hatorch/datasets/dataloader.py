@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Tuple
+from typing import Tuple, Optional
 
 import torch
 import numpy as np
@@ -11,12 +11,19 @@ class DataLoader(ABC):
     def __init__(
         self,
         batch_size: int,
-        image_size: Tuple[int, int] | None = None,
         padding: int = 0,
+        train_transform: Optional[torchvision.transforms.Compose] = None,
+        valid_transform: Optional[torchvision.transforms.Compose] = None,
     ):
         self.batch_size = batch_size
-        self.image_size = image_size
         self.padding = padding
+        self._custom_train_transform = train_transform
+        self._custom_valid_transform = valid_transform
+
+    @property
+    @abstractmethod
+    def image_size(self) -> Tuple[int, int] | None:
+        pass
 
     @abstractmethod
     def get_transforms(
@@ -30,11 +37,23 @@ class DataLoader(ABC):
     ) -> [torch.utils.data.Dataset, torch.utils.data.Dataset]:
         pass
 
-    def get_train_valid_loader(self):
-        train_transform, valid_transform = self.get_transforms()
-        train_dataset, valid_dataset = self.load_datasets(
-            train_transform, valid_transform
-        )
+    def get_train_valid_loader(self,
+        train_transform: Optional[torchvision.transforms.Compose] = None,
+        valid_transform: Optional[torchvision.transforms.Compose] = None,):
+
+        if train_transform is None:
+            train_transform = self._custom_train_transform
+        if valid_transform is None:
+            valid_transform = self._custom_valid_transform
+
+        if train_transform is None or valid_transform is None:
+            default_train, default_valid = self.get_transforms()
+            if train_transform is None:
+                train_transform = default_train
+            if valid_transform is None:
+                valid_transform = default_valid
+
+        train_dataset, valid_dataset = self.load_datasets(train_transform, valid_transform)
 
         if valid_dataset is None:
             num_train = len(train_dataset)

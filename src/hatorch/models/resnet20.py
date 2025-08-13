@@ -1,16 +1,14 @@
 from pytorchcv.model_provider import get_model as ptcv_get_model
 
+from datasets import DatasetName
 from .model import Model
 import torch
 
 class ResNet20(Model):
     name = "ResNet20"
-    recommended_input_size = [32, 32]
-
-    def __init__(self, pretrained: bool = False, is_cifar_100: bool = False):
-        self.is_cifar_100 = is_cifar_100
-        super().__init__(pretrained)
+    compatible_datasets = [DatasetName.CIFAR10, DatasetName.CIFAR100]
+    default_dataset = DatasetName.CIFAR10
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
-        model_name = "resnet20_cifar100" if self.is_cifar_100 else "resnet20_cifar10"
+        model_name = "resnet20_cifar100" if self.dataset_name == DatasetName.CIFAR100 else "resnet20_cifar10"
         return ptcv_get_model(model_name, pretrained=pretrained)
