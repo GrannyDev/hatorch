@@ -4,5 +4,5 @@ from .imagenet import ImageNet
 from .dataloader import DataLoader
 from .imagenet import ImageNet
 from .mnist import MNIST
-from .datasets import DatasetName, get_dataset_from_name
+from .datasename import DatasetName, get_dataset_from_name
 
