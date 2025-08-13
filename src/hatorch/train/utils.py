@@ -39,6 +39,10 @@ def set_seed(seed: int, deterministic: bool = False):
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+    # Enable CUDNN deterministic mode
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
     # ^^ safe to call this function even if cuda is not available
     if deterministic:
         torch.use_deterministic_algorithms(True)

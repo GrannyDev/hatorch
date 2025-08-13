@@ -1,4 +1,6 @@
-from typing import Tuple
+from typing import Tuple, Optional
+
+import torchvision
 from torchvision import transforms, datasets
 from .dataloader import DataLoader
 
@@ -16,16 +18,17 @@ class ImageNet(DataLoader):
     For more information, see:
     https://www.image-net.org/challenges/LSVRC/2012/
     """
+    image_size = (224, 224)
 
     def __init__(
         self,
         batch_size: int,
-        image_size: Tuple[int, int] | None = None,
         crop_size: int | None = None,
+        padding: int = 0,
+        train_transform: Optional[torchvision.transforms.Compose] = None,
+        valid_transform: Optional[torchvision.transforms.Compose] = None,
     ):
-        super().__init__(batch_size, image_size)
-        if image_size is None:
-            self.image_size = (256, 256)
+        super().__init__(batch_size, padding, train_transform, valid_transform)
         if crop_size is None:
             self.crop_size = (224, 224)
         else:

@@ -3,10 +3,11 @@ import torch
 
 from hatorch.models import (
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -24,10 +25,11 @@ DEVICE = torch.device("cpu")
 
 MODEL_CLASSES = [
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -41,7 +43,7 @@ MODEL_CLASSES = [
 @pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
 def test_layer_replacement(ModelClass):
     # Instantiate model
-    model_instance = ModelClass(PRETRAINED)
+    model_instance = ModelClass()
     # Collect original layers
     original_layers = [
         layer

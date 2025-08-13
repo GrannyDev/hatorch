@@ -9,10 +9,9 @@ class MNIST(DataLoader):
     A DataLoader subclass for the MNIST dataset, which consists of 70,000
     grayscale images of handwritten digits (10 classes: 0–9).
     """
+    image_size = (28, 28)
 
     def get_transforms(self):
-        self.image_size = (28, 28)
-
         transform = transforms.Compose(
             [transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]
         )

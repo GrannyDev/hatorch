@@ -1,11 +1,13 @@
 import torchvision.models
 
+from hatorch.datasets import DatasetName
 from .model import Model
 import torch
 
 class MobileNet(Model):
     name = "MobileNet"
-    recommended_input_size = [224, 224]
+    compatible_datasets = [DatasetName.IMAGENET1K]
+    default_dataset = DatasetName.IMAGENET1K
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         if pretrained:
