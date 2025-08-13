@@ -35,4 +35,4 @@ events.out.tfevents.*
 *.pkl
 
 # Test trainer
-tests/trainer/test_trainer/
+test_trainer/

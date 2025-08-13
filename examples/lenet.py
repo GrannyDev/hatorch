@@ -2,7 +2,7 @@
 
 import torch
 
-from datasets import DatasetName
+from hatorch.datasets import DatasetName
 from hatorch.datasets import MNIST
 from hatorch.models import Lenet
 from hatorch.train import (

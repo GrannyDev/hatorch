@@ -1,6 +1,6 @@
 import torchvision.models
 
-from datasets import DatasetName
+from hatorch.datasets import DatasetName
 from .model import Model
 import torch
 

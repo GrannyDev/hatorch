@@ -1,6 +1,6 @@
 from pytorchcv.model_provider import get_model as ptcv_get_model
 
-from datasets import DatasetName
+from hatorch.datasets import DatasetName
 from .model import Model
 import torch
 

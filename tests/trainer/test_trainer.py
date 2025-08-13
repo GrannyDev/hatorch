@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from datasets import DatasetName
+from hatorch.datasets import DatasetName
 from hatorch.models import Model
 from hatorch.train import (
     Trainer,

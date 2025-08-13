@@ -1,6 +1,6 @@
 import torch
 
-from datasets import DatasetName
+from hatorch.datasets import DatasetName
 from hatorch.datasets import CIFAR100
 from hatorch.models import ResNet20
 from hatorch.quantizers import Generic, Step

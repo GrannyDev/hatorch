@@ -3,7 +3,7 @@ from typing import Optional, Dict, Tuple, List, Union
 import torch
 import torchvision
 
-from datasets import DatasetName, get_dataset_from_name
+from hatorch.datasets import DatasetName, get_dataset_from_name
 from hatorch.utils import logger
 
 
