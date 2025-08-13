@@ -1,10 +1,14 @@
 # dataset_registry.py
 from enum import Enum
-from typing import Tuple, Optional
+from typing import Optional
 
 import torchvision
 
-from datasets import DataLoader, CIFAR100, CIFAR10, ImageNet, MNIST
+from .cifar10 import CIFAR10
+from .cifar100 import CIFAR100
+from .dataloader import DataLoader
+from .imagenet import ImageNet
+from .mnist import MNIST
 
 
 class DatasetName(str, Enum):
