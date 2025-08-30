@@ -11,5 +11,5 @@ class DenseNetBC100(Model):
     default_dataset = DatasetName.CIFAR100
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
-        model_name = "densenet40_k12_bc_cifar100" if self.dataset_name == DatasetName.CIFAR100 else "densenet40_k12_bc_cifar10"
+        model_name = "densenet40_k12_bc_cifar100" if self._dataset_name == DatasetName.CIFAR100 else "densenet40_k12_bc_cifar10"
         return ptcv_get_model(model_name, pretrained=pretrained)

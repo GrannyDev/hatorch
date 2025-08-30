@@ -19,9 +19,13 @@ class LsqUniformQuantizer(torch.autograd.Function):
             scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
             is_init.fill_(True)
 
+        F = 31  # fractional bits
+        scale_fp = quantize_scale_qformat(scale, F=F)
+        effective_scale = scale_fp.detach() + (scale - scale.detach())
+
         ctx.save_for_backward(x, scale)
         ctx.other = qn, qp, g
-        return (x / scale).clip(qn, qp).round() * scale
+        return (x / effective_scale).clip(qn, qp).round() * effective_scale
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -54,3 +58,10 @@ class LsqUniformQuantizer(torch.autograd.Function):
                 )
             ).unsqueeze(dim=0)
         return grad_x, grad_scale, None, None, None, None
+    
+
+def quantize_scale_qformat(scale: torch.Tensor, F: int = 31) -> torch.Tensor:
+    POW = 2 ** F
+    quant_int = torch.round(scale * float(POW))
+    scale_fp = quant_int / float(POW)
+    return scale_fp

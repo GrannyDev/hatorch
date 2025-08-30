@@ -70,12 +70,12 @@ def test_layer_replacement(ModelClass):
     depth = 0
     for layer in quantized_layers:
         if depth == 0:
-            assert layer.quant_weights_params["qn"] == -32
+            assert layer._quant_weights_params["qn"] == -32
         elif depth == len(quantized_layers) - 1:
-            assert layer.quant_weights_params["qn"] == -128
+            assert layer._quant_weights_params["qn"] == -128
         else:
             if isinstance(layer, QuantizedLinear):
-                assert layer.quant_weights_params["qn"] == -2
+                assert layer._quant_weights_params["qn"] == -2
             else:
-                assert layer.quant_weights_params["qn"] == -8
+                assert layer._quant_weights_params["qn"] == -8
         depth += 1
