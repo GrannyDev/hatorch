@@ -49,8 +49,8 @@ See `examples/`
 - [X] Merge datasets into model, dataset selection from the model (CIFAR10, CIFAR100, MNIST, etc.)
 - [X] Be able to pass dataset transforms to the model
 - [X] Generate UML diagram from the code
-- [ ] Make everything as private as possible (naming convention)
-- [ ] In quantizers Qw vs qweight()
+- [X] Make everything as private as possible (naming convention)
+- [X] In quantizers Qw vs qweight()
 - [ ] More recents backwards pass for quantization functions
 - [ ] Try to have a scaling of one or power of two by modifying the loss (ask Cedric)
 - [ ] Regarder gradient des poids et des arrondis avec tensorboard + mail cédric (voir thèse aussi)

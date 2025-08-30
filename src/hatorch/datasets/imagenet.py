@@ -30,9 +30,9 @@ class ImageNet(DataLoader):
     ):
         super().__init__(batch_size, padding, train_transform, valid_transform)
         if crop_size is None:
-            self.crop_size = (224, 224)
+            self._crop_size = (224, 224)
         else:
-            self.crop_size = crop_size
+            self._crop_size = crop_size
 
     def get_transforms(self):
         normalize = transforms.Normalize(
@@ -40,19 +40,19 @@ class ImageNet(DataLoader):
         )
         train_transform = transforms.Compose(
             [
-                transforms.RandomResizedCrop(size=self.crop_size, antialias=True),
+                transforms.RandomResizedCrop(size=self._crop_size, antialias=True),
                 transforms.RandomHorizontalFlip(),
                 transforms.ToTensor(),
                 normalize,
-                transforms.CenterCrop(self.crop_size),
+                transforms.CenterCrop(self._crop_size),
             ]
         )
         valid_transform = transforms.Compose(
             [
-                transforms.Resize(self.image_size),
+                transforms.Resize(256),
+                transforms.CenterCrop(self._crop_size),
                 transforms.ToTensor(),
                 normalize,
-                transforms.CenterCrop(self.crop_size),
             ]
         )
         return train_transform, valid_transform

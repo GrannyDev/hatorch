@@ -29,8 +29,8 @@ class Model(ABC):
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
     ):
-        self.pretrained = pretrained
-        self.dataset_name = dataset_name
+        self._pretrained = pretrained
+        self._dataset_name = dataset_name
         self.model = self.get_model(pretrained)
 
         if dataset_name is None:
@@ -59,7 +59,7 @@ class Model(ABC):
         self.model.to(device)
 
     def log_model_info(self) -> None:
-        pretrained_part = "pretrained" if self.pretrained else "uninitialized"
+        pretrained_part = "pretrained" if self._pretrained else "uninitialized"
         logger.info(f"Loaded {self.name} model with {pretrained_part} weights")
 
     def load_custom_weights(

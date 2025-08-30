@@ -11,5 +11,5 @@ class ResNet56(Model):
     default_dataset = DatasetName.CIFAR10
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
-        model_name = "resnet56_cifar100" if self.dataset_name == DatasetName.CIFAR100 else "resnet56_cifar10"
+        model_name = "resnet56_cifar100" if self._dataset_name == DatasetName.CIFAR100 else "resnet56_cifar10"
         return ptcv_get_model(model_name, pretrained=pretrained)
