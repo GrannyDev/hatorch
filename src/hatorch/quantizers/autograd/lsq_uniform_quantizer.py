@@ -1,4 +1,5 @@
 import math
+from bdb import effective
 from typing import Any, Tuple
 
 import torch
@@ -19,9 +20,10 @@ class LsqUniformQuantizer(torch.autograd.Function):
             scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
             is_init.fill_(True)
 
-        F = 31  # fractional bits
-        scale_fp = quantize_scale_qformat(scale, F=F)
-        effective_scale = scale_fp.detach() + (scale - scale.detach())
+        #F = 31  # fractional bits
+        #scale_fp = quantize_scale_qformat(scale, F=F)
+        #effective_scale = scale_fp.detach() + (scale - scale.detach())
+        effective_scale = scale
 
         ctx.save_for_backward(x, scale)
         ctx.other = qn, qp, g

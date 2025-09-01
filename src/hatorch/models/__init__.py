@@ -20,3 +20,5 @@ from .resnet152 import ResNet152
 from .resnet20 import ResNet20
 from .resnet56 import ResNet56
 from .densenetBC100 import DenseNetBC100
+
+from .vgg import VGG
