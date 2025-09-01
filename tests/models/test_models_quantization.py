@@ -3,10 +3,11 @@ import torch
 
 from hatorch.models import (
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -24,10 +25,11 @@ DEVICE = torch.device("cpu")
 
 MODEL_CLASSES = [
     AlexNet,
+    DenseNetBC100,
+    MobileNet,
     Lenet,
     GoogLeNet,
     Squeezenet,
-    MobileNet,
     ResNet18,
     ResNet20,
     ResNet34,
@@ -41,7 +43,7 @@ MODEL_CLASSES = [
 @pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
 def test_layer_replacement(ModelClass):
     # Instantiate model
-    model_instance = ModelClass(PRETRAINED)
+    model_instance = ModelClass()
     # Collect original layers
     original_layers = [
         layer
@@ -68,12 +70,12 @@ def test_layer_replacement(ModelClass):
     depth = 0
     for layer in quantized_layers:
         if depth == 0:
-            assert layer.quant_weights_params["qn"] == -32
+            assert layer._quant_weights_params["qn"] == -32
         elif depth == len(quantized_layers) - 1:
-            assert layer.quant_weights_params["qn"] == -128
+            assert layer._quant_weights_params["qn"] == -128
         else:
             if isinstance(layer, QuantizedLinear):
-                assert layer.quant_weights_params["qn"] == -2
+                assert layer._quant_weights_params["qn"] == -2
             else:
-                assert layer.quant_weights_params["qn"] == -8
+                assert layer._quant_weights_params["qn"] == -8
         depth += 1

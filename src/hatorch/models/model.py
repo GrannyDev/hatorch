@@ -1,6 +1,9 @@
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Tuple
+from typing import Optional, Dict, Tuple, List, Union
 import torch
+import torchvision
+
+from hatorch.datasets import DatasetName, get_dataset_from_name
 from hatorch.utils import logger
 
 
@@ -9,15 +12,41 @@ class Model(ABC):
 
     @property
     @abstractmethod
-    def recommended_input_size(self) -> Tuple[int, int]:
+    def compatible_datasets(self) -> List[DatasetName]:
+        pass
+
+    @property
+    @abstractmethod
+    def default_dataset(self) -> List[DatasetName]:
         pass
 
     def __init__(
         self,
-        pretrained: bool = False,
+        dataset_name: Optional[DatasetName] = None,
+        batch_size: Optional[int] = 32,
+        padding: Optional[int] = 0,
+        pretrained: Optional[bool] = False,
+        train_transform: Optional[torchvision.transforms.Compose] = None,
+        valid_transform: Optional[torchvision.transforms.Compose] = None,
     ):
-        self.pretrained = pretrained
+        self._pretrained = pretrained
+        self._dataset_name = dataset_name
         self.model = self.get_model(pretrained)
+
+        if dataset_name is None:
+            dataset_name = self.default_dataset
+
+        if dataset_name not in self.compatible_datasets:
+            raise ValueError(
+                f"Dataset {dataset_name} is not compatible with {self.name} model. "
+                f"Compatible datasets: {self.compatible_datasets}"
+            )
+
+        self.dataloader = get_dataset_from_name(dataset_name,
+                                                batch_size=batch_size,
+                                                padding=padding,
+                                                train_transform=train_transform,
+                                                valid_transform=valid_transform)
 
         self.log_model_info()
 
@@ -30,7 +59,7 @@ class Model(ABC):
         self.model.to(device)
 
     def log_model_info(self) -> None:
-        pretrained_part = "pretrained" if self.pretrained else "uninitialized"
+        pretrained_part = "pretrained" if self._pretrained else "uninitialized"
         logger.info(f"Loaded {self.name} model with {pretrained_part} weights")
 
     def load_custom_weights(

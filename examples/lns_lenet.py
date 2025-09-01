@@ -2,6 +2,7 @@
 
 import torch
 
+from hatorch.datasets import DatasetName
 from hatorch.datasets import MNIST
 from hatorch.models import Lenet
 from hatorch.quantizers import LNS1
@@ -41,13 +42,12 @@ def main():
     After training, launch TensorBoard to visualize training metrics and histograms:
         tensorboard --logdir examples_log/Lenet/
     """
-    model = Lenet(pretrained=False)
+    model = Lenet(DatasetName.MNIST, BATCH_SIZE, 0, pretrained=False)
     model.to_device(DEVICE)
 
     # Load MNIST dataset: images of handwritten digits from 0 to 9.
     # The images are normalized to have pixel values between 0 and 1.
-    dataset = MNIST(BATCH_SIZE)
-    train_loader, valid_loader = dataset.get_train_valid_loader()
+    train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize to LNS(2, 1, -1) (4 bits)
     base_lns = 2.0

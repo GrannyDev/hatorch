@@ -18,51 +18,51 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.bias is not None,
             conv_layer.padding_mode,
         )
-        self.is_first_layer = is_first_layer
+        self._is_first_layer = is_first_layer
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
             self.bias = nn.Parameter(conv_layer.bias.clone(), True)
 
-        self.quant_weights_params = self.initialize_quantizer_params(
+        self._quant_weights_params = self._initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
         )
-        self.quant_biases_params = self.initialize_quantizer_params(
+        self._quant_biases_params = self._initialize_quantizer_params(
             quantizers_config.bias, "quant_bias"
         )
-        self.quant_activations_params = self.initialize_quantizer_params(
+        self._quant_activations_params = self._initialize_quantizer_params(
             quantizers_config.activation, "quant_activation"
         )
-        self.quant_output_params = self.initialize_quantizer_params(
+        self._quant_output_params = self._initialize_quantizer_params(
             quantizers_config.output, "quant_output"
         )
 
-        self.Qw = (
+        self._weight_quantizer = (
             quantizers_config.weight.quantizer.apply
             if quantizers_config.weight is not None
             else None
         )
-        self.Qb = (
+        self._bias_quantizer = (
             quantizers_config.bias.quantizer.apply
             if quantizers_config.bias is not None
             else None
         )
-        self.Qa = (
+        self._activation_quantizer = (
             quantizers_config.activation.quantizer.apply
             if quantizers_config.activation is not None
             else None
         )
-        self.Qo = (
+        self._output_quantizer = (
             quantizers_config.output.quantizer.apply
             if quantizers_config.output is not None
             else None
         )
 
-    def initialize_quantizer_params(
+    def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
         quant_params_dict = {}
         if quantizer is not None:
-            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels, self.is_first_layer)
+            params = quantizer.initialize_params(self.weight, self.bias, self.out_channels, self._is_first_layer)
         else:
             return quant_params_dict
 
@@ -78,31 +78,31 @@ class QuantizedConv2d(nn.Conv2d):
 
         return quant_params_dict
 
-    def qweight(self) -> Tensor:
-        return self.Qw(self.weight, *self.quant_weights_params.values())
+    def _quantized_weight(self) -> Tensor:
+        return self._weight_quantizer(self.weight, *self._quant_weights_params.values())
 
-    def qbias(self) -> Tensor:
-        return self.Qb(self.bias, *self.quant_biases_params.values())
+    def _quantized_bias(self) -> Tensor:
+        return self._bias_quantizer(self.bias, *self._quant_biases_params.values())
 
     def forward(self, activation: Tensor) -> Tensor:
-        if self.Qw is not None:
-            weight = self.qweight()
+        if self._weight_quantizer is not None:
+            weight = self._quantized_weight()
         else:
             weight = self.weight
 
-        if self.Qb is not None and self.bias_quantizer is not None:
-            bias = self.qbias()
+        if self._bias_quantizer is not None and self._bias_quantizer is not None:
+            bias = self._quantized_bias()
         else:
             bias = self.bias
 
-        if self.Qa is not None:
-            activation = self.Qa(activation, *self.quant_activations_params.values())
+        if self._activation_quantizer is not None:
+            activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
 
         out = F.conv2d(
             activation, weight, bias, self.stride, self.padding, self.dilation, self.groups
         )
 
-        if self.Qo is not None:
-            return self.Qo(out, *self.quant_output_params.values())
+        if self._output_quantizer is not None:
+            return self._output_quantizer(out, *self._quant_output_params.values())
         else:
             return out

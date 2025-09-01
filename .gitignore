@@ -27,6 +27,7 @@ dist/
 examples_log/
 *.csv
 tests/test_trainer
+test_trainer/
 
 # PyTorch binary
 *.pth
