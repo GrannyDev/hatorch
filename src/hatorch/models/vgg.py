@@ -4,6 +4,7 @@ Author: Cheng-Yang Fu
 """
 
 import math
+import os
 from typing import Optional, Literal
 
 import torch
@@ -105,23 +106,34 @@ class VGG(Model):
             
         if self._nb_layers == 11:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['A'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['A'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['A'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['A'], batch_norm=False), num_classes)
         elif self._nb_layers == 13:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['B'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['B'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['B'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['B'], batch_norm=False), num_classes)
         elif self._nb_layers == 16:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['D'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['D'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['D'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['D'], batch_norm=False), num_classes)
         elif self._nb_layers == 19:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['E'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['E'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['E'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['E'], batch_norm=False), num_classes)
         else:
             raise ValueError("nb_layers must be one of [11, 13, 16, 19]")
+
+        if pretrained:
+            checkpoint_path = "/home/smith/PycharmProjects/hatorch/examples/examples_log/VGG/test/checkpoint-291.pt"
+            if os.path.isfile(checkpoint_path):
+                checkpoint = torch.load(checkpoint_path, map_location='cpu')
+                model.load_state_dict(checkpoint)  # Direct load since you save state_dict directly
+                print(f"Loaded pretrained weights from {checkpoint_path}")
+            else:
+                print(f"Warning: No pretrained weights found at {checkpoint_path}")
+
+        return model
