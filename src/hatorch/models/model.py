@@ -6,6 +6,9 @@ import torchvision
 from hatorch.datasets import DatasetName, get_dataset_from_name
 from hatorch.utils import logger
 
+from hatorch.modules.quantization_mode import QuantizationMode
+from hatorch.modules.execution_phase import ExecutionPhase
+
 
 class Model(ABC):
     name = "Model"
@@ -42,17 +45,48 @@ class Model(ABC):
                 f"Compatible datasets: {self.compatible_datasets}"
             )
 
-        self.dataloader = get_dataset_from_name(dataset_name,
-                                                batch_size=batch_size,
-                                                padding=padding,
-                                                train_transform=train_transform,
-                                                valid_transform=valid_transform)
+        self.dataloader = get_dataset_from_name(
+            dataset_name,
+            batch_size=batch_size,
+            padding=padding,
+            train_transform=train_transform,
+            valid_transform=valid_transform,
+        )
 
+        self.set_execution_phase(ExecutionPhase.TRAINING)
+        self.set_quantization_mode(QuantizationMode.ENABLED)
         self.log_model_info()
 
     @abstractmethod
     def get_model(self, pretrained: bool) -> torch.nn.Module:
         pass
+
+    def set_execution_phase(self, execution_phase: ExecutionPhase):
+        self.execution_phase = execution_phase
+        logger.info("Model execution phase set to %s", execution_phase.name)
+
+        if execution_phase == ExecutionPhase.TRAINING:
+            self.model.train()
+        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
+            self.model.eval()
+
+        def set_execution_phase_aux(module):
+            if hasattr(module, "set_execution_phase"):
+                module.set_execution_phase(execution_phase)
+
+
+
+
+    def set_quantization_mode(self, quantization_mode: QuantizationMode):
+        self.quantization_mode = quantization_mode
+        logger.info("Model quantization mode set to %s", quantization_mode.name)
+
+        def set_quantization_mode_aux(module):
+            if hasattr(module, "set_quantization_mode"):
+                module.set_quantization_mode(quantization_mode)
+
+        # apply recursively
+        self.model.apply(set_quantization_mode_aux)
 
     def to_device(self, device: torch.device):
         logger.info(f"Model moved to {device}")
