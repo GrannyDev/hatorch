@@ -27,7 +27,7 @@ LSQ_BITS = 4
 CALLBACKS = [LogParametersHistogramCallback()]
 
 def main():
-    model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+    model = VGG(True, 11, DatasetName.CIFAR10, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize weights and activations to INT4 and INT8 depending on layer

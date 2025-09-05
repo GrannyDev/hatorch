@@ -5,6 +5,7 @@ Author: Cheng-Yang Fu
 
 import math
 import os
+from pathlib import Path
 from typing import Optional, Literal
 
 import torch
@@ -13,6 +14,7 @@ import torchvision
 
 from hatorch.datasets import DatasetName
 from .model import Model
+from hatorch.utils import logger
 
 __all__ = [
     'VGG'
@@ -128,12 +130,17 @@ class VGG(Model):
             raise ValueError("nb_layers must be one of [11, 13, 16, 19]")
 
         if pretrained:
-            checkpoint_path = "/home/smith/PycharmProjects/hatorch/examples/examples_log/VGG/test/checkpoint-291.pt"
+            if not self._nb_layers == 11 or not self._batch_norm:
+                logger.warning("Pretrained weights are only available for VGG11 with batch normalization for now.")
+            weights_dir = Path(__file__).parent.parent / "weights" / "vgg"
+            checkpoint_path = weights_dir / (
+                "vggbn11_cifar100.pt" if self._dataset_name == DatasetName.CIFAR100 else "vggbn11_cifar10.pt")
+            print(checkpoint_path)
             if os.path.isfile(checkpoint_path):
                 checkpoint = torch.load(checkpoint_path, map_location='cpu')
                 model.load_state_dict(checkpoint)  # Direct load since you save state_dict directly
-                print(f"Loaded pretrained weights from {checkpoint_path}")
+                logger.info(f"Loaded pretrained weights from {checkpoint_path}")
             else:
-                print(f"Warning: No pretrained weights found at {checkpoint_path}")
+                logger.warning(f"No pretrained weights found at {checkpoint_path}")
 
         return model
