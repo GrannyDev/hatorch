@@ -1,7 +1,7 @@
 """untrained VGG11-CIFAR100 QAT with int weights & activations"""
 
 import torch
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
 from hatorch.datasets import DatasetName
 from hatorch.quantizers import LsqUniformActivations
@@ -16,10 +16,10 @@ from hatorch.train import (
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
 
-EPOCHS = 20
+EPOCHS = 0
 DEVICE = "cuda"
-LR = 0.01
-BATCH_SIZE = 256
+LR = 0.05
+BATCH_SIZE = 128
 LSQ_BITS = 4
 
 # List of callbacks to be used during training
@@ -44,13 +44,14 @@ def main():
 
     loss_fn = torch.nn.CrossEntropyLoss()
     # ! Create optimizer after quantizer !
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.67, nesterov=True)
-    scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=1e-5)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
+    scheduler = StepLR(optimizer, step_size=30, gamma=0.5)
+    #scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/ResNet20/INTW4_INTA4",
+        output_dir="examples_log/VGG/11BN",
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.BEST,
+        save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=True,
         amp=True,
         seed=42,
@@ -70,6 +71,7 @@ def main():
 
     # Execute training
     trainer.train()
+    trainer.evaluate()
 
     # See training loss, validation loss, top-1 and top-5 accuracy during training with:
     # tensorboard --logdir examples_log/ResNet20/

@@ -4,6 +4,8 @@ Author: Cheng-Yang Fu
 """
 
 import math
+import os
+from pathlib import Path
 from typing import Optional, Literal
 
 import torch
@@ -12,6 +14,7 @@ import torchvision
 
 from hatorch.datasets import DatasetName
 from .model import Model
+from hatorch.utils import logger
 
 __all__ = [
     'VGG'
@@ -105,23 +108,39 @@ class VGG(Model):
             
         if self._nb_layers == 11:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['A'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['A'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['A'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['A'], batch_norm=False), num_classes)
         elif self._nb_layers == 13:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['B'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['B'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['B'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['B'], batch_norm=False), num_classes)
         elif self._nb_layers == 16:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['D'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['D'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['D'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['D'], batch_norm=False), num_classes)
         elif self._nb_layers == 19:
             if self._batch_norm:
-                return _VGG(make_layers(cfg['E'], batch_norm=True), num_classes)
+                model = _VGG(make_layers(cfg['E'], batch_norm=True), num_classes)
             else:
-                return _VGG(make_layers(cfg['E'], batch_norm=False), num_classes)
+                model = _VGG(make_layers(cfg['E'], batch_norm=False), num_classes)
         else:
             raise ValueError("nb_layers must be one of [11, 13, 16, 19]")
+
+        if pretrained:
+            if not self._nb_layers == 11 or not self._batch_norm:
+                logger.warning("Pretrained weights are only available for VGG11 with batch normalization for now.")
+            weights_dir = Path(__file__).parent.parent / "weights" / "vgg"
+            checkpoint_path = weights_dir / (
+                "vggbn11_cifar100.wgt" if self._dataset_name == DatasetName.CIFAR100 else "vggbn11_cifar10.wgt")
+            print(checkpoint_path)
+            if os.path.isfile(checkpoint_path):
+                checkpoint = torch.load(checkpoint_path, map_location='cpu')
+                model.load_state_dict(checkpoint)  # Direct load since you save state_dict directly
+                logger.info(f"Loaded pretrained weights from {checkpoint_path}")
+            else:
+                logger.warning(f"No pretrained weights found at {checkpoint_path}")
+
+        return model

@@ -25,13 +25,13 @@ class CIFAR10(DataLoader):
         normalize = transforms.Normalize(
             mean=[0.4914, 0.4822, 0.4465], std=[0.2470, 0.2435, 0.2616]
         )
-        train_transform = transforms.Compose(
-            [
-                transforms.Resize(self.image_size),
-                transforms.ToTensor(),
-                normalize,
-            ]
-        )
+        train_transform = transforms.Compose([
+            transforms.Resize(self.image_size),
+            transforms.RandomCrop(32, padding=4),
+            transforms.RandomHorizontalFlip(),
+            transforms.ToTensor(),
+            normalize,
+        ])
         valid_transform = transforms.Compose(
             [
                 transforms.Resize(self.image_size),
