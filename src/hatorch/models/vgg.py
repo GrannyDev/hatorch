@@ -134,7 +134,7 @@ class VGG(Model):
                 logger.warning("Pretrained weights are only available for VGG11 with batch normalization for now.")
             weights_dir = Path(__file__).parent.parent / "weights" / "vgg"
             checkpoint_path = weights_dir / (
-                "vggbn11_cifar100.pt" if self._dataset_name == DatasetName.CIFAR100 else "vggbn11_cifar10.pt")
+                "vggbn11_cifar100.wgt" if self._dataset_name == DatasetName.CIFAR100 else "vggbn11_cifar10.wgt")
             print(checkpoint_path)
             if os.path.isfile(checkpoint_path):
                 checkpoint = torch.load(checkpoint_path, map_location='cpu')
