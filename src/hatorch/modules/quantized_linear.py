@@ -14,7 +14,6 @@ class QuantizedLinear(nn.Linear):
         quantization_config: QuantizationConfig,
         is_first_layer: bool = False,
         quantization_mode: QuantizationMode = QuantizationMode.ENABLED,
-        exec_phase: ExecutionPhase = ExecutionPhase.TRAINING,
     ):
         # Constructor from nn.Linear
         super().__init__(
@@ -29,7 +28,9 @@ class QuantizedLinear(nn.Linear):
             self.bias = nn.Parameter(linear_layer.bias.clone(), True)
 
         self.quantization_config = quantization_config
-        self.quantization_mode = quantization_mode
+        self.set_quantization_mode(quantization_mode)
+        # Training phase by default
+        self.set_execution_phase(ExecutionPhase.TRAINING)
 
         # Add parameters for quantization to nn.Module
         self._quant_weights_params = self._initialize_quantizer_params(
@@ -72,26 +73,16 @@ class QuantizedLinear(nn.Linear):
 
     def set_execution_phase(self, execution_phase: ExecutionPhase):
         self.execution_phase = execution_phase
-        if execution_phase == ExecutionPhase.TRAINING:
-            self.train()
-        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
-            self.eval()
 
+        if execution_phase == ExecutionPhase.TRAINING:
+            self.training = True
+        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
+            self.training = False
+        else:
+            raise ValueError()
 
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode
-        logger.info("Model quantization mode set to %s", quantization_mode.name)
-
-        def set_quantization_mode_aux(module):
-            if hasattr(module, "set_quantization_mode"):
-                module.set_quantization_mode(quantization_mode)
-
-        # apply recursively
-        self.model.apply(set_quantization_mode_aux)
-
-    # def set_quantization_mode(self, quantization_mode: QuantizationMode):
-    #     self.quantization_mode = quantization_mode
-
 
     def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str

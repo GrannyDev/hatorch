@@ -66,16 +66,18 @@ class Model(ABC):
         logger.info("Model execution phase set to %s", execution_phase.name)
 
         if execution_phase == ExecutionPhase.TRAINING:
-            self.model.train()
+            self.training = True
         elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
-            self.model.eval()
+            self.training = False
+        else:
+            raise ValueError()
 
         def set_execution_phase_aux(module):
             if hasattr(module, "set_execution_phase"):
                 module.set_execution_phase(execution_phase)
 
-
-
+        # apply recursively
+        self.model.apply(set_execution_phase_aux)
 
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode
