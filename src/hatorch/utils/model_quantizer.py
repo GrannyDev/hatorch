@@ -57,7 +57,9 @@ class ModelQuantizer:
 
     def _quantize_layers(self, model):
         # Recursively traverse the model and replace layers in-place
-        for name, child in model.named_children():
+        module_list = list(model.named_children())
+        
+        for i, (name, child) in enumerate(module_list):
             # First, apply recursion so that submodules get quantized
             self._quantize_layers(child)
 
@@ -85,14 +87,30 @@ class ModelQuantizer:
 
             # Replace nn.Conv2d layers with QuantizedConv2d, if desired
             elif isinstance(child, nn.Conv2d):
+                # Look for BatchNorm2d layer immediately following this Conv2d
+                bn_layer = None
+                bn_name = None
+                if i + 1 < len(module_list):
+                    next_name, next_child = module_list[i + 1]
+                    if isinstance(next_child, nn.BatchNorm2d):
+                        bn_layer = next_child
+                        bn_name = next_name
+                        logger.info(f"Found BatchNorm2d layer '{bn_name}' following Conv2d layer '{name}' - will fuse")
+                
                 if self._conv_quantizers is not None:
                     if self._num_linear_layers + self._num_conv_layers == 1:
                         if self._first_layer_quantizers is not None:
-                            model._modules[name] = QuantizedConv2d(child, self._first_layer_quantizers, True)
+                            model._modules[name] = QuantizedConv2d(child, self._first_layer_quantizers, True, bn_layer)
                             logger.info(f"Quantizing first conv layer (number {self._num_linear_layers + self._num_conv_layers}) with QuantizedConv2d")
                     else :
-                        model._modules[name] = QuantizedConv2d(child, self._conv_quantizers)
+                        model._modules[name] = QuantizedConv2d(child, self._conv_quantizers, False, bn_layer)
                         logger.info(f"Quantizing conv layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d")
+                
+                # Replace the BatchNorm2d with Identity if found
+                if bn_layer is not None:
+                    model._modules[bn_name] = nn.Identity()
+                    logger.info(f"Replaced BatchNorm2d layer '{bn_name}' with Identity layer (fused into preceding Conv2d)")
+                
                 self._last_name = name
                 self._last_linear_layer = None
                 self._last_linear_layer_module = None

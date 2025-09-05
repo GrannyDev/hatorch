@@ -16,9 +16,9 @@ from hatorch.train import (
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
 
-EPOCHS = 0
+EPOCHS = 10
 DEVICE = "cuda"
-LR = 0.05
+LR = 0.0005
 BATCH_SIZE = 128
 LSQ_BITS = 4
 
@@ -38,7 +38,8 @@ def main():
         QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8)),
         QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8))
     )
-    # quantizer.quantize_model()
+    quantizer.quantize_model()
+    print(model.model)
     # Move model after quantization to move additional buffers to the device
     model.to_device(DEVICE)
 
