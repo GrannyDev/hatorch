@@ -34,51 +34,6 @@ class ModelQuantizer:
         self._num_conv_layers = 0
         self._last_layer_info = None  # (parent_module, name, original_layer, type)
 
-    # def quantize_model(self):
-    #     self._quantize_layers(self._model.model)
-
-    #     if self._last_linear_layer is not None:
-    #         if self._last_layer_quant_config is not None:
-    #             self._last_linear_layer = QuantizedLinear(
-    #                 self._last_linear_layer, self._last_layer_quant_config
-    #             )
-    #             self._last_linear_layer_module._modules[self._last_name] = (
-    #                 self._last_linear_layer
-    #             )
-    #             logger.info(
-    #                 f"Quantized last Linear layer {self._num_linear_layers + self._num_conv_layers} with QuantizedLinear"
-    #             )
-    #         else:
-    #             self._model.model._modules[self._last_name] = (
-    #                 self._last_linear_layer
-    #             )  # Restore the last Linear layer without quantization
-    #             logger.info(
-    #                 f"Restored last Linear layer {self._num_linear_layers + self._num_conv_layers} without quantization"
-    #             )
-
-    #     if self._last_conv2d_layer is not None:
-    #         if self._last_layer_quant_config is not None:
-    #             self._last_conv2d_layer = QuantizedConv2d(
-    #                 self._last_conv2d_layer, self._last_layer_quant_config
-    #             )
-    #             self._last_conv2d_layer_module._modules[self._last_name] = (
-    #                 self._last_conv2d_layer
-    #             )
-    #             logger.info(
-    #                 f"Quantized last Conv2d layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d"
-    #             )
-    #         else:
-    #             self._model.model._modules[self._last_name] = (
-    #                 self._last_conv2d_layer
-    #             )  # Restore the last Conv2d layer without quantization
-    #             logger.info(
-    #                 f"Restored last Conv2d layer {self._num_linear_layers + self._num_conv_layers} without quantization"
-    #             )
-
-    #     logger.info(
-    #         f"Quantized {self._num_linear_layers} Linear layers and {self._num_conv_layers} Conv2d layers of {self._model.__class__.__name__}"
-    #     )
-
     def quantize_model(self):
         self._quantize_layers(self._model.model)
 
@@ -119,9 +74,10 @@ class ModelQuantizer:
                 if cfg is not None:
                     # First layer?
                     if self._layer_count == 1 and self._first_layer_quant_config:
-                        cfg = copy.deepcopy(self._first_layer_quant_config)
+                        # TODO: Should we copy here ?
+                        cfg_copy = copy.deepcopy(self._first_layer_quant_config)
                         module._modules[name] = self._WRAPPERS[type(child)](
-                            child, qcfg, is_first_layer=True
+                            child, cfg_copy, is_first_layer=True
                         )
                         logger.info(
                             "Quantizing first %s (layer %d)",
@@ -129,8 +85,10 @@ class ModelQuantizer:
                             self._layer_count,
                         )
                     else:
-                        qcfg = copy.deepcopy(cfg)
-                        module._modules[name] = self._WRAPPERS[type(child)](child, qcfg)
+                        cfg_copy = copy.deepcopy(cfg)
+                        module._modules[name] = self._WRAPPERS[type(child)](
+                            child, cfg_copy
+                        )
                         logger.info(
                             "Quantizing %s layer %d",
                             type(child).__name__,

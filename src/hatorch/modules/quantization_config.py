@@ -10,13 +10,13 @@ class QuantizationConfig:
     Container specifying which quantizers to use for each role in a layer.
 
     Attributes:
-        weight_config: Quantizer for layer weights.
-        bias_config: Quantizer for layer bias.
-        activation_config: Quantizer for input activations.
-        output_config: Quantizer for layer outputs.
+        weight: Quantizer for layer weights.
+        bias: Quantizer for layer bias.
+        activation: Quantizer for input activations.
+        output: Quantizer for layer outputs.
     """
 
-    weight_config: Optional[BaseQuantizer] = None
-    bias_config: Optional[BaseQuantizer] = None
-    activation_config: Optional[BaseQuantizer] = None
-    output_config: Optional[BaseQuantizer] = None
+    weight: Optional[BaseQuantizer] = None
+    bias: Optional[BaseQuantizer] = None
+    activation: Optional[BaseQuantizer] = None
+    output: Optional[BaseQuantizer] = None
