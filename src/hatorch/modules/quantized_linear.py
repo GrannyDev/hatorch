@@ -32,6 +32,9 @@ class QuantizedLinear(nn.Linear):
         # Training phase by default
         self.set_execution_phase(ExecutionPhase.TRAINING)
 
+        # TODO:
+        self._is_first_layer = is_first_layer
+
         # Add parameters for quantization to nn.Module
         self._quant_weights_params = self._initialize_quantizer_params(
             quantization_config.weight, "quant_weight"
@@ -67,9 +70,6 @@ class QuantizedLinear(nn.Linear):
             if quantization_config.output is not None
             else None
         )
-
-        # TODO: additional info, a bit ugly
-        self._is_first_layer = is_first_layer
 
     def set_execution_phase(self, execution_phase: ExecutionPhase):
         self.execution_phase = execution_phase

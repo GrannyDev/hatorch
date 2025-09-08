@@ -18,16 +18,16 @@ class ModelQuantizer:
     def __init__(
         self,
         model: "Model",
-        linear_quant_config: QuantizationConfig | None = None,
-        conv_quant_config: QuantizationConfig | None = None,
-        first_layer_quant_config: QuantizationConfig | None = None,
-        last_layer_quant_config: QuantizationConfig | None = None,
+        linear_quantizers: QuantizationConfig | None = None,
+        conv_quantizers: QuantizationConfig | None = None,
+        first_layer_quantizers: QuantizationConfig | None = None,
+        last_layer_quantizers: QuantizationConfig | None = None,
     ):
         self._model = model
-        self._linear_quant_config = linear_quant_config
-        self._conv_quant_config = conv_quant_config
-        self._first_layer_quant_config = first_layer_quant_config
-        self._last_layer_quant_config = last_layer_quant_config
+        self._linear_quantizers = linear_quantizers
+        self._conv_quantizers = conv_quantizers
+        self._first_layer_quantizers = first_layer_quantizers
+        self._last_layer_quantizers = last_layer_quantizers
 
         self._layer_count = 0
         self._num_linear_layers = 0
@@ -40,9 +40,9 @@ class ModelQuantizer:
         if self._last_layer_info:
             parent, name, original, layer_type = self._last_layer_info
             wrapper_cls = self._WRAPPERS[layer_type]
-            if self._last_layer_quant_config:
+            if self._last_layer_quantizers:
                 parent._modules[name] = wrapper_cls(
-                    original, copy.deepcopy(self._last_layer_quant_config)
+                    original, copy.deepcopy(self._last_layer_quantizers)
                 )
                 logger.info(
                     f"Quantized last {layer_type.__name__} layer {self._layer_count} with {wrapper_cls.__name__}"
@@ -66,16 +66,16 @@ class ModelQuantizer:
                 cfg = None
                 if isinstance(child, nn.Linear):
                     self._num_linear_layers += 1
-                    cfg = self._linear_quant_config
+                    cfg = self._linear_quantizers
                 elif isinstance(child, nn.Conv2d):
                     self._num_conv_layers += 1
-                    cfg = self._conv_quant_config
+                    cfg = self._conv_quantizers
 
                 if cfg is not None:
                     # First layer?
-                    if self._layer_count == 1 and self._first_layer_quant_config:
+                    if self._layer_count == 1 and self._first_layer_quantizers:
                         # TODO: Should we copy here ?
-                        cfg_copy = copy.deepcopy(self._first_layer_quant_config)
+                        cfg_copy = copy.deepcopy(self._first_layer_quantizers)
                         module._modules[name] = self._WRAPPERS[type(child)](
                             child, cfg_copy, is_first_layer=True
                         )

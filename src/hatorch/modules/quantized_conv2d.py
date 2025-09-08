@@ -37,6 +37,8 @@ class QuantizedConv2d(nn.Conv2d):
         # Training phase by default
         self.set_execution_phase(ExecutionPhase.TRAINING)
 
+        self._is_first_layer = is_first_layer
+
         # Add parameters for quantization to nn.Module
         self._quant_weights_params = self._initialize_quantizer_params(
             quantization_config.weight, "quant_weight"
@@ -73,7 +75,6 @@ class QuantizedConv2d(nn.Conv2d):
             else None
         )
 
-        self._is_first_layer = is_first_layer
 
     # TODO: REFACTOR with QuantizedLinear
     def set_execution_phase(self, execution_phase: ExecutionPhase):
