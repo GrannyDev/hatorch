@@ -15,16 +15,18 @@ from hatorch.train import (
     SaveStrategy,
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
+from hatorch.train.callbacks import LogLSQScaleCallback
+from train.callbacks import LogBatchNormCallback
 
 EPOCHS = 10
 DEVICE = "cuda"
-LR = 0.0005
+LR = 0.0001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
-CALLBACKS = [LogParametersHistogramCallback()]
+CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback()]
 
 def main():
     model = VGG(True, 11, DatasetName.CIFAR10, BATCH_SIZE, 0, pretrained=True)
@@ -39,6 +41,9 @@ def main():
         QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8))
     )
     quantizer.quantize_model()
+    # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
+    # model.model.load_state_dict(checkpoint)
+    # quantizer.fold_batchnorm_into_quantized_conv()
     print(model.model)
     # Move model after quantization to move additional buffers to the device
     model.to_device(DEVICE)
@@ -46,11 +51,11 @@ def main():
     loss_fn = torch.nn.CrossEntropyLoss()
     # ! Create optimizer after quantizer !
     optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
-    scheduler = StepLR(optimizer, step_size=30, gamma=0.5)
-    #scheduler = CosineAnnealingLR(optimizer, EPOCHS)
+    #scheduler = StepLR(optimizer, step_size=30, gamma=0.5)
+    scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/11BN",
+        output_dir="examples_log/VGG/11BNQAT",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=True,
