@@ -10,8 +10,12 @@ from hatorch.modules import (
     QuantizationConfig,
     QuantizedLinear,
     QuantizedConv2d,
+    QuantizationMode,
+    ExecutionPhase,
 )
 from hatorch.quantizers import StepExactQuantizer, TIE_BREAK_LEFT, TIE_BREAK_RIGHT
+
+DATASET_SIZE = 2
 
 TEST_DEVICE = "cpu"
 INPUT_SIZE = (2, 2)
@@ -25,8 +29,10 @@ STEP_DIRECTIONS = torch.tensor([TIE_BREAK_LEFT, TIE_BREAK_LEFT, TIE_BREAK_LEFT])
 class _DummyModel(nn.Module):
     def __init__(self):
         super().__init__()
-        self.conv = nn.Conv2d(in_channels=1, out_channels=4, kernel_size=1)
-        self.lin = nn.Linear(4 * 2 * 2, NUM_CLASSES)
+        self.conv = nn.Conv2d(in_channels=1, out_channels=4, kernel_size=1, bias=False)
+        nn.init.constant_(self.conv.weight.data, 1.0)
+        self.lin = nn.Linear(4 * 2 * 2, NUM_CLASSES, bias=False)
+        nn.init.constant_(self.lin.weight.data, 1.0)
 
     def forward(self, x):
         x = self.conv(x)
@@ -73,3 +79,28 @@ def test_layer_replacement():
     assert isinstance(inner_model.lin, QuantizedLinear)
     assert inner_model.lin._activation_quantizer is None
     assert inner_model.lin._output_quantizer is None
+
+
+def test_quantization_mode():
+    model = DummyModel()
+
+    quantizer = ModelQuantizer(
+        model,
+        last_layer_quantizers=QuantizationConfig(
+            output=StepExactQuantizer(STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS),
+        ),
+    )
+    quantizer.quantize_model()
+    model.set_execution_phase(ExecutionPhase.INFERENCE)
+
+    model.set_quantization_mode(QuantizationMode.ENABLED)
+    X = torch.ones((DATASET_SIZE, 1, *INPUT_SIZE), dtype=torch.float32)
+    Y = model.model(X)
+    Y_expected = torch.tensor([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]])
+    assert torch.equal(Y, Y_expected)
+
+    model.set_quantization_mode(QuantizationMode.DISABLED)
+    X = torch.ones((DATASET_SIZE, 1, *INPUT_SIZE), dtype=torch.float32)
+    Y = model.model(X)
+    Y_expected = torch.tensor([[16.0, 16.0, 16.0], [16.0, 16.0, 16.0]])
+    assert torch.equal(Y, Y_expected)
