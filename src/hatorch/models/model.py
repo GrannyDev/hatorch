@@ -67,10 +67,8 @@ class Model(ABC):
 
         if execution_phase == ExecutionPhase.TRAINING:
             self.training = True
-        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
-            self.training = False
         else:
-            raise ValueError()
+            self.training = False
 
         def set_execution_phase_aux(module):
             if hasattr(module, "set_execution_phase"):

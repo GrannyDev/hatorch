@@ -14,6 +14,7 @@ class QuantizedLinear(nn.Linear):
         quantization_config: QuantizationConfig,
         is_first_layer: bool = False,
         quantization_mode: QuantizationMode = QuantizationMode.ENABLED,
+        execution_phase: ExecutionPhase = ExecutionPhase.TRAINING,
     ):
         # Constructor from nn.Linear
         super().__init__(
@@ -27,15 +28,18 @@ class QuantizedLinear(nn.Linear):
         if self.bias is not None:
             self.bias = nn.Parameter(linear_layer.bias.clone(), True)
 
+        # Metadata & config
+        self._is_first_layer = is_first_layer
         self.quantization_config = quantization_config
         self.set_quantization_mode(quantization_mode)
-        # Training phase by default
-        self.set_execution_phase(ExecutionPhase.TRAINING)
+        self.set_execution_phase(execution_phase)
 
-        # TODO:
-        self._is_first_layer = is_first_layer
+        # Save base quantizers
+        self._weight_base_quantizer = quantization_config.weight
+        self._bias_base_quantizer = quantization_config.bias
+        self._activation_base_quantizer = quantization_config.activation
+        self._output_base_quantizer = quantization_config.output
 
-        # Add parameters for quantization to nn.Module
         self._quant_weights_params = self._initialize_quantizer_params(
             quantization_config.weight, "quant_weight"
         )
@@ -76,10 +80,8 @@ class QuantizedLinear(nn.Linear):
 
         if execution_phase == ExecutionPhase.TRAINING:
             self.training = True
-        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
-            self.training = False
         else:
-            raise ValueError()
+            self.training = False
 
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode
@@ -131,6 +133,9 @@ class QuantizedLinear(nn.Linear):
             activation = self._activation_quantizer(
                 input, *self._quant_activations_params.values()
             )
+
+        if self.execution_phase == ExecutionPhase.CALIBRATION:
+
 
         out = F.linear(input, weight, bias)
 

@@ -82,10 +82,8 @@ class QuantizedConv2d(nn.Conv2d):
 
         if execution_phase == ExecutionPhase.TRAINING:
             self.training = True
-        elif execution_phase in (ExecutionPhase.CALIBRATION, ExecutionPhase.INFERENCE):
-            self.training = False
         else:
-            raise ValueError()
+            self.training = False
 
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode

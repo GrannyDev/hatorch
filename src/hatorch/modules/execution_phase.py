@@ -7,5 +7,6 @@ class ExecutionPhase(Enum):
     """
 
     TRAINING = auto()
+    OBSERVATION = auto()
     CALIBRATION = auto()
     INFERENCE = auto()
