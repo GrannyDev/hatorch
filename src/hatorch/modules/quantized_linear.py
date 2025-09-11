@@ -40,20 +40,21 @@ class QuantizedLinear(nn.Linear):
         self._activation_base_quantizer = quantization_config.activation
         self._output_base_quantizer = quantization_config.output
 
-        self._quant_weights_params = self._initialize_quantizer_params(
+        # Save and initialize quantizer parameters to current instance
+        self._quant_weights_params = self._init_quantizer_params(
             quantization_config.weight, "quant_weight"
         )
-        self._quant_biases_params = self._initialize_quantizer_params(
+        self._quant_biases_params = self._init_quantizer_params(
             quantization_config.bias, "quant_bias"
         )
-        self._quant_activations_params = self._initialize_quantizer_params(
+        self._quant_activations_params = self._init_quantizer_params(
             quantization_config.activation, "quant_activation"
         )
-        self._quant_output_params = self._initialize_quantizer_params(
+        self._quant_output_params = self._init_quantizer_params(
             quantization_config.output, "quant_output"
         )
 
-        # Add quantizers
+        # Add quantization functions
         self._weight_quantizer = (
             quantization_config.weight.quantizer.apply
             if quantization_config.weight is not None
@@ -86,7 +87,7 @@ class QuantizedLinear(nn.Linear):
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode
 
-    def _initialize_quantizer_params(
+    def _init_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
         quant_params_dict = {}
@@ -115,9 +116,43 @@ class QuantizedLinear(nn.Linear):
     def _quantized_bias(self) -> Tensor:
         return self._bias_quantizer(self.bias, *self._quant_biases_params.values())
 
-    def forward(self, input: Tensor) -> Tensor:
+    def _observe(self, activation: Tensor):
+        base_quantizers = [
+            self._weight_base_quantizer,
+            self._bias_base_quantizer,
+            self._output_base_quantizer,
+            self._activation_base_quantizer,
+        ]
+        for base in base_quantizers:
+            if base is not None:
+                base.observe(activation, None)
+
+    def calibrate(self):
+        base_quantizers = [
+            self._weight_base_quantizer,
+            self._bias_base_quantizer,
+            self._output_base_quantizer,
+            self._activation_base_quantizer,
+        ]
+        for base in base_quantizers:
+            if base is not None:
+                base.calibrate()
+
+
+    def forward(self, activation: Tensor) -> Tensor:
         if self.quantization_mode == QuantizationMode.DISABLED:
-            return F.linear(input, self.weight, self.bias)
+            if self.execution_phase == ExecutionPhase.OBSERVATION:
+                self._observe(activation)
+            return F.linear(activation, self.weight, self.bias)
+
+        if self._activation_quantizer is not None:
+            activation = self._activation_quantizer(
+                activation, *self._quant_activations_params.values()
+            )
+
+        # Observe after activation quantization
+        if self.execution_phase == ExecutionPhase.OBSERVATION:
+            self._observe(activation)
 
         if self._weight_quantizer is not None:
             weight = self._quantized_weight()
@@ -129,15 +164,7 @@ class QuantizedLinear(nn.Linear):
         else:
             bias = self.bias
 
-        if self._activation_quantizer is not None:
-            activation = self._activation_quantizer(
-                input, *self._quant_activations_params.values()
-            )
-
-        if self.execution_phase == ExecutionPhase.CALIBRATION:
-
-
-        out = F.linear(input, weight, bias)
+        out = F.linear(activation, weight, bias)
 
         if self._output_quantizer is not None:
             return self._output_quantizer(out, *self._quant_output_params.values())

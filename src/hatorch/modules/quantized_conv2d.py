@@ -14,6 +14,7 @@ class QuantizedConv2d(nn.Conv2d):
         quantization_config: QuantizationConfig,
         is_first_layer: bool = False,
         quantization_mode: QuantizationMode = QuantizationMode.ENABLED,
+        execution_phase: ExecutionPhase = ExecutionPhase.TRAINING,
     ):
         super().__init__(
             conv_layer.in_channels,
@@ -26,34 +27,39 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.bias is not None,
             conv_layer.padding_mode,
         )
-        # Copy original parameters
 
+        # Copy original parameters
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
             self.bias = nn.Parameter(conv_layer.bias.clone(), True)
 
+        # Metadata & config
+        self._is_first_layer = is_first_layer
         self.quantization_config = quantization_config
         self.set_quantization_mode(quantization_mode)
-        # Training phase by default
-        self.set_execution_phase(ExecutionPhase.TRAINING)
+        self.set_execution_phase(execution_phase)
 
-        self._is_first_layer = is_first_layer
+        # Save base quantizers
+        self._weight_base_quantizer = quantization_config.weight
+        self._bias_base_quantizer = quantization_config.bias
+        self._activation_base_quantizer = quantization_config.activation
+        self._output_base_quantizer = quantization_config.output
 
-        # Add parameters for quantization to nn.Module
-        self._quant_weights_params = self._initialize_quantizer_params(
+        # Save and initialize quantizer parameters to current instance
+        self._quant_weights_params = self._init_quantizer_params(
             quantization_config.weight, "quant_weight"
         )
-        self._quant_biases_params = self._initialize_quantizer_params(
+        self._quant_biases_params = self._init_quantizer_params(
             quantization_config.bias, "quant_bias"
         )
-        self._quant_activations_params = self._initialize_quantizer_params(
+        self._quant_activations_params = self._init_quantizer_params(
             quantization_config.activation, "quant_activation"
         )
-        self._quant_output_params = self._initialize_quantizer_params(
+        self._quant_output_params = self._init_quantizer_params(
             quantization_config.output, "quant_output"
         )
 
-        # Add quantizers
+        # Add quantization functions
         self._weight_quantizer = (
             quantization_config.weight.quantizer.apply
             if quantization_config.weight is not None
@@ -75,7 +81,6 @@ class QuantizedConv2d(nn.Conv2d):
             else None
         )
 
-
     # TODO: REFACTOR with QuantizedLinear
     def set_execution_phase(self, execution_phase: ExecutionPhase):
         self.execution_phase = execution_phase
@@ -88,7 +93,7 @@ class QuantizedConv2d(nn.Conv2d):
     def set_quantization_mode(self, quantization_mode: QuantizationMode):
         self.quantization_mode = quantization_mode
 
-    def _initialize_quantizer_params(
+    def _init_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
         quant_params_dict = {}
@@ -117,8 +122,32 @@ class QuantizedConv2d(nn.Conv2d):
     def _quantized_bias(self) -> Tensor:
         return self._bias_quantizer(self.bias, *self._quant_biases_params.values())
 
+    def _observe(self, activation: Tensor):
+        base_quantizers = [
+            self._weight_base_quantizer,
+            self._bias_base_quantizer,
+            self._output_base_quantizer,
+            self._activation_base_quantizer,
+        ]
+        for base in base_quantizers:
+            if base is not None:
+                base.observe(activation, None)
+
+    def calibrate(self):
+        base_quantizers = [
+            self._weight_base_quantizer,
+            self._bias_base_quantizer,
+            self._output_base_quantizer,
+            self._activation_base_quantizer,
+        ]
+        for base in base_quantizers:
+            if base is not None:
+                base.calibrate()
+
     def forward(self, activation: Tensor) -> Tensor:
         if self.quantization_mode == QuantizationMode.DISABLED:
+            if self.execution_phase == ExecutionPhase.OBSERVATION:
+                self._observe(activation)
             return F.conv2d(
                 activation,
                 self.weight,
@@ -129,6 +158,15 @@ class QuantizedConv2d(nn.Conv2d):
                 self.groups,
             )
 
+        if self._activation_quantizer is not None:
+            activation = self._activation_quantizer(
+                activation, *self._quant_activations_params.values()
+            )
+
+        # Observe after activation quantization
+        if self.execution_phase == ExecutionPhase.OBSERVATION:
+            self._observe(activation)
+
         if self._weight_quantizer is not None:
             weight = self._quantized_weight()
         else:
@@ -138,11 +176,6 @@ class QuantizedConv2d(nn.Conv2d):
             bias = self._quantized_bias()
         else:
             bias = self.bias
-
-        if self._activation_quantizer is not None:
-            activation = self._activation_quantizer(
-                activation, *self._quant_activations_params.values()
-            )
 
         out = F.conv2d(
             activation,

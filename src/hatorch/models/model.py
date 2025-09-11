@@ -88,6 +88,16 @@ class Model(ABC):
         # apply recursively
         self.model.apply(set_quantization_mode_aux)
 
+    def calibrate(self):
+        logger.info("Calibrating Model")
+
+        def call_calibrate(module):
+            if hasattr(module, "calibrate"):
+                module.calibrate()
+
+        # apply recursively
+        self.model.apply(call_calibrate)
+
     def to_device(self, device: torch.device):
         logger.info(f"Model moved to {device}")
         self.model.to(device)

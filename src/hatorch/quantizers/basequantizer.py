@@ -25,6 +25,8 @@ class BaseQuantizer(ABC):
     def learnable_params(self) -> dict:
         pass
 
-    @abstractmethod
     def observe(self, activation: torch.Tensor, ctx):
+        pass
+
+    def calibrate(self):
         pass
