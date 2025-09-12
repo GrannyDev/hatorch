@@ -1,81 +1,106 @@
 import pytest
+
 import torch
+import torch.nn as nn
 
-from hatorch.models import (
-    AlexNet,
-    DenseNetBC100,
-    MobileNet,
-    Lenet,
-    GoogLeNet,
-    Squeezenet,
-    ResNet18,
-    ResNet20,
-    ResNet34,
-    ResNet50,
-    ResNet101,
-    ResNet152,
-    ResNet56,
+from hatorch.datasets import DatasetName
+from hatorch.models import Model
+from hatorch.modules import (
+    ModelQuantizer,
+    QuantizationConfig,
+    QuantizedLinear,
+    QuantizedConv2d,
+    QuantizationMode,
+    ExecutionPhase,
 )
-from hatorch.utils import ModelQuantizer, QuantizeConfig
-from hatorch.quantizers import LsqUniformWeights
-from hatorch.utils import QuantizedLinear, QuantizedConv2d
+from hatorch.quantizers import StepExactQuantizer, TIE_BREAK_LEFT, TIE_BREAK_RIGHT
 
-PRETRAINED = False
-DEVICE = torch.device("cpu")
+DATASET_SIZE = 2
 
-MODEL_CLASSES = [
-    AlexNet,
-    DenseNetBC100,
-    MobileNet,
-    Lenet,
-    GoogLeNet,
-    Squeezenet,
-    ResNet18,
-    ResNet20,
-    ResNet34,
-    ResNet50,
-    ResNet101,
-    ResNet152,
-    ResNet56,
-]
+TEST_DEVICE = "cpu"
+INPUT_SIZE = (2, 2)
+NUM_CLASSES = 3
+
+STEP_LEVELS = torch.tensor([-2.0, -1.0, 0.0, 1.0])
+STEP_BOUNDARIES = (STEP_LEVELS[:-1] + STEP_LEVELS[1:]) / 2
+STEP_DIRECTIONS = torch.tensor([TIE_BREAK_LEFT, TIE_BREAK_LEFT, TIE_BREAK_LEFT])
 
 
-@pytest.mark.parametrize("ModelClass", MODEL_CLASSES)
-def test_layer_replacement(ModelClass):
-    # Instantiate model
-    model_instance = ModelClass()
-    # Collect original layers
-    original_layers = [
-        layer
-        for layer in model_instance.model.modules()
-        if isinstance(layer, (torch.nn.Linear, torch.nn.Conv2d))
-    ]
+class _DummyModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(in_channels=1, out_channels=4, kernel_size=1, bias=False)
+        nn.init.constant_(self.conv.weight.data, 1.0)
+        self.lin = nn.Linear(4 * 2 * 2, NUM_CLASSES, bias=False)
+        nn.init.constant_(self.lin.weight.data, 1.0)
 
-    # Setup quantization config
-    configs = [QuantizeConfig(weight=LsqUniformWeights(bits)) for bits in (2, 4, 6, 8)]
-    quantizer = ModelQuantizer(model_instance, *configs)
+    def forward(self, x):
+        x = self.conv(x)
+        x = torch.flatten(x, 1)
+        return self.lin(x)
+
+
+class DummyModel(Model):
+    name = "DummyModel"
+    recommended_input_size = INPUT_SIZE
+    compatible_datasets = [DatasetName.MNIST]
+    default_dataset = DatasetName.MNIST
+
+    def get_model(self, _pretrained: bool) -> torch.nn.Module:
+        return _DummyModel()
+
+
+def test_layer_replacement():
+    model = DummyModel()
+
+    quantizer = ModelQuantizer(
+        model,
+        last_layer_quantizers=QuantizationConfig(
+            weight=StepExactQuantizer(STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS),
+            bias=StepExactQuantizer(STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS),
+        ),
+        conv_quantizers=QuantizationConfig(
+            activation=StepExactQuantizer(
+                STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS
+            ),
+            output=StepExactQuantizer(STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS),
+        ),
+    )
     quantizer.quantize_model()
 
-    # Collect quantized layers
-    quantized_layers = [
-        layer
-        for layer in model_instance.model.modules()
-        if isinstance(layer, (QuantizedLinear, QuantizedConv2d))
-    ]
+    inner_model = model.model
 
-    # Ensure counts match
-    assert len(quantized_layers) == len(original_layers)
+    # model.conv is now QuantizedConv2d
+    assert isinstance(inner_model.conv, QuantizedConv2d)
+    assert inner_model.conv._weight_quantizer is None
+    assert inner_model.conv._bias_quantizer is None
 
-    # Check quantization parameters at boundaries
-    depth = 0
-    for layer in quantized_layers:
-        if depth == 0:
-            assert layer._quant_weights_params["qn"] == -32
-        elif depth == len(quantized_layers) - 1:
-            assert layer._quant_weights_params["qn"] == -128
-        else:
-            if isinstance(layer, QuantizedLinear):
-                assert layer._quant_weights_params["qn"] == -2
-            else:
-                assert layer._quant_weights_params["qn"] == -8
-        depth += 1
+    # model.lin is now QuantizedLinear
+    assert isinstance(inner_model.lin, QuantizedLinear)
+    assert inner_model.lin._activation_quantizer is None
+    assert inner_model.lin._output_quantizer is None
+
+
+def test_quantization_mode():
+    model = DummyModel()
+
+    quantizer = ModelQuantizer(
+        model,
+        last_layer_quantizers=QuantizationConfig(
+            output=StepExactQuantizer(STEP_LEVELS, STEP_BOUNDARIES, STEP_DIRECTIONS),
+        ),
+    )
+    quantizer.quantize_model()
+    model.set_execution_phase(ExecutionPhase.INFERENCE)
+
+    model.set_quantization_mode(QuantizationMode.ENABLED)
+    X = torch.ones((DATASET_SIZE, 1, *INPUT_SIZE), dtype=torch.float32)
+    Y = model.model(X)
+    Y_expected = torch.tensor([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]])
+    assert torch.equal(Y, Y_expected)
+
+    model.set_quantization_mode(QuantizationMode.DISABLED)
+    X = torch.ones((DATASET_SIZE, 1, *INPUT_SIZE), dtype=torch.float32)
+    Y = model.model(X)
+    Y_expected = torch.tensor([[16.0, 16.0, 16.0], [16.0, 16.0, 16.0]])
+    assert torch.equal(Y, Y_expected)

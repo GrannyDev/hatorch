@@ -1,0 +1,99 @@
+# from typing import TYPE_CHECKING
+import copy
+from torch import nn
+
+from hatorch.utils.logger import logger
+from .quantized_linear import QuantizedLinear
+
+from .quantized_conv2d import QuantizedConv2d
+from .quantization_config import QuantizationConfig
+
+
+class ModelQuantizer:
+    _WRAPPERS = {
+        nn.Linear: QuantizedLinear,
+        nn.Conv2d: QuantizedConv2d,
+    }
+
+    def __init__(
+        self,
+        model: "Model",
+        linear_quantizers: QuantizationConfig | None = None,
+        conv_quantizers: QuantizationConfig | None = None,
+        first_layer_quantizers: QuantizationConfig | None = None,
+        last_layer_quantizers: QuantizationConfig | None = None,
+    ):
+        self._model = model
+        self._linear_quantizers = linear_quantizers
+        self._conv_quantizers = conv_quantizers
+        self._first_layer_quantizers = first_layer_quantizers
+        self._last_layer_quantizers = last_layer_quantizers
+
+        self._layer_count = 0
+        self._num_linear_layers = 0
+        self._num_conv_layers = 0
+        self._last_layer_info = None  # (parent_module, name, original_layer, type)
+
+    def quantize_model(self):
+        self._quantize_layers(self._model.model)
+
+        if self._last_layer_info:
+            parent, name, original, layer_type = self._last_layer_info
+            wrapper_cls = self._WRAPPERS[layer_type]
+            if self._last_layer_quantizers:
+                parent._modules[name] = wrapper_cls(
+                    original, copy.deepcopy(self._last_layer_quantizers)
+                )
+                logger.info(
+                    f"Quantized last {layer_type.__name__} layer {self._layer_count} with {wrapper_cls.__name__}"
+                )
+            else:
+                parent._modules[name] = original
+                logger.info(
+                    f"Restored last {layer_type.__name__} layer {self._layer_count} without quantization"
+                )
+
+        logger.info(
+            f"Quantized {self._num_linear_layers} Linear layers and {self._num_conv_layers} Conv2d layers of {self._model.__class__.__name__}"
+        )
+
+    def _quantize_layers(self, module: nn.Module):
+        for name, child in module.named_children():
+            self._quantize_layers(child)  # recurse first
+
+            if type(child) in self._WRAPPERS:
+                self._layer_count += 1
+                cfg = None
+                if isinstance(child, nn.Linear):
+                    self._num_linear_layers += 1
+                    cfg = self._linear_quantizers
+                elif isinstance(child, nn.Conv2d):
+                    self._num_conv_layers += 1
+                    cfg = self._conv_quantizers
+
+                if cfg is not None:
+                    # First layer?
+                    if self._layer_count == 1 and self._first_layer_quantizers:
+                        # TODO: Should we copy here ?
+                        cfg_copy = copy.deepcopy(self._first_layer_quantizers)
+                        module._modules[name] = self._WRAPPERS[type(child)](
+                            child, cfg_copy, is_first_layer=True
+                        )
+                        logger.info(
+                            "Quantizing first %s (layer %d)",
+                            type(child).__name__,
+                            self._layer_count,
+                        )
+                    else:
+                        cfg_copy = copy.deepcopy(cfg)
+                        module._modules[name] = self._WRAPPERS[type(child)](
+                            child, cfg_copy
+                        )
+                        logger.info(
+                            "Quantizing %s layer %d",
+                            type(child).__name__,
+                            self._layer_count,
+                        )
+
+                # always record as last layer candidate
+                self._last_layer_info = (module, name, child, type(child))
