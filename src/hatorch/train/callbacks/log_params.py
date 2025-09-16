@@ -34,8 +34,8 @@ class LogParametersHistogramCallback(TrainerCallback):
 
     # map each float param to its quantized param getter and the quantization function
     _QUANT_PARAM_MAP = {
-        "weight": ("qweight", "Qw"),
-        "bias": ("qbias", "Qb"),
+        "weight": ("_quantized_weight", "_weight_quantizer"),
+        "bias": ("_quantized_bias", "_bias_quantizer"),
     }
 
     def _log_param(
