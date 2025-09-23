@@ -70,6 +70,8 @@ class QuantizedConv2d(nn.Conv2d):
             else None
         )
 
+        self.register_hooks()
+
     def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
@@ -91,14 +93,57 @@ class QuantizedConv2d(nn.Conv2d):
 
         return quant_params_dict
 
+    @property
+    def weight_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose the weight quantizer scale parameter for testing purposes.
+
+        Returns:
+            Tensor | None: The weight quantizer scale parameter if a weight quantizer
+                         is configured and has a 'scale' parameter, None otherwise.
+
+        Note:
+            This property provides direct access to the scale parameter used by LSQ-based
+            weight quantizers. The scale is typically initialized during the first forward
+            pass and can be modified for testing quantization behavior.
+        """
+        if self._weight_quantizer is not None and "scale" in self._quant_weights_params:
+            return self._quant_weights_params["scale"]
+        return None
+
+    @property
+    def activation_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose the activation quantizer scale parameter for testing purposes.
+
+        Returns:
+            Tensor | None: The activation quantizer scale parameter if an activation
+                          quantizer is configured and has a 'scale' parameter, None otherwise.
+
+        Note:
+            This property provides direct access to the scale parameter used by LSQ-based
+            activation quantizers. The scale is typically initialized during the first
+            forward pass and can be modified for testing quantization behavior.
+        """
+        if self._activation_quantizer is not None and "scale" in self._quant_activations_params:
+            return self._quant_activations_params["scale"]
+        return None
+
+    def register_hooks(self):
+        if self._activation_quantizer is not None and "scale" in self._quant_activations_params and "g" in self._quant_activations_params:
+            self._quant_activations_params["scale"].register_hook(lambda grad: grad * self._quant_activations_params["g"])
+        if self._weight_quantizer is not None and "scale" in self._quant_weights_params and "g" in self._quant_weights_params:
+            self._quant_weights_params["scale"].register_hook(lambda grad: grad * self._quant_weights_params["g"])
+
     def forward(self, activation: Tensor) -> Tensor:
         if self._activation_quantizer is not None:
             activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
 
         if self.bn_layer is None:
             # No batch normalization - quantize weights and bias directly like in QuantizedLinear
+            activation *= self.activation_quantizer_scale
             if self._weight_quantizer is not None:
-                weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values())
+                weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values()) * self.weight_quantizer_scale
             else:
                 weight = self.weight
 
@@ -134,7 +179,9 @@ class QuantizedConv2d(nn.Conv2d):
                 self._bias_quantizer and b_fold is not None) else b_fold
 
         # --- inference-sim forward conv (this is the value you want to use in forward) ---
-        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
+        conv_forward = F.conv2d(activation, w_q, None, self.stride, self.padding, self.dilation, self.groups)
+        conv_forward *= self.activation_quantizer_scale * self.weight_quantizer_scale
+        conv_forward += b_q.view(1, -1, 1, 1)  # add bias if present
 
         # --- build BN surrogate for backward: invert fold on the quantized folded tensors ---
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
@@ -144,8 +191,10 @@ class QuantizedConv2d(nn.Conv2d):
 
         # --- compute bn_out using running stats (BN eval) so it's algebraically consistent
         # Use functional batch_norm with training=False so BN uses running stats but still produces grads to weight/bias.
-        bn_out = self.bn_layer(
-            F.conv2d(activation, w_unfold_q, b_unfold_q, self.stride, self.padding, self.dilation, self.groups))
+        conv_out = F.conv2d(activation, w_unfold_q, None, self.stride, self.padding, self.dilation, self.groups)
+        conv_out *= self.activation_quantizer_scale * self.weight_quantizer_scale
+        conv_out += b_unfold_q.view(1, -1, 1, 1)  # add bias if present
+        bn_out = self.bn_layer(conv_out)
 
         # STE-style: forward uses conv_forward, backward from bn_out
         out = conv_forward.detach() + (bn_out - bn_out.detach())

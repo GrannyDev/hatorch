@@ -8,26 +8,27 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: int, is_init: Tensor) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: float, is_init: Tensor) -> Tensor:
         r"""
         The formula used is:
 
             q(x) = scale * round(clip(x/s, min, max))
-
         """
-        # Initialize the scale
-        if not is_init:
-            scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
-            is_init.fill_(True)
+        # initialize scale once (no grad tracking)
+        if not is_init.item():
+            with torch.no_grad():
+                scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
+                is_init.fill_(True)
 
-        #F = 31  # fractional bits
-        #scale_fp = quantize_scale_qformat(scale, F=F)
-        #effective_scale = scale_fp.detach() + (scale - scale.detach())
-        effective_scale = scale
+        # compute scaled representation, clamp & round
+        scaled = x / scale  # scale
+        rounded = scaled.clamp(qn, qp).round()  # clamp
+        quant = rounded  # rescale
 
-        ctx.save_for_backward(x, scale)
-        ctx.other = qn, qp, g
-        return (x / effective_scale).clip(qn, qp).round() * effective_scale
+        # save what backward needs
+        ctx.save_for_backward(scaled, rounded, scale)
+        ctx.other = (qn, qp, g)
+        return quant
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -39,31 +40,27 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial scale) = LSQ
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
-        grad_x = grad_scale = None
-        x, scale = ctx.saved_tensors
+        scaled, rounded, scale = ctx.saved_tensors
         qn, qp, g = ctx.other
-        if ctx.needs_input_grad[0]:  # input
-            scaled_weights = x / scale
-            mask = (scaled_weights > qn) & (scaled_weights < qp)
-            grad_x = grad_output * mask  # STE
-        if ctx.needs_input_grad[1]:  # scale
-            scaled_input = x / scale
-            grad_scale = torch.sum(
-                grad_output
-                * g
-                * torch.where(
-                    scaled_input < qn,
-                    qn,
-                    torch.where(
-                        scaled_input > qp, qp, -scaled_input + scaled_input.round()
-                    ),
-                )
-            ).unsqueeze(dim=0)
-        return grad_x, grad_scale, None, None, None, None
-    
 
-def quantize_scale_qformat(scale: torch.Tensor, F: int = 31) -> torch.Tensor:
-    POW = 2 ** F
-    quant_int = torch.round(scale * float(POW))
-    scale_fp = quant_int / float(POW)
-    return scale_fp
+        grad_x = grad_scale = None
+
+        if ctx.needs_input_grad[0]:
+            mask_x = (scaled > qn) & (scaled < qp)  # strict as original
+            grad_x = grad_output * mask_x / scale
+
+        if ctx.needs_input_grad[1]:
+            # compute interior delta
+            delta = - scaled / scale  # interior contribution
+            # create contribution tensor and fill per region
+            contrib = delta.clone()  # start with interior values
+            mask = (scaled <= qn) | (scaled >= qp)
+            if mask.any():
+                contrib[mask] = 0
+
+            # grad_scale is sum( grad_output * g * contrib )
+            grad_scale = (grad_output * contrib).sum()
+            grad_scale = grad_scale.view_as(scale)
+
+        # other grads (qn, qp, g, is_init) are None (not learned)
+        return grad_x, grad_scale, None, None, None, None
