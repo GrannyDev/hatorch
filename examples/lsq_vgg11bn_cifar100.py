@@ -18,7 +18,7 @@ from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
 from train.callbacks import LogBatchNormCallback
 
-EPOCHS = 2
+EPOCHS = 5
 DEVICE = "cuda"
 LR = 0.0001
 BATCH_SIZE = 128
@@ -29,7 +29,7 @@ LSQ_BITS = 3
 CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback()]
 
 def main():
-    model = VGG(True, 11, DatasetName.CIFAR10, BATCH_SIZE, 0, pretrained=True)
+    model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize weights and activations to INT4 and INT8 depending on layer
@@ -54,7 +54,7 @@ def main():
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=True,
-        amp=True,
+        amp=False,
         seed=42,
     )
 

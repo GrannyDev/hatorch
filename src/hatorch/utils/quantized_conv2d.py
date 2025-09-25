@@ -141,9 +141,8 @@ class QuantizedConv2d(nn.Conv2d):
 
         if self.bn_layer is None:
             # No batch normalization - quantize weights and bias directly like in QuantizedLinear
-            activation *= self.activation_quantizer_scale
             if self._weight_quantizer is not None:
-                weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values()) * self.weight_quantizer_scale
+                weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values())
             else:
                 weight = self.weight
 
@@ -152,7 +151,10 @@ class QuantizedConv2d(nn.Conv2d):
             else:
                 bias = self.bias
 
-            out = F.conv2d(activation, weight, bias, self.stride, self.padding, self.dilation, self.groups)
+            out = F.conv2d(activation, weight, None, self.stride, self.padding, self.dilation, self.groups)
+            out *= self.activation_quantizer_scale * self.weight_quantizer_scale
+            if bias is not None:
+                out += bias.view(1, -1, 1, 1)
 
             if self._output_quantizer is not None:
                 out = self._output_quantizer(out, *self._quant_output_params.values())
