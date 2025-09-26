@@ -4,7 +4,7 @@ import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
 from hatorch.datasets import DatasetName
-from hatorch.quantizers import LsqUniformActivations
+from hatorch.quantizers import LsqUniformActivations, LsqNonUniformWeights
 from hatorch.datasets import CIFAR100
 from hatorch.models import VGG
 from hatorch.quantizers import LsqUniformWeights
@@ -16,17 +16,23 @@ from hatorch.train import (
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
-from train.callbacks import LogBatchNormCallback
+from hatorch.train.callbacks import LogQuantizedParametersCallback
+from hatorch.train.callbacks import LogBatchNormCallback
 
-EPOCHS = 5
+EPOCHS = 20
 DEVICE = "cuda"
-LR = 0.0001
+LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 2
+TARGETS = torch.tensor(
+    [-1, 0, 1, 2],
+    dtype=torch.float,
+).to(DEVICE)
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
-CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback()]
+# LogQuantizedParametersCallback: on each log event, record histograms of quantized parameters (w_q, b_q) from QuantizedConv2d layers
+CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback(), LogQuantizedParametersCallback()]
 
 def main():
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
@@ -36,7 +42,7 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqNonUniformWeights(TARGETS)),
     )
     quantizer.quantize_model()
     print(model.model)
@@ -50,12 +56,13 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/FuseScales",
+        output_dir="examples_log/VGG/TRSCMFuseScales",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=True,
         amp=False,
         seed=42,
+        tqdm_steps=100
     )
 
     trainer = Trainer(

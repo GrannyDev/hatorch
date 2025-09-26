@@ -17,18 +17,18 @@ class LsqUniformQuantizer(torch.autograd.Function):
         # initialize scale once (no grad tracking)
         if not is_init.item():
             with torch.no_grad():
-                scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
+                scale.data.copy_(max(abs(x.mean() - 3 * x.std()), abs(x.mean() + 3 * x.std())) /
+                                 (2 ** (math.floor(math.log2(qp - qn - 1)))))
                 is_init.fill_(True)
 
         # compute scaled representation, clamp & round
         scaled = x / scale  # scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
-        quant = rounded  # rescale
 
         # save what backward needs
-        ctx.save_for_backward(scaled, rounded, scale)
+        ctx.save_for_backward(scaled, scale)
         ctx.other = (qn, qp, g)
-        return quant
+        return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -40,7 +40,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial scale) = LSQ
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
-        scaled, rounded, scale = ctx.saved_tensors
+        scaled, scale = ctx.saved_tensors
         qn, qp, g = ctx.other
 
         grad_x = grad_scale = None
