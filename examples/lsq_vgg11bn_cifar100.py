@@ -18,6 +18,7 @@ from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
 from hatorch.train.callbacks import LogQuantizedParametersCallback
 from hatorch.train.callbacks import LogBatchNormCallback
+from hatorch.train.callbacks import LogWeightQuantizationCallback
 
 EPOCHS = 20
 DEVICE = "cuda"
@@ -30,9 +31,19 @@ TARGETS = torch.tensor(
 ).to(DEVICE)
 
 # List of callbacks to be used during training
-# LogParametersHistogramCallback: on each log event, record histograms of model parameters
-# LogQuantizedParametersCallback: on each log event, record histograms of quantized parameters (w_q, b_q) from QuantizedConv2d layers
-CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback(), LogQuantizedParametersCallback()]
+CALLBACKS = [
+    LogParametersHistogramCallback(),
+    LogLSQScaleCallback(),
+    LogBatchNormCallback(),
+    LogQuantizedParametersCallback(),
+    LogWeightQuantizationCallback(
+        log_kde_distribution = True,
+        log_quantization_mapping = True,
+        kde_bandwidth = 0.025,
+        max_samples = 25000,
+        n_kde_points = 1000,
+    )
+]
 
 def main():
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
@@ -42,7 +53,7 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqNonUniformWeights(TARGETS)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
     )
     quantizer.quantize_model()
     print(model.model)

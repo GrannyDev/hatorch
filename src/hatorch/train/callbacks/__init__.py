@@ -1,3 +1,4 @@
+from .log_weight_quantization import LogWeightQuantizationCallback
 from .trainer_callback import TrainerCallback
 
 from .log_params import LogParametersHistogramCallback
@@ -22,4 +23,5 @@ __all__ = [
     "SaveOptimizerCallback",
     "LogLSQScaleCallback",
     "LogQuantizedParametersCallback",
+    "LogWeightQuantizationCallback",
 ]
