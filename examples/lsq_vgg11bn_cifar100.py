@@ -46,6 +46,7 @@ CALLBACKS = [
 ]
 
 def main():
+    torch.autograd.set_detect_anomaly(True)
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
@@ -67,7 +68,7 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/TRSCMFuseScales",
+        output_dir="examples_log/VGG/TTTRSCMFuseScales",
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=True,
@@ -85,7 +86,6 @@ def main():
         loss_fn,
         lr_scheduler=scheduler,
         args=args,
-        callbacks=CALLBACKS,
     )
 
     # Execute training

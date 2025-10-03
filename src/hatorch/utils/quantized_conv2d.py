@@ -12,6 +12,8 @@ class QuantizedConv2d(nn.Conv2d):
         conv_layer,
         quantizers_config: QuantizeConfig,
         is_first_layer: bool = False,
+        is_last_layer: bool = False,
+        preceding_layer: 'QuantizedConv2d' = None,
         bn_layer: nn.BatchNorm2d = None,
     ):
         super(QuantizedConv2d, self).__init__(
@@ -26,6 +28,8 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.padding_mode,
         )
         self._is_first_layer = is_first_layer
+        self._is_last_layer = is_last_layer
+        self._preceding_layer = preceding_layer
 
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
@@ -94,40 +98,101 @@ class QuantizedConv2d(nn.Conv2d):
         return quant_params_dict
 
     @property
-    def weight_quantizer_scale(self) -> Tensor | None:
+    def preceding_weight_quantizer_scale(self) -> Tensor | None:
         """
-        Expose the weight quantizer scale parameter for testing purposes.
+        Expose the preceding layer's weight quantizer scale parameter.
 
         Returns:
-            Tensor | None: The weight quantizer scale parameter if a weight quantizer
-                         is configured and has a 'scale' parameter, None otherwise.
+            Tensor | None: The preceding layer's weight quantizer scale parameter if a preceding
+                         layer exists and has a weight quantizer with a 'scale' parameter, 
+                         None otherwise (including when this is the first layer).
+
+        Note:
+            This property provides access to the scale parameter from the preceding quantized layer.
+            For the first layer of the model, this will return None since there's no preceding layer.
+            The scale is typically initialized during the first forward pass of the preceding layer.
+        """
+        if self._is_first_layer or self._preceding_layer is None:
+            return None
+        
+        if (self._preceding_layer._weight_quantizer is not None and 
+            "scale" in self._preceding_layer._quant_weights_params):
+            return self._preceding_layer._quant_weights_params["scale"]
+        return None
+
+    @property
+    def preceding_activation_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose the preceding layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: The preceding layer's activation quantizer scale parameter if a preceding
+                          layer exists and has an activation quantizer with a 'scale' parameter,
+                          None otherwise (including when this is the first layer).
+
+        Note:
+            This property provides access to the scale parameter from the preceding quantized layer's
+            activation quantizer. For the first layer of the model, this will return None since 
+            there's no preceding layer. The scale is typically initialized during the first forward 
+            pass of the preceding layer.
+        """
+        if self._is_first_layer or self._preceding_layer is None:
+            return None
+            
+        if (self._preceding_layer._activation_quantizer is not None and 
+            "scale" in self._preceding_layer._quant_activations_params):
+            return self._preceding_layer._quant_activations_params["scale"]
+        return None
+
+    @property
+    def activation_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose this layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: This layer's activation quantizer scale parameter if an activation
+                          quantizer is configured and has a 'scale' parameter, None otherwise.
 
         Note:
             This property provides direct access to the scale parameter used by LSQ-based
-            weight quantizers. The scale is typically initialized during the first forward
-            pass and can be modified for testing quantization behavior.
+            activation quantizers of the current layer. The scale is typically initialized
+            during the first forward pass and can be modified for testing quantization behavior.
+        """
+        if self._activation_quantizer is not None and "scale" in self._quant_activations_params:
+            return self._quant_activations_params["scale"]
+        return None
+
+    @property
+    def weight_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose this layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: This layer's activation quantizer scale parameter if an activation
+                          quantizer is configured and has a 'scale' parameter, None otherwise.
+
+        Note:
+            This property provides direct access to the scale parameter used by LSQ-based
+            activation quantizers of the current layer. The scale is typically initialized
+            during the first forward pass and can be modified for testing quantization behavior.
         """
         if self._weight_quantizer is not None and "scale" in self._quant_weights_params:
             return self._quant_weights_params["scale"]
         return None
 
     @property
-    def activation_quantizer_scale(self) -> Tensor | None:
+    def is_last_layer(self) -> bool:
         """
-        Expose the activation quantizer scale parameter for testing purposes.
+        Check if this is the last quantized layer in the model.
 
         Returns:
-            Tensor | None: The activation quantizer scale parameter if an activation
-                          quantizer is configured and has a 'scale' parameter, None otherwise.
+            bool: True if this is the last quantized layer (conv or linear), False otherwise.
 
         Note:
-            This property provides direct access to the scale parameter used by LSQ-based
-            activation quantizers. The scale is typically initialized during the first
-            forward pass and can be modified for testing quantization behavior.
+            This property can be used to apply different quantization strategies or 
+            post-processing operations specifically for the final quantized layer.
         """
-        if self._activation_quantizer is not None and "scale" in self._quant_activations_params:
-            return self._quant_activations_params["scale"]
-        return None
+        return self._is_last_layer
 
     def register_hooks(self):
         if self._activation_quantizer is not None and "scale" in self._quant_activations_params and "g" in self._quant_activations_params:

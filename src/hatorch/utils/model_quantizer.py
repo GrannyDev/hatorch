@@ -31,24 +31,50 @@ class ModelQuantizer:
         self._last_linear_layer = None
         self._last_linear_layer_module = None
         self._last_name = None
+        # Track preceding quantized layers for layer chaining
+        self._preceding_quantized_layer = None
+        self._quantized_layers = []  # Keep track of all quantized layers
 
     def quantize_model(self):
         self._quantize_layers(self._model.model)
 
         if self._last_linear_layer is not None:
             if self._last_layer_quantizers is not None:
-                self._last_linear_layer = QuantizedLinear(self._last_linear_layer, self._last_layer_quantizers)
-                self._last_linear_layer_module._modules[self._last_name] = self._last_linear_layer
-                logger.info(f"Quantized last Linear layer {self._num_linear_layers + self._num_conv_layers} with QuantizedLinear")
+                # Get the preceding layer (last quantized layer)
+                preceding_layer = self._quantized_layers[-1] if self._quantized_layers else None
+                is_first = len(self._quantized_layers) == 0
+                
+                quantized_linear = QuantizedLinear(
+                    self._last_linear_layer, 
+                    self._last_layer_quantizers, 
+                    is_first_layer=is_first,
+                    is_last_layer=True,
+                    preceding_layer=preceding_layer
+                )
+                self._last_linear_layer_module._modules[self._last_name] = quantized_linear
+                self._quantized_layers.append(quantized_linear)
+                logger.info(f"Quantized last Linear layer {self._num_linear_layers + self._num_conv_layers} with QuantizedLinear (is_first={is_first}, is_last=True)")
             else:
                 self._model.model._modules[self._last_name] = self._last_linear_layer # Restore the last Linear layer without quantization
                 logger.info(f"Restored last Linear layer {self._num_linear_layers + self._num_conv_layers} without quantization")
 
         if self._last_conv2d_layer is not None:
             if self._last_layer_quantizers is not None:
-                self._last_conv2d_layer = QuantizedConv2d(self._last_conv2d_layer, self._last_layer_quantizers)
-                self._last_conv2d_layer_module._modules[self._last_name] = self._last_conv2d_layer
-                logger.info(f"Quantized last Conv2d layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d")
+                # Get the preceding layer (last quantized layer)
+                preceding_layer = self._quantized_layers[-1] if self._quantized_layers else None
+                is_first = len(self._quantized_layers) == 0
+                
+                quantized_conv = QuantizedConv2d(
+                    self._last_conv2d_layer, 
+                    self._last_layer_quantizers,
+                    is_first_layer=is_first,
+                    is_last_layer=True,
+                    preceding_layer=preceding_layer,
+                    bn_layer=None  # TODO: Handle BN layer if needed
+                )
+                self._last_conv2d_layer_module._modules[self._last_name] = quantized_conv
+                self._quantized_layers.append(quantized_conv)
+                logger.info(f"Quantized last Conv2d layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d (is_first={is_first}, is_last=True)")
             else:
                 self._model.model._modules[self._last_name] = self._last_conv2d_layer # Restore the last Conv2d layer without quantization
                 logger.info(f"Restored last Conv2d layer {self._num_linear_layers + self._num_conv_layers} without quantization")
@@ -72,13 +98,32 @@ class ModelQuantizer:
             # Replace nn.Linear layers with QuantizedLinear, if desired
             if isinstance(child, nn.Linear):
                 if self._linear_quantizers is not None:
-                    if self._num_linear_layers + self._num_conv_layers == 1:
-                        if self._first_layer_quantizers is not None:
-                            model._modules[name] = QuantizedLinear(child, self._first_layer_quantizers, True)
-                            logger.info(f"Quantizing first linear layer (number {self._num_linear_layers + self._num_conv_layers}) with QuantizedLinear")
-                    else :
-                        model._modules[name] = QuantizedLinear(child, self._linear_quantizers)
-                        logger.info(f"Quantizing linear layer {self._num_linear_layers + self._num_conv_layers} with QuantizedLinear")
+                    total_quantized_layers = len(self._quantized_layers)
+                    is_first = total_quantized_layers == 0
+                    preceding_layer = self._quantized_layers[-1] if self._quantized_layers else None
+                    
+                    if is_first and self._first_layer_quantizers is not None:
+                        quantized_linear = QuantizedLinear(
+                            child, 
+                            self._first_layer_quantizers, 
+                            is_first_layer=True,
+                            is_last_layer=False,  # Will be updated later if this is actually the last
+                            preceding_layer=None
+                        )
+                        logger.info(f"Quantizing first linear layer (number {total_quantized_layers + 1}) with QuantizedLinear")
+                    else:
+                        quantized_linear = QuantizedLinear(
+                            child, 
+                            self._linear_quantizers,
+                            is_first_layer=False,
+                            is_last_layer=False,  # Will be updated later if this is actually the last
+                            preceding_layer=preceding_layer
+                        )
+                        logger.info(f"Quantizing linear layer {total_quantized_layers + 1} with QuantizedLinear")
+                    
+                    model._modules[name] = quantized_linear
+                    self._quantized_layers.append(quantized_linear)
+                    
                 self._last_name = name
                 self._last_linear_layer = child
                 self._last_linear_layer_module = model
@@ -98,17 +143,37 @@ class ModelQuantizer:
                         logger.info(f"Found BatchNorm2d layer '{bn_name}' following Conv2d layer '{name}' - will fuse")
                 
                 if self._conv_quantizers is not None:
-                    if self._num_linear_layers + self._num_conv_layers == 1:
-                        if self._first_layer_quantizers is not None:
-                            model._modules[name] = QuantizedConv2d(child, self._first_layer_quantizers, True, bn_layer)
-                            logger.info(f"Quantizing first conv layer (number {self._num_linear_layers + self._num_conv_layers}) with QuantizedConv2d")
-                    else :
-                        model._modules[name] = QuantizedConv2d(child, self._conv_quantizers, False, bn_layer)
-                        logger.info(f"Quantizing conv layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d")
+                    total_quantized_layers = len(self._quantized_layers)
+                    is_first = total_quantized_layers == 0
+                    preceding_layer = self._quantized_layers[-1] if self._quantized_layers else None
+                    
+                    if is_first and self._first_layer_quantizers is not None:
+                        quantized_conv = QuantizedConv2d(
+                            child, 
+                            self._first_layer_quantizers,
+                            is_first_layer=True,
+                            is_last_layer=False,  # Will be updated later if this is actually the last
+                            preceding_layer=None,
+                            bn_layer=None
+                        )
+                        logger.info(f"Quantizing first conv layer (number {total_quantized_layers + 1}) with QuantizedConv2d")
+                    else:
+                        quantized_conv = QuantizedConv2d(
+                            child, 
+                            self._conv_quantizers,
+                            is_first_layer=False,
+                            is_last_layer=False,  # Will be updated later if this is actually the last
+                            preceding_layer=preceding_layer,
+                            bn_layer=None
+                        )
+                        logger.info(f"Quantizing conv layer {total_quantized_layers + 1} with QuantizedConv2d")
+                    
+                    model._modules[name] = quantized_conv
+                    self._quantized_layers.append(quantized_conv)
                 
                 # Replace the BatchNorm2d with Identity if found
                 if bn_layer is not None:
-                    model._modules[bn_name] = nn.Identity()
+                    #model._modules[bn_name] = nn.Identity()
                     logger.info(f"Replaced BatchNorm2d layer '{bn_name}' with Identity layer (fused into preceding Conv2d)")
                 
                 self._last_name = name
