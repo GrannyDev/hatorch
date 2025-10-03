@@ -1,6 +1,7 @@
 import torch
 from torch import nn, Tensor
 from torch.nn import functional as F
+from torchvision.transforms.v2.functional import affine
 
 from hatorch.quantizers import BaseQuantizer
 from .quantize_config import QuantizeConfig
@@ -70,6 +71,17 @@ class QuantizedConv2d(nn.Conv2d):
             else None
         )
 
+        # if self.bn_layer is not None:
+        #     with torch.no_grad():
+        #         sigma = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)  # shape [C_out]
+        #         gamma_over_sigma = (self.bn_layer.weight / sigma).view(-1, 1, 1, 1)  # [C_out,1,1,1]
+        #
+        #         # --- fold using detached constants (pure algebra w.r.t conv weights) ---
+        #         self.weight *= gamma_over_sigma
+        #         self.bias = nn.Parameter(((self.bias - self.bn_layer.running_mean.view(-1)) * (self.bn_layer.weight / sigma).detach()) + self.bn_layer.bias.view(-1), True)
+        #
+        #     self.bn_layer = None
+
     def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
@@ -133,21 +145,41 @@ class QuantizedConv2d(nn.Conv2d):
         b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (
                 self._bias_quantizer and b_fold is not None) else b_fold
 
-        # --- inference-sim forward conv (this is the value you want to use in forward) ---
-        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
-
-        # --- build BN surrogate for backward: invert fold on the quantized folded tensors ---
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
         # invert bias: b = ((b_fold - beta) / (gamma/sigma)) + running_mean
-        b_unfold_q = ((b_q - beta_det.view(-1)) / gamma_over_sigma_det.view(-1)) + running_mean_det
+        b_unfold_q = ((b_q - beta_det.view(-1)) / gamma_over_sigma_det.view(-1)).detach() + running_mean_det
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
-        # --- compute bn_out using running stats (BN eval) so it's algebraically consistent
-        # Use functional batch_norm with training=False so BN uses running stats but still produces grads to weight/bias.
-        bn_out = self.bn_layer(
-            F.conv2d(activation, w_unfold_q, b_unfold_q, self.stride, self.padding, self.dilation, self.groups))
+        # 1) forward conv (folded) used as STE forward
+        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
 
-        # STE-style: forward uses conv_forward, backward from bn_out
+        # 2) bn_input: the tensor BatchNorm would see for the surrogate (unfolded conv)
+        bn_input = F.conv2d(activation, w_unfold_q, b_unfold_q, self.stride, self.padding, self.dilation, self.groups)
+        # bn_input shape [B, C, H, W]
+
+        # 1) compute batch stats ONCE on the chosen tensor (here: bn_input)
+        batch_mean = bn_input.mean(dim=(0, 2, 3))  # shape [C]
+        batch_var = bn_input.var(dim=(0, 2, 3), unbiased=False)  # shape [C]
+        eps = self.bn_layer.eps
+        gamma = self.bn_layer.weight.view(1, -1, 1, 1)
+        beta = self.bn_layer.bias.view(1, -1, 1, 1)
+
+        # 2) compute bn_out using those batch stats (this is the forward that autograd will differentiate)
+        denom = torch.sqrt(batch_var + eps).view(1, -1, 1, 1)
+        mean = batch_mean.view(1, -1, 1, 1)
+        x_norm = (bn_input - mean) / denom
+        bn_out = x_norm * gamma + beta
+
+        # 3) update running buffers deterministically from the SAME stats (no grad)
+        if self.training:
+            with torch.no_grad():
+                momentum = self.bn_layer.momentum if self.bn_layer.momentum is not None else 0.1
+                bm = batch_mean.to(self.bn_layer.running_mean.device, dtype=self.bn_layer.running_mean.dtype)
+                bv = batch_var.to(self.bn_layer.running_var.device, dtype=self.bn_layer.running_var.dtype)
+                self.bn_layer.running_mean.mul_(1.0 - momentum).add_(momentum * bm)
+                self.bn_layer.running_var.mul_(1.0 - momentum).add_(momentum * bv.clamp(min=1e-6))
+
+        # 6) STE combine: forward value from conv_forward, backward from bn_out
         out = conv_forward.detach() + (bn_out - bn_out.detach())
 
         # ---- Optional output quantization ----

@@ -18,27 +18,27 @@ from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
 from train.callbacks import LogBatchNormCallback
 
-EPOCHS = 10
+EPOCHS = 30
 DEVICE = "cuda"
-LR = 0.0001
+LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 4
+LSQ_BITS = 2
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
 CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback()]
 
 def main():
-    model = VGG(True, 11, DatasetName.CIFAR10, BATCH_SIZE, 0, pretrained=True)
+    model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # Quantize weights and activations to INT4 and INT8 depending on layer
     quantizer = ModelQuantizer(
         model,
+        None,
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
-        QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8)),
-        QuantizeConfig(activation=LsqUniformActivations(8), weight=LsqUniformWeights(8))
+        None,
+        None
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
@@ -61,6 +61,7 @@ def main():
         overwrite_output_dir=True,
         amp=True,
         seed=42,
+        tqdm_steps=100
     )
 
     trainer = Trainer(
