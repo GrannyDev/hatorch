@@ -34,8 +34,18 @@ class QuantizedConv2d(nn.Conv2d):
 
         # optional BN submodule (kept as attribute)
         self.bn_layer = bn_layer
-        if self.bn_layer is not None and self.bias is None:
-            self.bias = nn.Parameter(torch.zeros(self.out_channels, dtype=self.weight.dtype, device=self.weight.device), True)
+        if self.bn_layer is not None:
+            if self.bn_layer.bias is None:
+                self.bn_layer.bias = nn.Parameter(torch.zeros(self.out_channels), True)
+            if self.bias is None:
+                self.bn_layer.bias = nn.Parameter(self.bn_layer.bias)
+            else:
+                root = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)
+                self.bn_layer.bias = nn.Parameter(
+                    self.bias * self.bn_layer.weight / root + self.bn_layer.bias,
+                    True,
+                )
+                self.bias = None  # bias is now folded into BN
 
         self._quant_weights_params = self._initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
@@ -133,21 +143,20 @@ class QuantizedConv2d(nn.Conv2d):
         # detach the constants used for algebraic transforms so fold/unfold make no grad edges into BN params
         gamma_over_sigma_det = gamma_over_sigma.detach()
         running_mean_det = self.bn_layer.running_mean.detach()
-        beta_det = self.bn_layer.bias.detach()
 
         # --- fold using detached constants (pure algebra w.r.t conv weights) ---
         w_fold = self.weight * gamma_over_sigma_det
-        b_fold = ((self.bias - running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + beta_det.view(-1)
+        b_fold = ((-running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + self.bn_layer.bias
         # (make sure shapes are correct; b_fold is [C_out])
 
         # --- quantize folded (LSQ returns float-quantized w_q with STE grads) ---
         w_q = self._weight_quantizer(w_fold, *self._quant_weights_params.values()) if self._weight_quantizer else w_fold
         b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (
-                self._bias_quantizer and b_fold is not None) else b_fold
+            self._bias_quantizer and b_fold is not None) else b_fold
 
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
         # invert bias: b = ((b_fold - beta) / (gamma/sigma)) + running_mean
-        b_unfold_q = ((b_q - beta_det.view(-1)) / gamma_over_sigma_det.view(-1)).detach() + running_mean_det
+        b_unfold_q = (b_q - self.bn_layer.bias) * (sigma / self.bn_layer.weight) + self.bn_layer.running_mean
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
         # 1) forward conv (folded) used as STE forward

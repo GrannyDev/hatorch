@@ -57,7 +57,7 @@ def main():
     args = TrainingArguments(
         output_dir="examples_log/VGG/11BNQAT",
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
+        save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=True,
         seed=42,
@@ -73,7 +73,6 @@ def main():
         loss_fn,
         lr_scheduler=scheduler,
         args=args,
-        callbacks=CALLBACKS,
     )
 
     # Execute training

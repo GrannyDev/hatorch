@@ -100,15 +100,15 @@ class ModelQuantizer:
                 if self._conv_quantizers is not None:
                     if self._num_linear_layers + self._num_conv_layers == 1:
                         if self._first_layer_quantizers is not None:
-                            model._modules[name] = QuantizedConv2d(child, self._first_layer_quantizers, True, None)
+                            model._modules[name] = QuantizedConv2d(child, self._first_layer_quantizers, True, bn_layer)
                             logger.info(f"Quantizing first conv layer (number {self._num_linear_layers + self._num_conv_layers}) with QuantizedConv2d")
                     else :
-                        model._modules[name] = QuantizedConv2d(child, self._conv_quantizers, False, None)
+                        model._modules[name] = QuantizedConv2d(child, self._conv_quantizers, False, bn_layer)
                         logger.info(f"Quantizing conv layer {self._num_linear_layers + self._num_conv_layers} with QuantizedConv2d")
                 
                 # Replace the BatchNorm2d with Identity if found
                 if bn_layer is not None:
-                    # model._modules[bn_name] = nn.Identity()
+                    model._modules[bn_name] = nn.Identity()
                     logger.info(f"Replaced BatchNorm2d layer '{bn_name}' with Identity layer (fused into preceding Conv2d)")
                 
                 self._last_name = name
