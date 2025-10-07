@@ -143,10 +143,11 @@ class QuantizedConv2d(nn.Conv2d):
         # detach the constants used for algebraic transforms so fold/unfold make no grad edges into BN params
         gamma_over_sigma_det = gamma_over_sigma.detach()
         running_mean_det = self.bn_layer.running_mean.detach()
+        beta_det = self.bn_layer.bias.detach()
 
         # --- fold using detached constants (pure algebra w.r.t conv weights) ---
         w_fold = self.weight * gamma_over_sigma_det
-        b_fold = ((-running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + self.bn_layer.bias
+        b_fold = ((-running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + beta_det
         # (make sure shapes are correct; b_fold is [C_out])
 
         # --- quantize folded (LSQ returns float-quantized w_q with STE grads) ---
@@ -156,7 +157,7 @@ class QuantizedConv2d(nn.Conv2d):
 
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
         # invert bias: b = ((b_fold - beta) / (gamma/sigma)) + running_mean
-        b_unfold_q = (b_q - self.bn_layer.bias) * (sigma / self.bn_layer.weight) + self.bn_layer.running_mean
+        b_unfold_q = (b_q - beta_det) * (sigma / self.bn_layer.weight).detach() + running_mean_det
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
         # 1) forward conv (folded) used as STE forward
