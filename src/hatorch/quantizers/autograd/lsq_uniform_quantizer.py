@@ -55,10 +55,10 @@ class LsqUniformQuantizer(torch.autograd.Function):
             delta = rounded - scaled  # interior contribution
             # create contribution tensor and fill per region
             contrib = delta.clone()  # start with interior values
-            mask = (scaled <= qn)
+            mask = (scaled < qn)
             if mask.any():
                 contrib[mask] = qn
-            mask = (scaled >= qp)
+            mask = (scaled > qp)
             if mask.any():
                 contrib[mask] = qp
 

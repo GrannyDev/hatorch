@@ -37,8 +37,9 @@ def main():
         model,
         None,
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
+        QuantizeConfig(activation=LsqUniformActivations(3), weight=LsqUniformWeights(3)),
         None,
-        None
+        fold_batchnorm=True
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")

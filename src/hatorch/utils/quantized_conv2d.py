@@ -1,7 +1,6 @@
 import torch
 from torch import nn, Tensor
 from torch.nn import functional as F
-from torchvision.transforms.v2.functional import affine
 
 from hatorch.quantizers import BaseQuantizer
 from .quantize_config import QuantizeConfig
@@ -13,6 +12,10 @@ class QuantizedConv2d(nn.Conv2d):
         conv_layer,
         quantizers_config: QuantizeConfig,
         is_first_layer: bool = False,
+        is_first_quantized_layer: bool = False,
+        is_last_layer: bool = False,
+        is_last_quantized_layer: bool = False,
+        preceding_layer: 'QuantizedConv2d' = None,
         bn_layer: nn.BatchNorm2d = None,
     ):
         super(QuantizedConv2d, self).__init__(
@@ -27,6 +30,11 @@ class QuantizedConv2d(nn.Conv2d):
             conv_layer.padding_mode,
         )
         self._is_first_layer = is_first_layer
+        self._is_first_quantized_layer = is_first_quantized_layer
+        self._is_last_layer = is_last_layer
+        self._is_last_quantized_layer = is_last_quantized_layer
+        self._preceding_layer = None
+        #print(f"QuantizedConv2d: first_layer={is_first_layer}, first_quantized_layer={is_first_quantized_layer}, last_layer={is_last_layer}, last_quantized_layer={is_last_quantized_layer}")
 
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
@@ -35,17 +43,24 @@ class QuantizedConv2d(nn.Conv2d):
         # optional BN submodule (kept as attribute)
         self.bn_layer = bn_layer
         if self.bn_layer is not None:
-            if self.bn_layer.bias is None:
-                self.bn_layer.bias = nn.Parameter(torch.zeros(self.out_channels), True)
-            if self.bias is None:
-                self.bn_layer.bias = nn.Parameter(self.bn_layer.bias)
-            else:
-                root = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)
-                self.bn_layer.bias = nn.Parameter(
-                    self.bias * self.bn_layer.weight / root + self.bn_layer.bias,
-                    True,
-                )
-                self.bias = None  # bias is now folded into BN
+            with torch.no_grad():
+                # ensure same device/dtype
+                device = self.bn_layer.weight.device
+                dtype = self.bn_layer.weight.dtype
+
+                conv_bias = self.bias.detach().to(device=device, dtype=dtype)
+                gamma = self.bn_layer.weight.detach().to(device=device, dtype=dtype)
+                running_var = self.bn_layer.running_var.to(device=device, dtype=dtype)
+                eps = self.bn_layer.eps
+
+                root = torch.sqrt(running_var + eps)  # shape [C_out]
+                # new beta = beta + bias * gamma / sqrt(running_var + eps)
+                new_beta = (self.bn_layer.bias.detach().to(device=device, dtype=dtype)
+                            + conv_bias * (gamma / root))
+                # inplace update bn bias
+                self.bn_layer.bias.copy_(new_beta)
+            # remove conv bias from parameters (bias is folded)
+            self.register_parameter('bias', None)
 
         self._quant_weights_params = self._initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
@@ -80,17 +95,6 @@ class QuantizedConv2d(nn.Conv2d):
             if quantizers_config.output is not None
             else None
         )
-
-        # if self.bn_layer is not None:
-        #     with torch.no_grad():
-        #         sigma = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)  # shape [C_out]
-        #         gamma_over_sigma = (self.bn_layer.weight / sigma).view(-1, 1, 1, 1)  # [C_out,1,1,1]
-        #
-        #         # --- fold using detached constants (pure algebra w.r.t conv weights) ---
-        #         self.weight *= gamma_over_sigma
-        #         self.bias = nn.Parameter(((self.bias - self.bn_layer.running_mean.view(-1)) * (self.bn_layer.weight / sigma).detach()) + self.bn_layer.bias.view(-1), True)
-        #
-        #     self.bn_layer = None
 
     def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str

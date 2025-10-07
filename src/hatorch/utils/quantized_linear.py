@@ -6,13 +6,22 @@ from .quantize_config import QuantizeConfig
 
 
 class QuantizedLinear(nn.Linear):
-    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, is_first_layer: bool = False):
+    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, 
+                 is_first_layer: bool = False, 
+                 is_first_quantized_layer: bool = False,
+                 is_last_layer: bool = False, 
+                 is_last_quantized_layer: bool = False):
         super(QuantizedLinear, self).__init__(
             linear_layer.in_features,
             linear_layer.out_features,
             linear_layer.bias is not None,
         )
         self._is_first_layer = is_first_layer
+        self._is_first_quantized_layer = is_first_quantized_layer
+        self._is_last_layer = is_last_layer
+        self._is_last_quantized_layer = is_last_quantized_layer
+         #print(f"QuantizedLinear: first_layer={is_first_layer}, first_quantized_layer={is_first_quantized_layer}, last_layer={is_last_layer}, last_quantized_layer={is_last_quantized_layer}")
+
         self.weight = nn.Parameter(
             linear_layer.weight.clone(), True
         )  # Weights are learnable
