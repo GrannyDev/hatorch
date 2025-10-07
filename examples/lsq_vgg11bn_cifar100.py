@@ -4,7 +4,7 @@ import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
 from hatorch.datasets import DatasetName
-from hatorch.quantizers import LsqUniformActivations, LsqNonUniformWeights
+from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
 from hatorch.models import VGG
 from hatorch.quantizers import LsqUniformWeights
@@ -16,37 +16,19 @@ from hatorch.train import (
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
-from hatorch.train.callbacks import LogQuantizedParametersCallback
-from hatorch.train.callbacks import LogBatchNormCallback
-from hatorch.train.callbacks import LogWeightQuantizationCallback
+from train.callbacks import LogBatchNormCallback
 
-EPOCHS = 20
+EPOCHS = 30
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 2
-TARGETS = torch.tensor(
-    [-1, 0, 1, 2],
-    dtype=torch.float,
-).to(DEVICE)
 
 # List of callbacks to be used during training
-CALLBACKS = [
-    LogParametersHistogramCallback(),
-    LogLSQScaleCallback(),
-    LogBatchNormCallback(),
-    LogQuantizedParametersCallback(),
-    LogWeightQuantizationCallback(
-        log_kde_distribution = True,
-        log_quantization_mapping = True,
-        kde_bandwidth = 0.025,
-        max_samples = 25000,
-        n_kde_points = 1000,
-    )
-]
+# LogParametersHistogramCallback: on each log event, record histograms of model parameters
+CALLBACKS = [LogParametersHistogramCallback(), LogLSQScaleCallback(), LogBatchNormCallback()]
 
 def main():
-    torch.autograd.set_detect_anomaly(True)
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
@@ -55,8 +37,13 @@ def main():
         model,
         None,
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
+        None,
+        None
     )
     quantizer.quantize_model()
+    # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
+    # model.model.load_state_dict(checkpoint)
+    # quantizer.fold_batchnorm_into_quantized_conv()
     print(model.model)
     # Move model after quantization to move additional buffers to the device
     model.to_device(DEVICE)
@@ -68,11 +55,11 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/TTTRSCMFuseScales",
+        output_dir="examples_log/VGG/11BNQAT",
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
+        save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
-        amp=False,
+        amp=True,
         seed=42,
         tqdm_steps=100
     )

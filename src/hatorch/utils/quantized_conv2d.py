@@ -37,8 +37,18 @@ class QuantizedConv2d(nn.Conv2d):
 
         # optional BN submodule (kept as attribute)
         self.bn_layer = bn_layer
-        if self.bn_layer is not None and self.bias is None:
-            self.bias = nn.Parameter(torch.zeros(self.out_channels, dtype=self.weight.dtype, device=self.weight.device), True)
+        if self.bn_layer is not None:
+            if self.bn_layer.bias is None:
+                self.bn_layer.bias = nn.Parameter(torch.zeros(self.out_channels), True)
+            if self.bias is None:
+                self.bn_layer.bias = nn.Parameter(self.bn_layer.bias)
+            else:
+                root = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)
+                self.bn_layer.bias = nn.Parameter(
+                    self.bias * self.bn_layer.weight / root + self.bn_layer.bias,
+                    True,
+                )
+                self.bias = None  # bias is now folded into BN
 
         self._quant_weights_params = self._initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
@@ -104,7 +114,7 @@ class QuantizedConv2d(nn.Conv2d):
 
         Returns:
             Tensor | None: The preceding layer's weight quantizer scale parameter if a preceding
-                         layer exists and has a weight quantizer with a 'scale' parameter, 
+                         layer exists and has a weight quantizer with a 'scale' parameter,
                          None otherwise (including when this is the first layer).
 
         Note:
@@ -114,8 +124,8 @@ class QuantizedConv2d(nn.Conv2d):
         """
         if self._is_first_layer or self._preceding_layer is None:
             return None
-        
-        if (self._preceding_layer._weight_quantizer is not None and 
+
+        if (self._preceding_layer._weight_quantizer is not None and
             "scale" in self._preceding_layer._quant_weights_params):
             return self._preceding_layer._quant_weights_params["scale"]
         return None
@@ -132,14 +142,14 @@ class QuantizedConv2d(nn.Conv2d):
 
         Note:
             This property provides access to the scale parameter from the preceding quantized layer's
-            activation quantizer. For the first layer of the model, this will return None since 
-            there's no preceding layer. The scale is typically initialized during the first forward 
+            activation quantizer. For the first layer of the model, this will return None since
+            there's no preceding layer. The scale is typically initialized during the first forward
             pass of the preceding layer.
         """
         if self._is_first_layer or self._preceding_layer is None:
             return None
-            
-        if (self._preceding_layer._activation_quantizer is not None and 
+
+        if (self._preceding_layer._activation_quantizer is not None and
             "scale" in self._preceding_layer._quant_activations_params):
             return self._preceding_layer._quant_activations_params["scale"]
         return None
@@ -189,7 +199,7 @@ class QuantizedConv2d(nn.Conv2d):
             bool: True if this is the last quantized layer (conv or linear), False otherwise.
 
         Note:
-            This property can be used to apply different quantization strategies or 
+            This property can be used to apply different quantization strategies or
             post-processing operations specifically for the final quantized layer.
         """
         return self._is_last_layer
@@ -226,47 +236,62 @@ class QuantizedConv2d(nn.Conv2d):
 
             return out
 
-        # --- compute detached BN constants used for algebraic fold/unfold ---
+        # compute detached batch norm constants for folding
         sigma = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)  # shape [C_out]
         gamma_over_sigma = (self.bn_layer.weight / sigma).view(-1, 1, 1, 1)  # [C_out,1,1,1]
-
-        # detach the constants used for algebraic transforms so fold/unfold make no grad edges into BN params
         gamma_over_sigma_det = gamma_over_sigma.detach()
         running_mean_det = self.bn_layer.running_mean.detach()
-        beta_det = self.bn_layer.bias.detach()
 
-        # --- fold using detached constants (pure algebra w.r.t conv weights) ---
+        # fold batch norm into weights and bias (note: bias is None if BN is present)
         w_fold = self.weight * gamma_over_sigma_det
-        b_fold = ((self.bias - running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + beta_det.view(-1)
-        # (make sure shapes are correct; b_fold is [C_out])
+        b_fold = ((-running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + self.bn_layer.bias
 
-        # --- quantize folded (LSQ returns float-quantized w_q with STE grads) ---
+        # quantize the folded weights and bias
         w_q = self._weight_quantizer(w_fold, *self._quant_weights_params.values()) if self._weight_quantizer else w_fold
-        b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (
-                self._bias_quantizer and b_fold is not None) else b_fold
+        b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (self._bias_quantizer and b_fold is not None) else b_fold
 
-        # --- inference-sim forward conv (this is the value you want to use in forward) ---
+        # integer forward
         conv_forward = F.conv2d(activation, w_q, None, self.stride, self.padding, self.dilation, self.groups)
         conv_forward *= self.activation_quantizer_scale * self.weight_quantizer_scale
         conv_forward += b_q.view(1, -1, 1, 1)  # add bias if present
+        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
 
-        # --- build BN surrogate for backward: invert fold on the quantized folded tensors ---
-        w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
-        # invert bias: b = ((b_fold - beta) / (gamma/sigma)) + running_mean
-        b_unfold_q = ((b_q - beta_det.view(-1)) / gamma_over_sigma_det.view(-1)) + running_mean_det
+        # unfold weights and bias for surrogate backward, also detached
+        w_unfold_q = w_q / gamma_over_sigma_det
+        b_unfold_q = (b_q - self.bn_layer.bias) * (sigma / self.bn_layer.weight) + self.bn_layer.running_mean
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
-        # --- compute bn_out using running stats (BN eval) so it's algebraically consistent
-        # Use functional batch_norm with training=False so BN uses running stats but still produces grads to weight/bias.
-        conv_out = F.conv2d(activation, w_unfold_q, None, self.stride, self.padding, self.dilation, self.groups)
-        conv_out *= self.activation_quantizer_scale * self.weight_quantizer_scale
-        conv_out += b_unfold_q.view(1, -1, 1, 1)  # add bias if present
-        bn_out = self.bn_layer(conv_out)
+        # surrogate input to the batch norm layer for backward
+        # folding unfolding allows the forward and backward to output the same value
+        # it allows to compute batch norm stats on the conv input
+        bn_input = F.conv2d(activation, w_unfold_q, b_unfold_q, self.stride, self.padding, self.dilation, self.groups)
+        bn_input *= self.activation_quantizer_scale * self.weight_quantizer_scale
 
-        # STE-style: forward uses conv_forward, backward from bn_out
+        # compute batch stats on bn_input
+        batch_mean = bn_input.mean(dim=(0, 2, 3))  # shape [C]
+        batch_var = bn_input.var(dim=(0, 2, 3), unbiased=False)  # shape [C]
+        eps = self.bn_layer.eps
+        gamma = self.bn_layer.weight.view(1, -1, 1, 1)
+        beta = self.bn_layer.bias.view(1, -1, 1, 1)
+
+        # compute batch norm output using batch stats
+        denom = torch.sqrt(batch_var + eps).view(1, -1, 1, 1)
+        mean = batch_mean.view(1, -1, 1, 1)
+        x_norm = (bn_input - mean) / denom
+        bn_out = x_norm * gamma + beta
+
+        # update running stats
+        if self.training:
+            with torch.no_grad():
+                momentum = self.bn_layer.momentum if self.bn_layer.momentum is not None else 0.1
+                bm = batch_mean.to(self.bn_layer.running_mean.device, dtype=self.bn_layer.running_mean.dtype)
+                bv = batch_var.to(self.bn_layer.running_var.device, dtype=self.bn_layer.running_var.dtype)
+                self.bn_layer.running_mean.mul_(1.0 - momentum).add_(momentum * bm)
+                self.bn_layer.running_var.mul_(1.0 - momentum).add_(momentum * bv.clamp(min=1e-6))
+
+        # forward value from conv_forward, backward from bn_out
         out = conv_forward.detach() + (bn_out - bn_out.detach())
 
-        # ---- Optional output quantization ----
         if self._output_quantizer is not None:
             out = self._output_quantizer(out, *self._quant_output_params.values())
 
