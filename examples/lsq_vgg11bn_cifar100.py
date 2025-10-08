@@ -3,6 +3,7 @@
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
+from bias.lsq_bias import LsqBias
 from hatorch.datasets import DatasetName
 from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
@@ -18,7 +19,7 @@ from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
 from train.callbacks import LogBatchNormCallback
 
-EPOCHS = 30
+EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
@@ -36,8 +37,8 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS)),
-        QuantizeConfig(activation=LsqUniformActivations(3), weight=LsqUniformWeights(3)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(3), weight=LsqUniformWeights(3), bias=LsqBias(32)),
         None,
         fold_batchnorm=True
     )

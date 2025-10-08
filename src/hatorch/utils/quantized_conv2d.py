@@ -221,14 +221,12 @@ class QuantizedConv2d(nn.Conv2d):
                 weight = self.weight
 
             if self._bias_quantizer is not None and self.bias is not None:
-                bias = self._bias_quantizer(self.bias, *self._quant_biases_params.values())
+                bias = self._bias_quantizer(self.bias, self.activation_quantizer_scale * self.weight_quantizer_scale, *self._quant_biases_params.values())
             else:
                 bias = self.bias
 
-            out = F.conv2d(activation, weight, None, self.stride, self.padding, self.dilation, self.groups)
+            out = F.conv2d(activation, weight, bias, self.stride, self.padding, self.dilation, self.groups)
             out *= self.activation_quantizer_scale * self.weight_quantizer_scale
-            if bias is not None:
-                out += bias.view(1, -1, 1, 1)
 
             if self._output_quantizer is not None:
                 out = self._output_quantizer(out, *self._quant_output_params.values())
@@ -251,25 +249,25 @@ class QuantizedConv2d(nn.Conv2d):
 
         # quantize the folded weights and bias
         w_q = self._weight_quantizer(w_fold, *self._quant_weights_params.values()) if self._weight_quantizer else w_fold
-        b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (
+        bias_quantizer_scale = self.activation_quantizer_scale * self.weight_quantizer_scale
+        b_q = self._bias_quantizer(b_fold, bias_quantizer_scale, *self._quant_biases_params.values()) if (
             self._bias_quantizer and b_fold is not None) else b_fold
 
         # unfold weights and bias for surrogate backward, also detached
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
-        b_unfold_q = (b_q - beta_det) * (sigma / self.bn_layer.weight).detach() + running_mean_det
+        b_unfold_q = (b_q * bias_quantizer_scale - beta_det) * (sigma / self.bn_layer.weight).detach() + running_mean_det
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
         # integer forward
-        conv_forward = F.conv2d(activation, w_q, None, self.stride, self.padding, self.dilation, self.groups)
+        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
         conv_forward *= self.activation_quantizer_scale * self.weight_quantizer_scale
-        conv_forward += b_q.view(1, -1, 1, 1)  # add bias if present
 
         # surrogate input to the batch norm layer for backward
         # folding unfolding allows the forward and backward to output the same value
         # it allows to compute batch norm stats on the conv input
         bn_input = F.conv2d(activation, w_unfold_q, None, self.stride, self.padding, self.dilation, self.groups)
         bn_input *= self.activation_quantizer_scale * self.weight_quantizer_scale
-        bn_input += b_unfold_q.view(1, -1, 1, 1)  # add bias if present
+        bn_input += b_unfold_q.view(1, -1, 1, 1)  # add bias as conv does
         # bn_input shape [B, C, H, W]
 
         # compute batch stats on bn_input
