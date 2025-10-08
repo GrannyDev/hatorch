@@ -96,6 +96,8 @@ class QuantizedConv2d(nn.Conv2d):
             else None
         )
 
+        self.register_hooks()
+
     def _initialize_quantizer_params(
         self, quantizer: BaseQuantizer | None, param_name_prefix: str
     ):
@@ -117,6 +119,96 @@ class QuantizedConv2d(nn.Conv2d):
 
         return quant_params_dict
 
+    @property
+    def preceding_weight_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose the preceding layer's weight quantizer scale parameter.
+
+        Returns:
+            Tensor | None: The preceding layer's weight quantizer scale parameter if a preceding
+                         layer exists and has a weight quantizer with a 'scale' parameter,
+                         None otherwise (including when this is the first layer).
+
+        Note:
+            This property provides access to the scale parameter from the preceding quantized layer.
+            For the first layer of the model, this will return None since there's no preceding layer.
+            The scale is typically initialized during the first forward pass of the preceding layer.
+        """
+        if self._is_first_layer or self._preceding_layer is None:
+            return None
+
+        if (self._preceding_layer._weight_quantizer is not None and
+            "scale" in self._preceding_layer._quant_weights_params):
+            return self._preceding_layer._quant_weights_params["scale"]
+        return None
+
+    @property
+    def preceding_activation_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose the preceding layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: The preceding layer's activation quantizer scale parameter if a preceding
+                          layer exists and has an activation quantizer with a 'scale' parameter,
+                          None otherwise (including when this is the first layer).
+
+        Note:
+            This property provides access to the scale parameter from the preceding quantized layer's
+            activation quantizer. For the first layer of the model, this will return None since
+            there's no preceding layer. The scale is typically initialized during the first forward
+            pass of the preceding layer.
+        """
+        if self._is_first_layer or self._preceding_layer is None:
+            return None
+
+        if (self._preceding_layer._activation_quantizer is not None and
+            "scale" in self._preceding_layer._quant_activations_params):
+            return self._preceding_layer._quant_activations_params["scale"]
+        return None
+
+    @property
+    def activation_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose this layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: This layer's activation quantizer scale parameter if an activation
+                          quantizer is configured and has a 'scale' parameter, None otherwise.
+
+        Note:
+            This property provides direct access to the scale parameter used by LSQ-based
+            activation quantizers of the current layer. The scale is typically initialized
+            during the first forward pass and can be modified for testing quantization behavior.
+        """
+        if self._activation_quantizer is not None and "scale" in self._quant_activations_params:
+            return self._quant_activations_params["scale"]
+        return None
+
+    @property
+    def weight_quantizer_scale(self) -> Tensor | None:
+        """
+        Expose this layer's activation quantizer scale parameter.
+
+        Returns:
+            Tensor | None: This layer's activation quantizer scale parameter if an activation
+                          quantizer is configured and has a 'scale' parameter, None otherwise.
+
+        Note:
+            This property provides direct access to the scale parameter used by LSQ-based
+            activation quantizers of the current layer. The scale is typically initialized
+            during the first forward pass and can be modified for testing quantization behavior.
+        """
+        if self._weight_quantizer is not None and "scale" in self._quant_weights_params:
+            return self._quant_weights_params["scale"]
+        return None
+
+
+    def register_hooks(self):
+        if self._activation_quantizer is not None and "scale" in self._quant_activations_params and "g" in self._quant_activations_params:
+            self._quant_activations_params["scale"].register_hook(lambda grad: grad * self._quant_activations_params["g"])
+        if self._weight_quantizer is not None and "scale" in self._quant_weights_params and "g" in self._quant_weights_params:
+            self._quant_weights_params["scale"].register_hook(lambda grad: grad * self._quant_weights_params["g"])
+
     def forward(self, activation: Tensor) -> Tensor:
         if self._activation_quantizer is not None:
             activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
@@ -133,14 +225,17 @@ class QuantizedConv2d(nn.Conv2d):
             else:
                 bias = self.bias
 
-            out = F.conv2d(activation, weight, bias, self.stride, self.padding, self.dilation, self.groups)
+            out = F.conv2d(activation, weight, None, self.stride, self.padding, self.dilation, self.groups)
+            out *= self.activation_quantizer_scale * self.weight_quantizer_scale
+            if bias is not None:
+                out += bias.view(1, -1, 1, 1)
 
             if self._output_quantizer is not None:
                 out = self._output_quantizer(out, *self._quant_output_params.values())
 
             return out
 
-        # --- compute detached BN constants used for algebraic fold/unfold ---
+        # compute detached batch norm constants for folding
         sigma = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)  # shape [C_out]
         gamma_over_sigma = (self.bn_layer.weight / sigma).view(-1, 1, 1, 1)  # [C_out,1,1,1]
 
@@ -149,42 +244,48 @@ class QuantizedConv2d(nn.Conv2d):
         running_mean_det = self.bn_layer.running_mean.detach()
         beta_det = self.bn_layer.bias.detach()
 
-        # --- fold using detached constants (pure algebra w.r.t conv weights) ---
+        # fold batch norm into weights and bias (note: bias is None if BN is present)
         w_fold = self.weight * gamma_over_sigma_det
         b_fold = ((-running_mean_det.view(-1)) * (self.bn_layer.weight / sigma).detach()) + beta_det
         # (make sure shapes are correct; b_fold is [C_out])
 
-        # --- quantize folded (LSQ returns float-quantized w_q with STE grads) ---
+        # quantize the folded weights and bias
         w_q = self._weight_quantizer(w_fold, *self._quant_weights_params.values()) if self._weight_quantizer else w_fold
         b_q = self._bias_quantizer(b_fold, *self._quant_biases_params.values()) if (
             self._bias_quantizer and b_fold is not None) else b_fold
 
+        # unfold weights and bias for surrogate backward, also detached
         w_unfold_q = w_q / gamma_over_sigma_det  # division uses detached constants (no grads into BN params)
-        # invert bias: b = ((b_fold - beta) / (gamma/sigma)) + running_mean
         b_unfold_q = (b_q - beta_det) * (sigma / self.bn_layer.weight).detach() + running_mean_det
         b_unfold_q = b_unfold_q.view(-1)  # conv bias shape
 
-        # 1) forward conv (folded) used as STE forward
-        conv_forward = F.conv2d(activation, w_q, b_q, self.stride, self.padding, self.dilation, self.groups)
+        # integer forward
+        conv_forward = F.conv2d(activation, w_q, None, self.stride, self.padding, self.dilation, self.groups)
+        conv_forward *= self.activation_quantizer_scale * self.weight_quantizer_scale
+        conv_forward += b_q.view(1, -1, 1, 1)  # add bias if present
 
-        # 2) bn_input: the tensor BatchNorm would see for the surrogate (unfolded conv)
-        bn_input = F.conv2d(activation, w_unfold_q, b_unfold_q, self.stride, self.padding, self.dilation, self.groups)
+        # surrogate input to the batch norm layer for backward
+        # folding unfolding allows the forward and backward to output the same value
+        # it allows to compute batch norm stats on the conv input
+        bn_input = F.conv2d(activation, w_unfold_q, None, self.stride, self.padding, self.dilation, self.groups)
+        bn_input *= self.activation_quantizer_scale * self.weight_quantizer_scale
+        bn_input += b_unfold_q.view(1, -1, 1, 1)  # add bias if present
         # bn_input shape [B, C, H, W]
 
-        # 1) compute batch stats ONCE on the chosen tensor (here: bn_input)
+        # compute batch stats on bn_input
         batch_mean = bn_input.mean(dim=(0, 2, 3))  # shape [C]
         batch_var = bn_input.var(dim=(0, 2, 3), unbiased=False)  # shape [C]
         eps = self.bn_layer.eps
         gamma = self.bn_layer.weight.view(1, -1, 1, 1)
         beta = self.bn_layer.bias.view(1, -1, 1, 1)
 
-        # 2) compute bn_out using those batch stats (this is the forward that autograd will differentiate)
+        # compute batch norm output using batch stats
         denom = torch.sqrt(batch_var + eps).view(1, -1, 1, 1)
         mean = batch_mean.view(1, -1, 1, 1)
         x_norm = (bn_input - mean) / denom
         bn_out = x_norm * gamma + beta
 
-        # 3) update running buffers deterministically from the SAME stats (no grad)
+        # update running stats
         if self.training:
             with torch.no_grad():
                 momentum = self.bn_layer.momentum if self.bn_layer.momentum is not None else 0.1
@@ -193,10 +294,9 @@ class QuantizedConv2d(nn.Conv2d):
                 self.bn_layer.running_mean.mul_(1.0 - momentum).add_(momentum * bm)
                 self.bn_layer.running_var.mul_(1.0 - momentum).add_(momentum * bv.clamp(min=1e-6))
 
-        # 6) STE combine: forward value from conv_forward, backward from bn_out
+        # forward value from conv_forward, backward from bn_out
         out = conv_forward.detach() + (bn_out - bn_out.detach())
 
-        # ---- Optional output quantization ----
         if self._output_quantizer is not None:
             out = self._output_quantizer(out, *self._quant_output_params.values())
 
