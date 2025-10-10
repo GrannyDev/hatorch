@@ -23,7 +23,7 @@ EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 2
+LSQ_BITS = 3
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
@@ -38,7 +38,7 @@ def main():
         model,
         None,
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
-        QuantizeConfig(activation=LsqUniformActivations(3), weight=LsqUniformWeights(3), bias=LsqBias(32)),
+        None,
         None,
         fold_batchnorm=True
     )
