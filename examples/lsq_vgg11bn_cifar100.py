@@ -38,8 +38,8 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS, std_multiplier=2.75), weight=LsqUniformWeights(LSQ_BITS, std_multiplier=4.25), bias=LsqBias(32)),
-        QuantizeConfig(activation=LsqUniformActivations(3, std_multiplier=2.75), weight=LsqUniformWeights(3, std_multiplier=4.25), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
         None,
         fold_batchnorm=True,
     )
@@ -80,7 +80,7 @@ def main():
 
     # Calibrate activation quantizers before training
     logger.info("Calibrating activation quantizers...")
-    trainer.calibrate(num_batches=500)  # Use 10 batches for calibration
+    trainer.calibrate(num_batches=100)  # Use 10 batches for calibration
 
     # Execute training
     trainer.train()

@@ -352,7 +352,6 @@ class Trainer:
         """
         from hatorch.utils import QuantizedConv2d, QuantizedLinear
         from hatorch.quantizers.activations.lsq_uniform_activations import LsqUniformActivations
-        from hatorch.quantizers.weights.lsq_uniform_weights import LsqUniformWeights
         
         logger.info(f"Starting calibration with {num_batches} batches...")
         
@@ -372,11 +371,10 @@ class Trainer:
         # End calibration and update scale parameters
         logger.info("Ending calibration and updating scale parameters...")
         calibrated_activations = 0
-        calibrated_weights = 0
         
         for name, module in self.model.model.named_modules():
             if isinstance(module, (QuantizedConv2d, QuantizedLinear)):
-                # Calibrate activation quantizers
+                # Calibrate activation quantizers only
                 if (hasattr(module, '_activation_quantizer_config') and 
                     module._activation_quantizer_config is not None and
                     'layer_id' in module._quant_activations_params):
@@ -396,27 +394,6 @@ class Trainer:
                             
                             logger.info(f"Calibrated {name} activation: scale = {learned_scale.item():.6f}")
                             calibrated_activations += 1
-                
-                # Calibrate weight quantizers
-                if (hasattr(module, '_weight_quantizer_config') and 
-                    module._weight_quantizer_config is not None and
-                    'layer_id' in module._quant_weights_params):
-                    
-                    quant_config = module._weight_quantizer_config
-                    layer_id = module._quant_weights_params['layer_id']
-                    
-                    # Check if it's an LsqUniformWeights with end_calibration method
-                    if isinstance(quant_config, LsqUniformWeights) and hasattr(quant_config, 'end_calibration'):
-                        # Call end_calibration with layer_id to get the learned scale
-                        learned_scale = quant_config.end_calibration(layer_id)
-                        
-                        # Update the scale parameter in the layer
-                        if "scale" in module._quant_weights_params:
-                            with torch.no_grad():
-                                module._quant_weights_params["scale"].copy_(learned_scale)
-                            
-                            logger.info(f"Calibrated {name} weight: scale = {learned_scale.item():.6f}")
-                            calibrated_weights += 1
         
         # Now globally end calibration mode and update all quantizers
         for name, module in self.model.model.named_modules():
@@ -431,19 +408,8 @@ class Trainer:
                         
                         # Update the quantizer function to use LSQ instead of calibrator
                         object.__setattr__(module, '_activation_quantizer', quant_config.quantizer.apply)
-                
-                # Update weight quantizers
-                if hasattr(module, '_weight_quantizer_config') and module._weight_quantizer_config is not None:
-                    quant_config = module._weight_quantizer_config
-                    
-                    if isinstance(quant_config, LsqUniformWeights):
-                        # End calibration mode globally
-                        quant_config.end_all_calibration()
-                        
-                        # Update the quantizer function to use LSQ instead of calibrator
-                        object.__setattr__(module, '_weight_quantizer', quant_config.quantizer.apply)
         
-        logger.info(f"Calibration complete. Updated {calibrated_activations} activation quantizers and {calibrated_weights} weight quantizers.")
+        logger.info(f"Calibration complete. Updated {calibrated_activations} activation quantizers.")
         
         # Set model back to train mode
         self.model.model.train()

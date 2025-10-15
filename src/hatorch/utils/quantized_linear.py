@@ -24,7 +24,6 @@ class QuantizedLinear(nn.Linear):
 
         # Store reference to quantizer config objects for calibration
         self._activation_quantizer_config = quantizers_config.activation
-        self._weight_quantizer_config = quantizers_config.weight
         self._bias_quantizer_config = quantizers_config.bias
         self._output_quantizer_config = quantizers_config.output
 
@@ -49,7 +48,7 @@ class QuantizedLinear(nn.Linear):
             quantizers_config.output, "quant_output"
         )
 
-        # Register calibrator as a submodule if we're in calibration mode
+        # Register activation calibrator as a submodule if we're in calibration mode
         if (quantizers_config.activation is not None and 
             hasattr(quantizers_config.activation, '_is_calibrating') and
             quantizers_config.activation._is_calibrating and
@@ -57,15 +56,6 @@ class QuantizedLinear(nn.Linear):
             layer_id = self._quant_activations_params['layer_id']
             calibrator = quantizers_config.activation.get_calibrator(layer_id)
             self.add_module(f'_activation_calibrator', calibrator)
-        
-        # Register weight calibrator as a submodule if we're in calibration mode
-        if (quantizers_config.weight is not None and 
-            hasattr(quantizers_config.weight, '_is_calibrating') and
-            quantizers_config.weight._is_calibrating and
-            'layer_id' in self._quant_weights_params):
-            layer_id = self._quant_weights_params['layer_id']
-            calibrator = quantizers_config.weight.get_calibrator(layer_id)
-            self.add_module(f'_weight_calibrator', calibrator)
 
         self._weight_quantizer = (
             quantizers_config.weight.quantizer.apply
@@ -91,20 +81,6 @@ class QuantizedLinear(nn.Linear):
                 self._activation_quantizer = quantizers_config.activation.quantizer.apply
         else:
             self._activation_quantizer = None
-        
-        # For weight quantizer during calibration, use the calibrator; otherwise use the quantizer class
-        if quantizers_config.weight is not None:
-            if (hasattr(quantizers_config.weight, '_is_calibrating') and 
-                quantizers_config.weight._is_calibrating and
-                'layer_id' in self._quant_weights_params):
-                # During calibration: use the layer-specific calibrator
-                layer_id = self._quant_weights_params['layer_id']
-                self._weight_quantizer = quantizers_config.weight.get_calibrator(layer_id)
-            else:
-                # After calibration: use the quantizer class
-                self._weight_quantizer = quantizers_config.weight.quantizer.apply
-        else:
-            self._weight_quantizer = None
         
         self._output_quantizer = (
             quantizers_config.output.quantizer.apply

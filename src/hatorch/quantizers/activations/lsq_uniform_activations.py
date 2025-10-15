@@ -8,36 +8,48 @@ from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantize
 from hatorch.quantizers.basequantizer import BaseQuantizer
 
 class LsqUniformActivationCalibrator(nn.Module):
-    def __init__(self, qn: int, qp: int, std_multiplier: float = 3.0):
+    def __init__(self, qn: int, qp: int, percentile: float = 99.99):
         super().__init__()
         self.qn = qn
         self.qp = qp
         self.num_bits = math.floor(math.log2(qp - qn + 1))
-        self.std_multiplier = std_multiplier  # Default 3.0 for ~99.7% coverage
-        # Store statistics from the first batch only
+        
+        # Use PyTorch's HistogramObserver
+        # For symmetric quantization
+        self.observer = tq.observer.HistogramObserver(
+            bins=2048,
+            quant_min=qn,
+            quant_max=qp,
+            qscheme=torch.per_tensor_affine,
+            reduce_range=False
+        )
+        
         self.scale = None
-
+        
     # take the input tensor, ditch other arguments
     def forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
-        with torch.no_grad():
-            # Parameterized formula: mean ± N*std
-            mean = x.mean()
-            std = x.std()
-            max_val = max(abs(mean - self.std_multiplier * std), abs(mean + self.std_multiplier * std))
-            self.scale = max_val / (2 ** (self.num_bits - 1))
+        # Pass through PyTorch's HistogramObserver
+        self.observer(x)
         return x
 
     def calculate_qparams(self):
-        """Return the calculated scale (compatible with observer interface)"""
-        if self.scale is None:
-            # If no batch seen yet, return a default scale
-            return torch.tensor([1.0]), torch.tensor([0])
-        return self.scale, torch.tensor([0])
+        """Return the calculated scale using PyTorch's HistogramObserver"""
+        # Get scale and zero_point from the observer
+        scale, zero_point = self.observer.calculate_qparams()
+        
+        # Convert to the expected format
+        if not isinstance(scale, torch.Tensor):
+            scale = torch.tensor([scale])
+        if not isinstance(zero_point, torch.Tensor):
+            zero_point = torch.tensor([zero_point])
+        
+        self.scale = scale
+        return scale, zero_point
 
 class LsqUniformActivations(BaseQuantizer):
-    def __init__(self, bits: int, std_multiplier: float = 3.0):
+    def __init__(self, bits: int, percentile: float = 99.99):
         self.bits = bits
-        self.std_multiplier = std_multiplier  # Coverage parameter: 2.0→95%, 2.5→98.8%, 3.0→99.7%, 4.0→99.99%
+        self.percentile = percentile  # Note: PyTorch's HistogramObserver uses its own percentile method
         self._calibrators = {}  # Dictionary to store calibrators per layer (keyed by id)
         self._is_calibrating = True
 
@@ -69,7 +81,7 @@ class LsqUniformActivations(BaseQuantizer):
         scale = torch.ones(1)
         
         # Create a NEW calibrator for THIS specific layer
-        calibrator = LsqUniformActivationCalibrator(qn, qp, self.std_multiplier)
+        calibrator = LsqUniformActivationCalibrator(qn, qp, self.percentile)
         self._calibrators[layer_id] = calibrator
         
         return {"scale": scale, "qn": qn, "qp": qp, "g": g, "layer_id": layer_id}
