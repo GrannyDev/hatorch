@@ -36,6 +36,12 @@ class QuantizedConv2d(nn.Conv2d):
         self._preceding_layer = preceding_layer
         # print(f"QuantizedConv2d: first_layer={is_first_layer}, first_quantized_layer={is_first_quantized_layer}, last_layer={is_last_layer}, last_quantized_layer={is_last_quantized_layer}")
 
+        # Store reference to quantizer config objects for calibration
+        self._activation_quantizer_config = quantizers_config.activation
+        self._weight_quantizer_config = quantizers_config.weight
+        self._bias_quantizer_config = quantizers_config.bias
+        self._output_quantizer_config = quantizers_config.output
+
         self.weight = nn.Parameter(conv_layer.weight.clone(), True)
         if self.bias is not None:
             self.bias = nn.Parameter(conv_layer.bias.clone(), True)
@@ -75,6 +81,18 @@ class QuantizedConv2d(nn.Conv2d):
             quantizers_config.output, "quant_output"
         )
 
+        # Store the activation quantizer config reference for calibration
+        self._activation_quantizer_config = quantizers_config.activation
+        
+        # Register calibrator as a submodule if we're in calibration mode
+        if (quantizers_config.activation is not None and 
+            hasattr(quantizers_config.activation, '_is_calibrating') and
+            quantizers_config.activation._is_calibrating and
+            'layer_id' in self._quant_activations_params):
+            layer_id = self._quant_activations_params['layer_id']
+            calibrator = quantizers_config.activation.get_calibrator(layer_id)
+            self.add_module(f'_activation_calibrator', calibrator)
+
         self._weight_quantizer = (
             quantizers_config.weight.quantizer.apply
             if quantizers_config.weight is not None
@@ -85,11 +103,21 @@ class QuantizedConv2d(nn.Conv2d):
             if quantizers_config.bias is not None
             else None
         )
-        self._activation_quantizer = (
-            quantizers_config.activation.quantizer.apply
-            if quantizers_config.activation is not None
-            else None
-        )
+        
+        # For activation quantizer during calibration, use the calibrator; otherwise use the quantizer class
+        if quantizers_config.activation is not None:
+            if (hasattr(quantizers_config.activation, '_is_calibrating') and 
+                quantizers_config.activation._is_calibrating and
+                'layer_id' in self._quant_activations_params):
+                # During calibration: use the layer-specific calibrator
+                layer_id = self._quant_activations_params['layer_id']
+                self._activation_quantizer = quantizers_config.activation.get_calibrator(layer_id)
+            else:
+                # After calibration: use the quantizer class
+                self._activation_quantizer = quantizers_config.activation.quantizer.apply
+        else:
+            self._activation_quantizer = None
+        
         self._output_quantizer = (
             quantizers_config.output.quantizer.apply
             if quantizers_config.output is not None
@@ -211,22 +239,28 @@ class QuantizedConv2d(nn.Conv2d):
 
     def forward(self, activation: Tensor) -> Tensor:
         if self.bn_layer is None:
-            activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
+            scale = 1.0
+
+            if self._activation_quantizer is not None:
+                # Filter out layer_id from params (it's metadata, not a quantizer param)
+                activation_params = {k: v for k, v in self._quant_activations_params.items() if k != 'layer_id'}
+                activation = self._activation_quantizer(activation, *activation_params.values())
+                scale *= self.activation_quantizer_scale
 
             # No batch normalization - quantize weights and bias directly like in QuantizedLinear
             if self._weight_quantizer is not None:
                 weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values())
+                scale *= self.weight_quantizer_scale
             else:
                 weight = self.weight
 
             if self._bias_quantizer is not None and self.bias is not None:
-                bias = self._bias_quantizer(self.bias, self.activation_quantizer_scale * self.weight_quantizer_scale,
-                                            *self._quant_biases_params.values())
+                bias = self._bias_quantizer(self.bias, scale, *self._quant_biases_params.values())
             else:
                 bias = self.bias
 
             out = F.conv2d(activation, weight, bias, self.stride, self.padding, self.dilation, self.groups)
-            out *= self.activation_quantizer_scale * self.weight_quantizer_scale
+            out *= scale
 
             if self._output_quantizer is not None:
                 out = self._output_quantizer(out, *self._quant_output_params.values())
@@ -238,7 +272,9 @@ class QuantizedConv2d(nn.Conv2d):
             # dequantize input activation using preceding layer's quantizer scale
             m_scale = self.preceding_activation_quantizer_scale * self.preceding_weight_quantizer_scale
         if self._activation_quantizer is not None:
-            activation = self._activation_quantizer(activation * m_scale, *self._quant_activations_params.values())
+            # Filter out layer_id from params (it's metadata, not a quantizer param)
+            activation_params = {k: v for k, v in self._quant_activations_params.items() if k != 'layer_id'}
+            activation = self._activation_quantizer(activation * m_scale, *activation_params.values())
 
         # compute detached batch norm constants for folding
         sigma = torch.sqrt(self.bn_layer.running_var + self.bn_layer.eps)  # shape [C_out]

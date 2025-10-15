@@ -13,3 +13,4 @@ class QuantizeConfig:
         self.bias = bias
         self.activation = activation
         self.output = output
+

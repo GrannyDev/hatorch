@@ -22,6 +22,12 @@ class QuantizedLinear(nn.Linear):
         self._is_last_quantized_layer = is_last_quantized_layer
          #print(f"QuantizedLinear: first_layer={is_first_layer}, first_quantized_layer={is_first_quantized_layer}, last_layer={is_last_layer}, last_quantized_layer={is_last_quantized_layer}")
 
+        # Store reference to quantizer config objects for calibration
+        self._activation_quantizer_config = quantizers_config.activation
+        self._weight_quantizer_config = quantizers_config.weight
+        self._bias_quantizer_config = quantizers_config.bias
+        self._output_quantizer_config = quantizers_config.output
+
         self.weight = nn.Parameter(
             linear_layer.weight.clone(), True
         )  # Weights are learnable
@@ -103,7 +109,9 @@ class QuantizedLinear(nn.Linear):
             bias = self.bias
 
         if self._activation_quantizer is not None:
-            activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
+            # Filter out layer_id from params (it's metadata, not a quantizer param)
+            activation_params = {k: v for k, v in self._quant_activations_params.items() if k != 'layer_id'}
+            activation = self._activation_quantizer(activation, *activation_params.values())
 
         out = F.linear(activation, weight, bias)
 

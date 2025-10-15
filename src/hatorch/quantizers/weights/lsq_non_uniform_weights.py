@@ -16,8 +16,8 @@ class LsqNonUniformWeights(BaseQuantizer):
         qn = torch.min(self.targets).item()
         qp = torch.max(self.targets).item()
         g = 1.0 / math.sqrt(weights.numel() * qp)
-        scale = torch.ones(1)
-        return {"scale": scale, "targets": self.targets, "qn": qn, "qp": qp, "g": g, "is_init": torch.Tensor([False])}
+        scale = torch.tensor(max(abs(weights.mean() - 3 * weights.std()), abs(weights.mean() + 3 * weights.std())) / (2 ** ((math.floor(math.log2(qp - qn + 1))) - 1)))
+        return {"scale": scale, "targets": self.targets, "qn": qn, "qp": qp, "g": g}
 
     def learnable_params(self) -> dict:
-        return {"scale": True, "targets": False, "qn": False, "qp": False, "g": False, "is_init": False}
+        return {"scale": True, "targets": False, "qn": False, "qp": False, "g": False}

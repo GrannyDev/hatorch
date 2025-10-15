@@ -50,14 +50,18 @@ for i in range(4100):
     # INT4 quantization
     w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, Qn, Qp, g, is_init)
     wqs_int4.append(w_q_int4.data.item())
-    w_q_int4.backward(retain_graph=True)
+    # Dequantize by multiplying by scale to get correct gradient
+    w_dequant_int4 = w_q_int4 * alpha_int4
+    w_dequant_int4.backward(retain_graph=True)
     alpha_grads_int4.append(alpha_int4.grad.item())
 
     # RSCM quantization (run separately to prevent in-place gradient overwrite)
     weight_rscm = Variable(torch.Tensor([value]), requires_grad=True)
-    w_q_rscm = LsqNonUniformQuantizer.apply(weight_rscm, alpha_rscm, targets, Qn_rscm, Qp_rscm, g)
+    w_q_rscm = LsqNonUniformQuantizer.apply(weight_rscm, alpha_rscm, targets, Qn_rscm, Qp_rscm, g, is_init)
     wqs_rscm.append(w_q_rscm.data.item())
-    w_q_rscm.backward(retain_graph=True)
+    # Dequantize by multiplying by scale to get correct gradient
+    w_dequant_rscm = w_q_rscm * alpha_rscm
+    w_dequant_rscm.backward(retain_graph=True)
     alpha_grads_rscm.append(alpha_rscm.grad.item())
 
 # Plot vhat comparison

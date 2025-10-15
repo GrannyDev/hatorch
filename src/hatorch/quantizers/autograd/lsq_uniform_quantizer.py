@@ -8,20 +8,13 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: int, is_init: Tensor) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: int) -> Tensor:
         r"""
         The formula used is:
 
             q(x) = scale * round(clip(x/s, min, max))
 
         """
-        # Initialize the scale
-        if not is_init:
-            with torch.no_grad():
-                scale.data.copy_(max(abs(x.mean() - 3 * x.std()), abs(x.mean() + 3 * x.std())) /
-                                 (2 ** ((math.floor(math.log2(qp - qn + 1))) - 1)))
-                is_init.fill_(True)
-
         # compute scaled representation, clamp & round
         scaled = x / scale  # scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
@@ -64,5 +57,5 @@ class LsqUniformQuantizer(torch.autograd.Function):
             grad_scale = grad_scale.view_as(scale)
 
         # other grads (qn, qp, g, is_init) are None (not learned)
-        return grad_x, grad_scale, None, None, None, None
+        return grad_x, grad_scale, None, None, None
 

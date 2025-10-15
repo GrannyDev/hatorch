@@ -16,7 +16,8 @@ class LsqBias(BaseQuantizer):
         qn = -(2 ** (self.bits - 1))
         qp = 2 ** (self.bits - 1) - 1
         g = 1.0 / math.sqrt(weights.numel() * qp) # not used
-        return {"qn": qn, "qp": qp, "g": g, "is_init": torch.Tensor([True])}
+        # Note: scale is not included here, it's passed explicitly as bias_quantizer_scale
+        return {"qn": qn, "qp": qp, "g": g}
 
     def learnable_params(self) -> dict:
-        return {"qn": False, "qp": False, "g": False, "is_init": False}
+        return {"qn": False, "qp": False, "g": False}

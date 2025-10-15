@@ -17,7 +17,7 @@ class LsqUniformWeights(BaseQuantizer):
         qp = 2 ** (self.bits - 1) - 1
         g = 1.0 / math.sqrt(weights.numel() * qp)
         scale = torch.ones(1)
-        return {"scale": scale, "qn": qn, "qp": qp, "g": g, "is_init": torch.Tensor([False])}
+        return {"scale": scale, "qn": qn, "qp": qp, "g": g}
 
     def learnable_params(self) -> dict:
-        return {"scale": True, "qn": False, "qp": False, "g": False, "is_init": False}
+        return {"scale": True, "qn": False, "qp": False, "g": False}

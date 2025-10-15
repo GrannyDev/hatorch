@@ -342,6 +342,77 @@ class Trainer:
         )
         return avg_vloss, top1_accuracy, top5_accuracy
 
+    def calibrate(self, num_batches: int = 10):
+        """
+        Calibrate activation quantizers by running a few batches through the model.
+        This is used to initialize the scale parameters of LSQ activation quantizers.
+        
+        Args:
+            num_batches: Number of batches to use for calibration (default: 10)
+        """
+        from hatorch.utils import QuantizedConv2d, QuantizedLinear
+        from hatorch.quantizers.activations.lsq_uniform_activations import LsqUniformActivations
+        
+        logger.info(f"Starting calibration with {num_batches} batches...")
+        
+        self.model.model.eval()
+        
+        with torch.inference_mode():
+            for i, (input, target) in enumerate(self.train_loader):
+                if i >= num_batches:
+                    break
+                    
+                input = input.to(self.device)
+                _ = self.model.model(input)
+                
+                if (i + 1) % max(1, num_batches // 5) == 0:
+                    logger.info(f"Calibration progress: {i + 1}/{num_batches} batches")
+        
+        # End calibration and update scale parameters
+        logger.info("Ending calibration and updating scale parameters...")
+        calibrated_count = 0
+        
+        for name, module in self.model.model.named_modules():
+            if isinstance(module, (QuantizedConv2d, QuantizedLinear)):
+                # Check if this layer has an activation quantizer config with layer_id
+                if (hasattr(module, '_activation_quantizer_config') and 
+                    module._activation_quantizer_config is not None and
+                    'layer_id' in module._quant_activations_params):
+                    
+                    quant_config = module._activation_quantizer_config
+                    layer_id = module._quant_activations_params['layer_id']
+                    
+                    # Check if it's an LsqUniformActivations with end_calibration method
+                    if isinstance(quant_config, LsqUniformActivations) and hasattr(quant_config, 'end_calibration'):
+                        # Call end_calibration with layer_id to get the learned scale
+                        learned_scale = quant_config.end_calibration(layer_id)
+                        
+                        # Update the scale parameter in the layer
+                        if "scale" in module._quant_activations_params:
+                            with torch.no_grad():
+                                module._quant_activations_params["scale"].copy_(learned_scale)
+                            
+                            logger.info(f"Calibrated {name}: scale = {learned_scale.item():.6f}")
+                            calibrated_count += 1
+        
+        # Now globally end calibration mode and update all activation quantizers
+        for name, module in self.model.model.named_modules():
+            if isinstance(module, (QuantizedConv2d, QuantizedLinear)):
+                if hasattr(module, '_activation_quantizer_config') and module._activation_quantizer_config is not None:
+                    quant_config = module._activation_quantizer_config
+                    
+                    if isinstance(quant_config, LsqUniformActivations):
+                        # End calibration mode globally
+                        quant_config.end_all_calibration()
+                        
+                        # Update the quantizer function to use LSQ instead of calibrator
+                        object.__setattr__(module, '_activation_quantizer', quant_config.quantizer.apply)
+        
+        logger.info(f"Calibration complete. Updated {calibrated_count} activation quantizers.")
+        
+        # Set model back to train mode
+        self.model.model.train()
+
     def _save_checkpoint(self, step):
         ckpt_name = f"checkpoint-{step}.pt"
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)

@@ -8,7 +8,7 @@ from torch import Tensor
 class LsqNonUniformQuantizer(torch.autograd.Function):
     @staticmethod
     def forward(
-        ctx: any, x: Tensor, scale: Tensor, targets: Tensor, qn: int, qp: int, g: float, is_init: Tensor
+        ctx: any, x: Tensor, scale: Tensor, targets: Tensor, qn: int, qp: int, g: float
     ) -> Tensor:
         r"""
         The formula used is:
@@ -16,11 +16,6 @@ class LsqNonUniformQuantizer(torch.autograd.Function):
             q(x) = scale * round(clip(x/s, min, max))
 
         """
-        # Initialize the scale
-        if not is_init:
-            scale.data.copy_(max(abs(x.mean() - 3 * x.std()), abs(x.mean() + 3 * x.std())) /
-                             (2 ** (math.floor(math.log2(qp - qn - 1)))))
-            is_init.fill_(True)
 
         scaled = x / scale  # scale
         # Expand the coefficients and weights to match the shape of the weights for broadcasting
@@ -61,5 +56,5 @@ class LsqNonUniformQuantizer(torch.autograd.Function):
             # grad_scale is sum( grad_output * g * contrib )
             grad_scale = (grad_output * contrib).sum()
             grad_scale = grad_scale.view_as(scale)
-        return grad_input, grad_scale, None, None, None, None, None
+        return grad_input, grad_scale, None, None, None, None
 

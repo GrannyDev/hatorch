@@ -3,7 +3,7 @@
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
-from bias.lsq_bias import LsqBias
+from hatorch.quantizers.bias.lsq_bias import LsqBias
 from hatorch.datasets import DatasetName
 from hatorch.quantizers import LsqUniformActivations
 from hatorch.datasets import CIFAR100
@@ -17,13 +17,14 @@ from hatorch.train import (
 )
 from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
-from train.callbacks import LogBatchNormCallback
+from hatorch.train.callbacks import LogBatchNormCallback
+from hatorch.utils import logger
 
 EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 5
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
@@ -40,7 +41,7 @@ def main():
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
         None,
         None,
-        fold_batchnorm=True
+        fold_batchnorm=False
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
@@ -76,6 +77,10 @@ def main():
         lr_scheduler=scheduler,
         args=args,
     )
+
+    # Calibrate activation quantizers before training
+    logger.info("Calibrating activation quantizers...")
+    trainer.calibrate(num_batches=1000)  # Use 10 batches for calibration
 
     # Execute training
     trainer.train()
