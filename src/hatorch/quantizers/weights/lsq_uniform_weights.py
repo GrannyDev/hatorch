@@ -16,18 +16,14 @@ class LsqUniformWeightCalibrator(nn.Module):
         self.std_multiplier = std_multiplier  # Default 3.0 for ~99.7% coverage
         # Store statistics from the first batch only
         self.scale = None
-        self.first_batch_seen = False
-    
+
     def forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
-        # Only use the first batch for calibration
-        if not self.first_batch_seen:
-            with torch.no_grad():
-                # Parameterized formula: mean ± N*std
-                mean = x.mean()
-                std = x.std()
-                max_val = max(abs(mean - self.std_multiplier * std), abs(mean + self.std_multiplier * std))
-                self.scale = max_val / (2 ** (self.num_bits - 1))
-                self.first_batch_seen = True
+        with torch.no_grad():
+            # Parameterized formula: mean ± N*std
+            mean = x.mean()
+            std = x.std()
+            max_val = max(abs(mean - self.std_multiplier * std), abs(mean + self.std_multiplier * std))
+            self.scale = max_val / (2 ** (self.num_bits - 1))
         return x
     
     def calculate_qparams(self):
@@ -65,7 +61,7 @@ class LsqUniformWeights(BaseQuantizer):
         qn = -(2 ** (self.bits - 1))
         qp = 2 ** (self.bits - 1) - 1
         g = 1.0 / math.sqrt(weights.numel() * qp)
-        scale = torch.ones(1, device=weights.device, dtype=weights.dtype)
+        scale = torch.ones(1)
         
         # Create a NEW calibrator for THIS specific layer
         calibrator = LsqUniformWeightCalibrator(qn, qp, self.std_multiplier)

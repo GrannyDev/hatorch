@@ -16,21 +16,17 @@ class LsqUniformActivationCalibrator(nn.Module):
         self.std_multiplier = std_multiplier  # Default 3.0 for ~99.7% coverage
         # Store statistics from the first batch only
         self.scale = None
-        self.first_batch_seen = False
-    
+
     # take the input tensor, ditch other arguments
     def forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
-        # Only use the first batch for calibration (like your old method)
-        if not self.first_batch_seen:
-            with torch.no_grad():
-                # Parameterized formula: mean ± N*std
-                mean = x.mean()
-                std = x.std()
-                max_val = max(abs(mean - self.std_multiplier * std), abs(mean + self.std_multiplier * std))
-                self.scale = max_val / (2 ** (self.num_bits - 1))
-                self.first_batch_seen = True
+        with torch.no_grad():
+            # Parameterized formula: mean ± N*std
+            mean = x.mean()
+            std = x.std()
+            max_val = max(abs(mean - self.std_multiplier * std), abs(mean + self.std_multiplier * std))
+            self.scale = max_val / (2 ** (self.num_bits - 1))
         return x
-    
+
     def calculate_qparams(self):
         """Return the calculated scale (compatible with observer interface)"""
         if self.scale is None:
