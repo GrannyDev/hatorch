@@ -38,10 +38,10 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS, std_multiplier=2.5), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
-        QuantizeConfig(activation=LsqUniformActivations(4, std_multiplier=2.5), weight=LsqUniformWeights(4), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS, std_multiplier=2.75), weight=LsqUniformWeights(LSQ_BITS, std_multiplier=4.25), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS, std_multiplier=2.75), weight=LsqUniformWeights(LSQ_BITS, std_multiplier=4.25), bias=LsqBias(32)),
         None,
-        fold_batchnorm=True
+        fold_batchnorm=True,
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")

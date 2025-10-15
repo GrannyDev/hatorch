@@ -49,6 +49,24 @@ class QuantizedLinear(nn.Linear):
             quantizers_config.output, "quant_output"
         )
 
+        # Register calibrator as a submodule if we're in calibration mode
+        if (quantizers_config.activation is not None and 
+            hasattr(quantizers_config.activation, '_is_calibrating') and
+            quantizers_config.activation._is_calibrating and
+            'layer_id' in self._quant_activations_params):
+            layer_id = self._quant_activations_params['layer_id']
+            calibrator = quantizers_config.activation.get_calibrator(layer_id)
+            self.add_module(f'_activation_calibrator', calibrator)
+        
+        # Register weight calibrator as a submodule if we're in calibration mode
+        if (quantizers_config.weight is not None and 
+            hasattr(quantizers_config.weight, '_is_calibrating') and
+            quantizers_config.weight._is_calibrating and
+            'layer_id' in self._quant_weights_params):
+            layer_id = self._quant_weights_params['layer_id']
+            calibrator = quantizers_config.weight.get_calibrator(layer_id)
+            self.add_module(f'_weight_calibrator', calibrator)
+
         self._weight_quantizer = (
             quantizers_config.weight.quantizer.apply
             if quantizers_config.weight is not None
@@ -59,11 +77,35 @@ class QuantizedLinear(nn.Linear):
             if quantizers_config.bias is not None
             else None
         )
-        self._activation_quantizer = (
-            quantizers_config.activation.quantizer.apply
-            if quantizers_config.activation is not None
-            else None
-        )
+        
+        # For activation quantizer during calibration, use the calibrator; otherwise use the quantizer class
+        if quantizers_config.activation is not None:
+            if (hasattr(quantizers_config.activation, '_is_calibrating') and 
+                quantizers_config.activation._is_calibrating and
+                'layer_id' in self._quant_activations_params):
+                # During calibration: use the layer-specific calibrator
+                layer_id = self._quant_activations_params['layer_id']
+                self._activation_quantizer = quantizers_config.activation.get_calibrator(layer_id)
+            else:
+                # After calibration: use the quantizer class
+                self._activation_quantizer = quantizers_config.activation.quantizer.apply
+        else:
+            self._activation_quantizer = None
+        
+        # For weight quantizer during calibration, use the calibrator; otherwise use the quantizer class
+        if quantizers_config.weight is not None:
+            if (hasattr(quantizers_config.weight, '_is_calibrating') and 
+                quantizers_config.weight._is_calibrating and
+                'layer_id' in self._quant_weights_params):
+                # During calibration: use the layer-specific calibrator
+                layer_id = self._quant_weights_params['layer_id']
+                self._weight_quantizer = quantizers_config.weight.get_calibrator(layer_id)
+            else:
+                # After calibration: use the quantizer class
+                self._weight_quantizer = quantizers_config.weight.quantizer.apply
+        else:
+            self._weight_quantizer = None
+        
         self._output_quantizer = (
             quantizers_config.output.quantizer.apply
             if quantizers_config.output is not None
@@ -92,7 +134,9 @@ class QuantizedLinear(nn.Linear):
         return quant_params_dict
 
     def _quantized_weight(self) -> Tensor:
-        return self._weight_quantizer(self.weight, *self._quant_weights_params.values())
+        # Filter out layer_id from params (it's metadata, not a quantizer param)
+        weight_params = {k: v for k, v in self._quant_weights_params.items() if k != 'layer_id'}
+        return self._weight_quantizer(self.weight, *weight_params.values())
 
     def _quantized_bias(self) -> Tensor:
         return self._bias_quantizer(self.bias, *self._quant_biases_params.values())
