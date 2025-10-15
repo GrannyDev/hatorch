@@ -24,7 +24,7 @@ EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 5
+LSQ_BITS = 2
 
 # List of callbacks to be used during training
 # LogParametersHistogramCallback: on each log event, record histograms of model parameters
@@ -38,10 +38,10 @@ def main():
     quantizer = ModelQuantizer(
         model,
         None,
-        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS, std_multiplier=2.5), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(4, std_multiplier=2.5), weight=LsqUniformWeights(4), bias=LsqBias(32)),
         None,
-        None,
-        fold_batchnorm=False
+        fold_batchnorm=True
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
@@ -80,7 +80,7 @@ def main():
 
     # Calibrate activation quantizers before training
     logger.info("Calibrating activation quantizers...")
-    trainer.calibrate(num_batches=1000)  # Use 10 batches for calibration
+    trainer.calibrate(num_batches=500)  # Use 10 batches for calibration
 
     # Execute training
     trainer.train()

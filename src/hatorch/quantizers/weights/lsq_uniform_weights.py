@@ -16,7 +16,8 @@ class LsqUniformWeights(BaseQuantizer):
         qn = -(2 ** (self.bits - 1))
         qp = 2 ** (self.bits - 1) - 1
         g = 1.0 / math.sqrt(weights.numel() * qp)
-        scale = torch.ones(1)
+        scale = torch.tensor(max(abs(weights.mean() - 3 * weights.std()), abs(weights.mean() + 3 * weights.std())) / (
+                2 ** ((math.floor(math.log2(qp - qn + 1))) - 1)), device=weights.device, dtype=weights.dtype)
         return {"scale": scale, "qn": qn, "qp": qp, "g": g}
 
     def learnable_params(self) -> dict:
