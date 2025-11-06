@@ -6,11 +6,13 @@ from .quantize_config import QuantizeConfig
 
 
 class QuantizedLinear(nn.Linear):
-    def __init__(self, linear_layer, quantizers_config: QuantizeConfig, 
-                 is_first_layer: bool = False, 
-                 is_first_quantized_layer: bool = False,
-                 is_last_layer: bool = False, 
-                 is_last_quantized_layer: bool = False):
+    def __init__(
+        self, linear_layer, quantizers_config: QuantizeConfig,
+         is_first_layer: bool = False,
+         is_first_quantized_layer: bool = False,
+         is_last_layer: bool = False,
+         is_last_quantized_layer: bool = False
+    ):
         super(QuantizedLinear, self).__init__(
             linear_layer.in_features,
             linear_layer.out_features,
@@ -20,15 +22,12 @@ class QuantizedLinear(nn.Linear):
         self._is_first_quantized_layer = is_first_quantized_layer
         self._is_last_layer = is_last_layer
         self._is_last_quantized_layer = is_last_quantized_layer
-         #print(f"QuantizedLinear: first_layer={is_first_layer}, first_quantized_layer={is_first_quantized_layer}, last_layer={is_last_layer}, last_quantized_layer={is_last_quantized_layer}")
 
         self.weight = nn.Parameter(
             linear_layer.weight.clone(), True
         )  # Weights are learnable
-        if self.bias is not None:
-            self.bias = nn.Parameter(
-                linear_layer.bias.clone(), True
-            )  # Bias is learnable
+        if linear_layer.bias is not None:
+            self.bias = nn.Parameter(linear_layer.bias.clone(), True)
 
         self._quant_weights_params = self._initialize_quantizer_params(
             quantizers_config.weight, "quant_weight"
@@ -85,29 +84,37 @@ class QuantizedLinear(nn.Linear):
 
         return quant_params_dict
 
-    def _quantized_weight(self) -> Tensor:
-        return self._weight_quantizer(self.weight, *self._quant_weights_params.values())
+    @property
+    def activation_quantizer_scale(self) -> Tensor | None:
+        """Expose this layer's activation quantizer scale parameter."""
+        return self._quant_activations_params.get("scale")
 
-    def _quantized_bias(self) -> Tensor:
-        return self._bias_quantizer(self.bias, *self._quant_biases_params.values())
+    @property
+    def weight_quantizer_scale(self) -> Tensor | None:
+        """Expose this layer's weight quantizer scale parameter."""
+        return self._quant_weights_params.get("scale")
 
     def forward(self, activation: Tensor) -> Tensor:
-        if self._weight_quantizer is not None:
-            weight = self._quantized_weight()
-        else:
-            weight = self.weight
-
-        if self._bias_quantizer is not None and self._bias_quantizer is not None:
-            bias = self._quantized_bias()
-        else:
-            bias = self.bias
-
         if self._activation_quantizer is not None:
             activation = self._activation_quantizer(activation, *self._quant_activations_params.values())
 
+        if self._weight_quantizer:
+            weight = self._weight_quantizer(self.weight, *self._quant_weights_params.values()) if self._weight_quantizer else self.weight
+        else:
+            weight = self.weight
+
+        if self._bias_quantizer and self.bias is not None:
+            bias_scale = 1.0
+            if self.activation_quantizer_scale is not None:
+                bias_scale *= self.activation_quantizer_scale
+            if self.weight_quantizer_scale is not None:
+                bias_scale *= self.weight_quantizer_scale
+            bias = self._bias_quantizer(self.bias, bias_scale, *self._quant_biases_params.values())
+        else:
+            bias = self.bias
+
         out = F.linear(activation, weight, bias)
 
-        if self._output_quantizer is not None:
-            return self._output_quantizer(out, *self._quant_output_params.values())
-        else:
-            return out
+        if self._output_quantizer:
+            out = self._output_quantizer(out, *self._quant_output_params.values())
+        return out

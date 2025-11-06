@@ -28,8 +28,8 @@ class LsqUniformQuantizer(torch.autograd.Function):
 
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
-        ctx.other = (qn, qp)
-        return rounded
+        ctx.other = (qn, qp, g)
+        return rounded * scale
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -42,25 +42,26 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
         scaled, scale = ctx.saved_tensors
-        qn, qp = ctx.other
+        qn, qp, g = ctx.other
 
         grad_x = grad_scale = None
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original
-            grad_x = grad_output * mask_x / scale
-
+            grad_x = grad_output * mask_x
         if ctx.needs_input_grad[1]:
             # compute interior delta
-            delta = - scaled / scale  # interior contribution
+            delta = - scaled + scaled.round()  # interior contribution
             # create contribution tensor and fill per region
             contrib = delta.clone()  # start with interior values
-            mask = (scaled <= qn) | (scaled >= qp)
+            mask = scaled < qn
             if mask.any():
-                contrib[mask] = 0
-
+                contrib[mask] = qn
+            mask = scaled > qp
+            if mask.any():
+                contrib[mask] = qp
             # grad_scale is sum( grad_output * g * contrib )
-            grad_scale = (grad_output * contrib).sum()
+            grad_scale = (grad_output * g * contrib).sum()
             grad_scale = grad_scale.view_as(scale)
 
         # other grads (qn, qp, g, is_init) are None (not learned)

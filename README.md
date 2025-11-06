@@ -36,23 +36,11 @@ This project uses nix flake:
 See `examples/`
 
 ## Todo list
-- [x] Add activations quantization
-- [x] Minimum working example
-- [x] Debugging
-- [ ] Full inference in integer (work in progress)
-- [ ] Fix the BN issues
-- [ ] Dataviz LSQ with Tensorboard
-- [ ] Replace GEMM with an integer CUDA kernel
-- [ ] See what can be done with poolings
-- [ ] Output QONNX
-- [ ] investigate softmax in resnet models
-- [X] Merge datasets into model, dataset selection from the model (CIFAR10, CIFAR100, MNIST, etc.)
-- [X] Be able to pass dataset transforms to the model
-- [X] Generate UML diagram from the code
-- [X] Make everything as private as possible (naming convention)
-- [X] In quantizers Qw vs qweight()
-- [ ] More recents backwards pass for quantization functions
-- [ ] Try to have a scaling of one or power of two by modifying the loss (ask Cedric)
-- [ ] Regarder gradient des poids et des arrondis avec tensorboard + mail cédric (voir thèse aussi)
-- [ ] Viser ICLR deadline fin septembre (papier outil ou formats de nombre non uniformes ou LNS)
-- [ ] Readme how to install, how to use and how it works
+- [ ] Add calibration methods
+- [ ] Add per-channel quantization
+- [ ] Add LSQ+ quantization (zero-point option)
+- [ ] Add nuLSQ quantization
+- [ ] Add LSQ on top of nuLSQ
+- [ ] Tabulate all candidates RSCM
+- [ ] Rounding to nearest RSCM
+- [ ] Loss function with cost penalty

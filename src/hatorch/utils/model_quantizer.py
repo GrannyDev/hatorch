@@ -18,14 +18,12 @@ class ModelQuantizer:
         conv_quantizers: QuantizeConfig | None = None,
         first_layer_quantizers: QuantizeConfig | None = None,
         last_layer_quantizers: QuantizeConfig | None = None,
-        fold_batchnorm: bool = False
     ):
         self._model = model
         self._linear_quantizers = linear_quantizers
         self._conv_quantizers = conv_quantizers
         self._first_layer_quantizers = first_layer_quantizers
         self._last_layer_quantizers = last_layer_quantizers
-        self._fold_batchnorm = fold_batchnorm
 
     def quantize_model(self):
         """Quantize the model by replacing Linear and Conv2d layers with their quantized versions."""
@@ -93,8 +91,7 @@ class ModelQuantizer:
             # Now we know this layer will be quantized
             is_first_quantized_layer = len(quantized_layers) == 0
             is_last_quantized_layer = self._will_be_last_quantized_layer(child_path, quantizable_layers)
-            preceding_layer = quantized_layers[-1] if quantized_layers else None
-            
+
             # Create quantized layer
             if layer_type == 'linear':
                 quantized_layer = QuantizedLinear(
@@ -108,11 +105,6 @@ class ModelQuantizer:
                 logger.info(f"Quantized Linear layer '{child_path}' (first_layer={is_first_layer_in_network}, first_quantized={is_first_quantized_layer}, last_layer={is_last_layer_in_network}, last_quantized={is_last_quantized_layer})")
                 
             elif layer_type == 'conv':
-                # Find following BatchNorm layer if exists and folding is enabled
-                bn_layer, bn_name = None, None
-                if self._fold_batchnorm:
-                    bn_layer, bn_name = self._find_following_batchnorm(module_children, i)
-                
                 quantized_layer = QuantizedConv2d(
                     child,
                     quantizer_config,
@@ -120,28 +112,21 @@ class ModelQuantizer:
                     is_first_quantized_layer=is_first_quantized_layer,
                     is_last_layer=is_last_layer_in_network, 
                     is_last_quantized_layer=is_last_quantized_layer,
-                    preceding_layer=preceding_layer,
-                    bn_layer=bn_layer
                 )
-                
-                # Replace BatchNorm with Identity if found and folding is enabled
-                if self._fold_batchnorm and bn_layer is not None:
-                    module._modules[bn_name] = nn.Identity()
-                    logger.info(f"Fused BatchNorm '{bn_name}' into Conv2d '{child_path}'")
-                
-                fold_info = f" (BatchNorm folding: {'enabled' if self._fold_batchnorm else 'disabled'})"
-                logger.info(f"Quantized Conv2d layer '{child_path}' (first_layer={is_first_layer_in_network}, first_quantized={is_first_quantized_layer}, last_layer={is_last_layer_in_network}, last_quantized={is_last_quantized_layer}){fold_info}")
+                logger.info(f"Quantized Conv2d layer '{child_path}' (first_layer={is_first_layer_in_network}, first_quantized={is_first_quantized_layer}, last_layer={is_last_layer_in_network}, last_quantized={is_last_quantized_layer})")
             
             # Replace the original layer
             module._modules[name] = quantized_layer
             quantized_layers.append(quantized_layer)
 
-    def _is_first_layer_in_network(self, layer_path: str, quantizable_layers: list) -> bool:
+    @staticmethod
+    def _is_first_layer_in_network(layer_path: str, quantizable_layers: list) -> bool:
         """Check if this is the first Conv2d/Linear layer in the entire network."""
         current_idx = next(i for i, (path, _, _) in enumerate(quantizable_layers) if path == layer_path)
         return current_idx == 0
         
-    def _is_last_layer_in_network(self, layer_path: str, quantizable_layers: list) -> bool:
+    @staticmethod
+    def _is_last_layer_in_network(layer_path: str, quantizable_layers: list) -> bool:
         """Check if this is the last Conv2d/Linear layer in the entire network."""
         current_idx = next(i for i, (path, _, _) in enumerate(quantizable_layers) if path == layer_path)
         return current_idx == len(quantizable_layers) - 1
@@ -187,7 +172,8 @@ class ModelQuantizer:
         # No applicable quantizer found
         return None
 
-    def _find_following_batchnorm(self, module_children: list, conv_idx: int) -> tuple:
+    @staticmethod
+    def _find_following_batchnorm(module_children: list, conv_idx: int) -> tuple:
         """Find BatchNorm2d layer immediately following a Conv2d layer."""
         if conv_idx + 1 < len(module_children):
             next_name, next_child = module_children[conv_idx + 1]

@@ -31,9 +31,9 @@ class LsqNonUniformQuantizer(torch.autograd.Function):
         differences = torch.abs(extended_weights - extended_targets)
         rounded = targets[torch.argmin(differences, dim=-1)]
 
-        ctx.save_for_backward(scaled, scale)
+        ctx.save_for_backward(scaled, scale, rounded)
         ctx.other = (targets, qn, qp, g)
-        return rounded
+        return rounded * scale
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -46,20 +46,24 @@ class LsqNonUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
         grad_input = grad_scale = None
-        scaled, scale = ctx.saved_tensors
+        scaled, scale, rounded = ctx.saved_tensors
         targets, qn, qp, g = ctx.other
         if ctx.needs_input_grad[0]:  # input
             mask = (scaled > qn) & (scaled < qp)
-            grad_input = grad_output * mask / scale  # STE
+            grad_input = grad_output * mask  # STE
         if ctx.needs_input_grad[1]:  # scale
-            delta = - scaled / scale  # interior contribution
+            delta = - scaled + rounded  # interior contribution
             # create contribution tensor and fill per region
             contrib = delta.clone()  # start with interior values
-            mask = (scaled <= qn) | (scaled >= qp)
+            mask = scaled < qn
             if mask.any():
-                contrib[mask] = 0
+                contrib[mask] = qn
+            mask = scaled > qp
+            if mask.any():
+                contrib[mask] = qp
             # grad_scale is sum( grad_output * g * contrib )
-            grad_scale = (grad_output * contrib).sum()
+            grad_scale = (grad_output * g * contrib).sum()
             grad_scale = grad_scale.view_as(scale)
+
         return grad_input, grad_scale, None, None, None, None, None
 

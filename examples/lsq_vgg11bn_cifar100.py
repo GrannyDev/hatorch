@@ -19,7 +19,7 @@ from hatorch.train.callbacks import LogParametersHistogramCallback
 from hatorch.train.callbacks import LogLSQScaleCallback
 from train.callbacks import LogBatchNormCallback
 
-EPOCHS = 10
+EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
@@ -36,11 +36,10 @@ def main():
     # Quantize weights and activations to INT4 and INT8 depending on layer
     quantizer = ModelQuantizer(
         model,
-        None,
         QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
-        None,
-        None,
-        fold_batchnorm=True
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
+        QuantizeConfig(activation=LsqUniformActivations(LSQ_BITS), weight=LsqUniformWeights(LSQ_BITS), bias=LsqBias(32)),
     )
     quantizer.quantize_model()
     # checkpoint = torch.load("/home/smith/PycharmProjects/hatorch/src/hatorch/weights/vgg/vggbn11_cifar10_int4_unfolded.wgt")
