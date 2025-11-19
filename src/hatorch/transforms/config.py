@@ -102,9 +102,7 @@ class ModelQuantConfig:
         if is_first_layer and self.first_layer_symmetric_activation and base_config.activation_quantizer is not None:
             # Deep copy to avoid modifying the original
             config = copy.deepcopy(base_config)
-            # Modify activation quantizer to be symmetric and signed
-            if 'symmetric' in config.activation_quantizer.kwargs:
-                config.activation_quantizer.kwargs['symmetric'] = True
+            # Modify activation quantizer to be signed
             if 'signed' in config.activation_quantizer.kwargs:
                 config.activation_quantizer.kwargs['signed'] = True
             return config

@@ -29,13 +29,17 @@ class MovingAverageMinMaxObserver(Observer):
             else:
                 min_val = x.min()
                 max_val = x.max()
+            
+            mean_val = x.mean()
 
             if self.min_val is None:
                 self.min_val = min_val
                 self.max_val = max_val
+                self.mean_val = mean_val
             else:
                 self.min_val = self.min_val * (1 - self.momentum) + min_val * self.momentum
                 self.max_val = self.max_val * (1 - self.momentum) + max_val * self.momentum
+                self.mean_val = self.mean_val * (1 - self.momentum) + mean_val * self.momentum
 
             self.count += 1
 
@@ -47,4 +51,5 @@ class MovingAverageMinMaxObserver(Observer):
         return {
             'min_val': self.min_val,
             'max_val': self.max_val,
+            'mean': self.mean_val,
         }

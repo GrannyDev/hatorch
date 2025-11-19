@@ -9,16 +9,17 @@ from hatorch.train import (
     Trainer,
     TrainingArguments,
     SaveStrategy,
+    LoggingStrategy
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import uniform_8bit_config, ModelQuantConfig, mixed_precision_config
 
-EPOCHS = 5
+EPOCHS = 30
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 4
+LSQ_BITS = 3
 
 def main():
     # Set seed BEFORE any model operations
@@ -52,9 +53,9 @@ def main():
     args = TrainingArguments(
         output_dir="examples_log/VGG/11BNQAT",
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.BEST,
+        save_strategy=SaveStrategy.NO,
         overwrite_output_dir=True,
-        amp=False,
+        amp=True,
         tqdm_steps=50,
     )
 
@@ -72,6 +73,8 @@ def main():
     # Execute training
     trainer.train()
     trainer.evaluate()
+
+    print(model.model)
 
 if __name__ == "__main__":
     main()

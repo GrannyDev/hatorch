@@ -21,9 +21,10 @@ class LsqQuantizer(BaseQuantizer):
     Learned Step Size Quantization (LSQ) quantizer.
     
     LSQ learns the quantization step size (scale) during training through gradient descent.
-    The quantization formula is: q(x) = scale * round(clip(x/scale, qn, qp))
+    The quantization formula is: q(x) = scale * round(clip((x - zero_point)/scale, qn, qp)) + zero_point
     
     Supports both per-tensor and per-channel quantization.
+    Zero point is learnable for activations but fixed to 0 for weights.
     
     Args:
         bit_width: Number of bits for quantization (e.g., 8 for int8)
@@ -37,6 +38,7 @@ class LsqQuantizer(BaseQuantizer):
         auto_compute_g: Whether to auto-compute g from tensor size (default: True)
         is_activation: Whether this quantizer is for activations vs weights (default: False)
                        Used for g computation: activations use num_channels, weights use num_elements
+                       Also determines if zero_point is learnable (True) or fixed at 0 (False)
     """
     
     def __init__(
@@ -90,6 +92,20 @@ class LsqQuantizer(BaseQuantizer):
             self.scale = nn.Parameter(torch.ones(num_channels))
         else:
             self.scale = nn.Parameter(torch.tensor(1.0))
+        
+        # Zero point: learnable for activations, fixed at 0 for weights
+        if not symmetric:
+            # Learnable zero point for activations
+            if per_channel:
+                self.zero_point = nn.Parameter(torch.zeros(num_channels))
+            else:
+                self.zero_point = nn.Parameter(torch.tensor(0.0))
+        else:
+            # Fixed zero point for weights (no gradients)
+            if per_channel:
+                self.register_buffer('zero_point', torch.zeros(num_channels))
+            else:
+                self.register_buffer('zero_point', torch.tensor(0.0))
         
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
@@ -148,7 +164,7 @@ class LsqQuantizer(BaseQuantizer):
             # Log the computed g value
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
         
-        # Initialize scale on first forward pass if no observer (LSQ+ weights initialization)
+        # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized and self.observer is None and not self.calibration_mode:
             with torch.no_grad():
                 # LSQ+ initialization: mean ± 3*std
@@ -159,12 +175,16 @@ class LsqQuantizer(BaseQuantizer):
                 self.scale.data.fill_(float(init_scale))
                 self._scale_initialized.fill_(True)
 
+                # if not self.symmetric:
+                #     # Initialize zero point to mean for asymmetric quantization
+                #     self.zero_point.data.fill_(float(mean))
+
         if not self.enabled:
             # Return as QuantTensor with identity quantization
             return QuantTensor(
                 value=x,
                 scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-                zero_point=None,
+                zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
                 bit_width=None,
                 signed=self.signed,
             )
@@ -175,7 +195,7 @@ class LsqQuantizer(BaseQuantizer):
             return QuantTensor(
                 value=x,
                 scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-                zero_point=None,
+                zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
                 bit_width=self.bit_width,
                 signed=self.signed,
             )
@@ -190,7 +210,7 @@ class LsqQuantizer(BaseQuantizer):
         return QuantTensor(
             value=quant_value,
             scale=self.scale.detach().clone() if self.per_channel else self.scale.detach(),
-            zero_point=torch.tensor(0.0, device=x.device, dtype=x.dtype) if self.symmetric else None,
+            zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
             bit_width=self.bit_width,
             signed=self.signed,
         )
@@ -198,7 +218,7 @@ class LsqQuantizer(BaseQuantizer):
     def _forward_per_tensor(self, x: Tensor) -> Tensor:
         """Apply per-tensor quantization using the autograd function."""
         return LsqUniformQuantizerFunction.apply(
-            x, self.scale, self.qn, self.qp, self.g
+            x, self.scale, self.zero_point, self.qn, self.qp, self.g
         )
     
     def _forward_per_channel(self, x: Tensor) -> Tensor:
@@ -211,13 +231,14 @@ class LsqQuantizer(BaseQuantizer):
     
     def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> None:
         """
-        Initialize scale from observer statistics.
+        Initialize scale and zero_point from observer statistics.
         
         The scale is initialized based on the range [min_val, max_val] to utilize
-        the full quantization range.
+        the full quantization range. For asymmetric quantization, zero_point is 
+        initialized to the mean value.
         
         Args:
-            qparams: Dictionary containing 'min_val' and 'max_val'
+            qparams: Dictionary containing 'min_val', 'max_val', and optionally 'mean'
         """
         with torch.no_grad():
             min_val = qparams['min_val']
@@ -225,13 +246,11 @@ class LsqQuantizer(BaseQuantizer):
             
             if self.symmetric:
                 # Symmetric: use max absolute value
-                abs_max = max(abs(min_val), abs(max_val))
-                scale = abs_max / (2 ** (self.bit_width - 1) - 1) if self.signed else abs_max / (2 ** self.bit_width - 1)
+                scale = max(abs(min_val), abs(max_val)) / max(abs(self.qp), abs(self.qn))
             else:
                 # Asymmetric: use full range
-                range_val = max_val - min_val
-                scale = range_val / (self.qp - self.qn)
-            
+                scale = (max_val - min_val) / (self.qp - self.qn)
+
             # Ensure scale is not too small
             if isinstance(scale, Tensor):
                 scale = torch.clamp(scale, min=1e-8)
@@ -247,6 +266,21 @@ class LsqQuantizer(BaseQuantizer):
                     self.scale.data.fill_(float(scale))
             else:
                 self.scale.data.copy_(scale.detach().clone().to(dtype=self.scale.dtype, device=self.scale.device))
+
+            # Initialize zero_point for asymmetric quantization
+            if not self.symmetric:
+                mean_val = qparams['mean']
+
+                if self.per_channel:
+                    if isinstance(mean_val, Tensor) and mean_val.numel() == self.num_channels:
+                        self.zero_point.data.copy_(mean_val.to(self.zero_point.device))
+                    else:
+                        self.zero_point.data.fill_(float(mean_val))
+                else:
+                    if isinstance(mean_val, Tensor):
+                        self.zero_point.data.copy_(mean_val.detach().clone().to(dtype=self.zero_point.dtype, device=self.zero_point.device))
+                    else:
+                        self.zero_point.data.fill_(float(mean_val))
 
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""
@@ -267,7 +301,16 @@ class LsqQuantizer(BaseQuantizer):
         else:
             s += f", scale={self.scale.item():.6f}"
         
-        s += f", g={self.g}, enabled={self.enabled}"
+        # Show zero_point information
+        if self.per_channel:
+            if self.zero_point.numel() > 1:
+                s += f", zero_point=[min={self.zero_point.min().item():.6f}, max={self.zero_point.max().item():.6f}]"
+            else:
+                s += f", zero_point={self.zero_point.item():.6f}"
+        else:
+            s += f", zero_point={self.zero_point.item():.6f}"
+        
+        s += f", g={self.g}, learnable_zp={not self.symmetric}, enabled={self.enabled}"
         
         return s
 

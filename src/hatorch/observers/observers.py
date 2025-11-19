@@ -22,6 +22,7 @@ class Observer(ABC):
     def __init__(self):
         self.min_val: Optional[Tensor] = None
         self.max_val: Optional[Tensor] = None
+        self.mean_val: Optional[Tensor] = None
         self.count = 0
     
     @abstractmethod
@@ -48,4 +49,5 @@ class Observer(ABC):
         """Reset observer statistics."""
         self.min_val = None
         self.max_val = None
+        self.mean_val = None
         self.count = 0

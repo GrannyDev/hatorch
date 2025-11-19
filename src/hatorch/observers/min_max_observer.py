@@ -28,13 +28,18 @@ class MinMaxObserver(Observer):
             else:
                 min_val = x.min()
                 max_val = x.max()
+            
+            mean_val = x.mean()
 
             if self.min_val is None:
                 self.min_val = min_val
                 self.max_val = max_val
+                self.mean_val = mean_val
             else:
                 self.min_val = torch.min(self.min_val, min_val)
                 self.max_val = torch.max(self.max_val, max_val)
+                # Running average for mean
+                self.mean_val = (self.mean_val * self.count + mean_val) / (self.count + 1)
 
             self.count += 1
 
@@ -46,4 +51,5 @@ class MinMaxObserver(Observer):
         return {
             'min_val': self.min_val,
             'max_val': self.max_val,
+            'mean': self.mean_val,
         }
