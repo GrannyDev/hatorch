@@ -4,7 +4,6 @@ from .callbacks import TrainerCallback
 from .trainer_control import TrainerControl
 from .trainer_state import TrainerState
 from .utils import (
-    set_seed,
     enable_full_determinism,
     LoggingStrategy,
     EvaluationStrategy,

@@ -22,12 +22,6 @@ class TrainingArguments:
         overwrite_output_dir (bool):
             Whether to overwrite the contents of `output_dir` if it already exists.
             Default: True.
-        seed (int):
-            Random seed for reproducibility.
-            Default: 42.
-        full_determinism (bool):
-            Whether to enable full determinism (may reduce performance).
-            Default: False.
         num_epochs (int):
             Total number of training epochs.
             Default: 50.
@@ -76,8 +70,6 @@ class TrainingArguments:
 
     output_dir: Optional[str] = None
     overwrite_output_dir: bool = True
-    seed: int = 42
-    full_determinism: bool = False
     num_epochs: int = 50
     save_strategy: SaveStrategy = SaveStrategy.BEST
     save_steps: int = 500

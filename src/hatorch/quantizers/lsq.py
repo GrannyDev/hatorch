@@ -1,0 +1,277 @@
+"""
+LSQ (Learned Step Size Quantization) quantizer implementation.
+
+This module provides a clean nn.Module wrapper around the LsqUniformQuantizer
+autograd function with proper parameter management and observer-based initialization.
+"""
+import math
+from typing import Optional, Dict, Any, Union
+import torch
+import torch.nn as nn
+from torch import Tensor
+
+from hatorch.quantizers.base import BaseQuantizer
+from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
+from hatorch.observers.observers import Observer
+from hatorch.layers.quantized_tensor import QuantTensor
+
+
+class LsqQuantizer(BaseQuantizer):
+    """
+    Learned Step Size Quantization (LSQ) quantizer.
+    
+    LSQ learns the quantization step size (scale) during training through gradient descent.
+    The quantization formula is: q(x) = scale * round(clip(x/scale, qn, qp))
+    
+    Supports both per-tensor and per-channel quantization.
+    
+    Args:
+        bit_width: Number of bits for quantization (e.g., 8 for int8)
+        signed: Whether to use signed quantization (default: True)
+        symmetric: Whether to use symmetric quantization around zero (default: True)
+        per_channel: Whether to use per-channel quantization (default: False)
+        num_channels: Number of channels for per-channel quantization (required if per_channel=True)
+        observer: Observer for automatic scale initialization (default: None)
+        enabled: Whether quantization is enabled (default: True)
+        g: Gradient scale factor for LSQ (default: None, auto-computed if auto_compute_g=True)
+        auto_compute_g: Whether to auto-compute g from tensor size (default: True)
+        is_activation: Whether this quantizer is for activations vs weights (default: False)
+                       Used for g computation: activations use num_channels, weights use num_elements
+    """
+    
+    def __init__(
+        self,
+        bit_width: int = 8,
+        signed: bool = True,
+        symmetric: bool = True,
+        per_channel: bool = False,
+        num_channels: Optional[int] = None,
+        observer: Optional[Observer] = None,
+        enabled: bool = True,
+        g: Optional[float] = None,
+        auto_compute_g: bool = True,
+        is_activation: bool = False,
+    ):
+        super().__init__(observer=observer, enabled=enabled)
+
+        self.bit_width = bit_width
+        self.signed = signed
+        self.symmetric = symmetric
+        self.per_channel = per_channel
+        self.num_channels = num_channels
+        self.auto_compute_g = auto_compute_g
+        self.is_activation = is_activation
+
+        # g will be computed automatically if auto_compute_g=True and g=None
+        if g is not None:
+            self.g = g
+            self._g_computed = True
+        elif not auto_compute_g:
+            self.g = 1.0
+            self._g_computed = True
+        else:
+            self.g = 1.0  # Temporary, will be computed on first forward
+            self._g_computed = False
+        
+        # Validate per-channel configuration
+        if per_channel and num_channels is None:
+            raise ValueError("num_channels must be specified when per_channel=True")
+        
+        # Calculate quantization range [qn, qp]
+        if signed:
+            self.qn = -(2 ** (bit_width - 1))
+            self.qp = 2 ** (bit_width - 1) - 1
+        else:
+            self.qn = 0
+            self.qp = 2 ** bit_width - 1
+        
+        # Learnable scale parameter(s)
+        if per_channel:
+            self.scale = nn.Parameter(torch.ones(num_channels))
+        else:
+            self.scale = nn.Parameter(torch.tensor(1.0))
+    
+    def _compute_g_from_tensor(self, x: Tensor) -> float:
+        """
+        Compute gradient scale factor g according to LSQ paper.
+        
+        For weights: g = 1.0 / sqrt(num_elements * Qp)
+        For activations: g = 1.0 / sqrt(num_channels * Qp)
+        
+        Args:
+            x: Input tensor
+            
+        Returns:
+            Computed g value
+        """
+        import math
+        
+        if self.is_activation:
+            # Activation quantization - use number of channels
+            # For activations with shape [B, C, H, W], use C
+            if x.ndim >= 2:
+                n = x.shape[1] if x.ndim > 2 else x.shape[0]  # Use channel dim
+            else:
+                n = x.numel()  # Fallback for 1D tensors
+        else:
+            # Weight quantization - use total number of elements
+            n = x.numel()
+        
+        g = 1.0 / math.sqrt(n * self.qp)
+        return g
+    
+    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+        """
+        Apply LSQ quantization to input tensor.
+        
+        Args:
+            x: Input tensor or QuantTensor to quantize
+            
+        Returns:
+            QuantTensor with quantized value and scale information
+        """
+        # Extract tensor if QuantTensor input
+        if isinstance(x, QuantTensor):
+            x = x.value
+        
+        # Auto-compute g on first forward pass if needed
+        if not self._g_computed and self.auto_compute_g:
+            self.g = self._compute_g_from_tensor(x)
+            self._g_computed = True
+            # Log the computed g value
+            # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
+        
+        if not self.enabled:
+            # Return as QuantTensor with identity quantization
+            return QuantTensor(
+                value=x,
+                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
+                zero_point=None,
+                bit_width=None,
+                signed=self.signed,
+            )
+        
+        # In calibration mode, observe statistics instead of quantizing
+        if self.calibration_mode:
+            self.observe_tensor(x)
+            return QuantTensor(
+                value=x,
+                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
+                zero_point=None,
+                bit_width=self.bit_width,
+                signed=self.signed,
+            )
+        
+        # Apply quantization
+        if self.per_channel:
+            quant_value = self._forward_per_channel(x)
+        else:
+            quant_value = self._forward_per_tensor(x)
+        
+        # Return as QuantTensor with scale information
+        return QuantTensor(
+            value=quant_value,
+            scale=self.scale.detach().clone() if self.per_channel else self.scale.detach(),
+            zero_point=torch.tensor(0.0, device=x.device, dtype=x.dtype) if self.symmetric else None,
+            bit_width=self.bit_width,
+            signed=self.signed,
+        )
+    
+    def _forward_per_tensor(self, x: Tensor) -> Tensor:
+        """Apply per-tensor quantization using the autograd function."""
+        return LsqUniformQuantizerFunction.apply(
+            x, self.scale, self.qn, self.qp, self.g
+        )
+    
+    def _forward_per_channel(self, x: Tensor) -> Tensor:
+        """
+        Apply per-channel quantization.
+        
+        Assumes first dimension is the channel dimension.
+        """
+        # Reshape scale to broadcast correctly
+        # Assume first dimension is output channels
+        scale_shape = [self.num_channels] + [1] * (x.ndim - 1)
+        scale_reshaped = self.scale.view(scale_shape)
+        
+        # Apply quantization per-channel
+        scaled = x / scale_reshaped
+        rounded = scaled.clamp(self.qn, self.qp).round()
+        
+        # Compute gradients if in training mode
+        if self.training:
+            # Use LSQ gradient approximation
+            mask = (scaled >= self.qn) & (scaled <= self.qp)
+            output = rounded * scale_reshaped
+            
+            # Straight-through for x
+            output = output + (x - x.detach()) * mask.float()
+            
+            # LSQ gradient for scale (handled by custom backward if needed)
+            # For now, use standard PyTorch autograd
+            return output
+        else:
+            return rounded * scale_reshaped
+    
+    def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> None:
+        """
+        Initialize scale from observer statistics.
+        
+        The scale is initialized based on the range [min_val, max_val] to utilize
+        the full quantization range.
+        
+        Args:
+            qparams: Dictionary containing 'min_val' and 'max_val'
+        """
+        with torch.no_grad():
+            min_val = qparams['min_val']
+            max_val = qparams['max_val']
+            
+            if self.symmetric:
+                # Symmetric: use max absolute value
+                abs_max = max(abs(min_val), abs(max_val))
+                scale = abs_max / (2 ** (self.bit_width - 1) - 1) if self.signed else abs_max / (2 ** self.bit_width - 1)
+            else:
+                # Asymmetric: use full range
+                range_val = max_val - min_val
+                scale = range_val / (self.qp - self.qn)
+            
+            # Ensure scale is not too small
+            if isinstance(scale, Tensor):
+                scale = torch.clamp(scale, min=1e-8)
+            else:
+                scale = max(scale, 1e-8)
+            
+            # Handle per-channel vs per-tensor
+            if self.per_channel:
+                if isinstance(scale, Tensor) and scale.numel() == self.num_channels:
+                    self.scale.data.copy_(scale.to(self.scale.device))
+                else:
+                    # Broadcast scalar to all channels
+                    self.scale.data.fill_(float(scale))
+            else:
+                self.scale.data.copy_(scale.detach().clone().to(dtype=self.scale.dtype, device=self.scale.device))
+
+    def extra_repr(self) -> str:
+        """Return string representation of quantizer parameters."""
+        s = (f"bit_width={self.bit_width}, signed={self.signed}, "
+             f"symmetric={self.symmetric}, per_channel={self.per_channel}")
+        
+        if self.per_channel:
+            s += f", num_channels={self.num_channels}"
+        
+        s += f", qn={self.qn}, qp={self.qp}"
+        
+        if self.per_channel:
+            # Show scale statistics for per-channel
+            if self.scale.numel() > 1:
+                s += f", scale=[min={self.scale.min().item():.6f}, max={self.scale.max().item():.6f}, mean={self.scale.mean().item():.6f}]"
+            else:
+                s += f", scale={self.scale.item():.6f}"
+        else:
+            s += f", scale={self.scale.item():.6f}"
+        
+        s += f", g={self.g}, enabled={self.enabled}"
+        
+        return s
+

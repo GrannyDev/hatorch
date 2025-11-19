@@ -23,9 +23,10 @@ from .callbacks import (
     SaveOptimizerCallback,
     SaveLRSchedulerCallback,
 )
+
+from hatorch.transforms import utils as transforms_utils
+
 from .utils import (
-    enable_full_determinism,
-    set_seed,
     EvaluationStrategy,
     SaveStrategy,
     LoggingStrategy,
@@ -79,12 +80,6 @@ class Trainer:
 
         # Setup loggers
         self.summary_writer = SummaryWriter(self.args.output_dir)
-
-        # Seed
-        if self.args.full_determinism:
-            enable_full_determinism(self.args.seed)
-        else:
-            set_seed(self.args.seed)
 
         # Callback "on_init_end"
         self._call_callbacks("on_init_end")
