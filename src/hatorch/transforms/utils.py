@@ -69,9 +69,11 @@ def _replace_layers_recursive(
             is_first_quantized_layer = False  # Mark that we've seen a quantized layer
         # Replace Linear layers
         elif isinstance(child, nn.Linear):
-            quant_layer = _create_quant_linear(child, layer_config)
+            # Linear layers are never first layer (only first Conv2d is)
+            # So override the flag for Linear layer config
+            linear_config = config.get_config_for_layer(full_name, is_first_layer=False)
+            quant_layer = _create_quant_linear(child, linear_config)
             setattr(module, name, quant_layer)
-            is_first_quantized_layer = False  # Mark that we've seen a quantized layer
         
         # Always recursively process child modules (for nested structures)
         if hasattr(child, 'children') and len(list(child.children())) > 0:
@@ -100,6 +102,10 @@ def _create_quant_conv2d(
     activation_quantizer = None
     if config.activation_quantizer is not None:
         activation_quantizer = config.activation_quantizer.create_quantizer()
+        # Set num_channels for activation quantizer to use layer's output channels
+        if hasattr(activation_quantizer, 'num_channels') and hasattr(activation_quantizer, 'is_activation'):
+            if activation_quantizer.is_activation:
+                activation_quantizer.num_channels = conv.out_channels
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
@@ -137,6 +143,10 @@ def _create_quant_linear(
     activation_quantizer = None
     if config.activation_quantizer is not None:
         activation_quantizer = config.activation_quantizer.create_quantizer()
+        # Set num_channels for activation quantizer to use layer's output channels
+        if hasattr(activation_quantizer, 'num_channels') and hasattr(activation_quantizer, 'is_activation'):
+            if activation_quantizer.is_activation:
+                activation_quantizer.num_channels = linear.out_features
     
     bias_quantizer = None
     if config.bias_quantizer is not None:

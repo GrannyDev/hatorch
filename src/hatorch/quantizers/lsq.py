@@ -90,6 +90,9 @@ class LsqQuantizer(BaseQuantizer):
             self.scale = nn.Parameter(torch.ones(num_channels))
         else:
             self.scale = nn.Parameter(torch.tensor(1.0))
+        
+        # Register buffer to track initialization
+        self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
     
     def _compute_g_from_tensor(self, x: Tensor) -> float:
         """
@@ -109,10 +112,14 @@ class LsqQuantizer(BaseQuantizer):
         if self.is_activation:
             # Activation quantization - use number of channels
             # For activations with shape [B, C, H, W], use C
-            if x.ndim >= 2:
-                n = x.shape[1] if x.ndim > 2 else x.shape[0]  # Use channel dim
+            # NOTE: Activation quantizer sees INPUT to layer, so this is the
+            # number of input channels to the layer being quantized
+            if x.ndim == 4:  # [B, C, H, W]
+                n = x.shape[1]  # Channel dimension
+            elif x.ndim == 2:  # [B, features] for linear layers
+                n = x.shape[1]  # Feature dimension
             else:
-                n = x.numel()  # Fallback for 1D tensors
+                n = x.numel()  # Fallback
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
@@ -141,6 +148,17 @@ class LsqQuantizer(BaseQuantizer):
             # Log the computed g value
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
         
+        # Initialize scale on first forward pass if no observer (LSQ+ weights initialization)
+        if not self._scale_initialized and self.observer is None and not self.calibration_mode:
+            with torch.no_grad():
+                # LSQ+ initialization: mean ± 3*std
+                mean = x.mean()
+                std = x.std()
+                init_scale = max(abs(mean - 3 * std), abs(mean + 3 * std)) / (2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
+                init_scale = max(init_scale, 1e-8)  # Ensure not too small
+                self.scale.data.fill_(float(init_scale))
+                self._scale_initialized.fill_(True)
+
         if not self.enabled:
             # Return as QuantTensor with identity quantization
             return QuantTensor(
@@ -189,29 +207,7 @@ class LsqQuantizer(BaseQuantizer):
         
         Assumes first dimension is the channel dimension.
         """
-        # Reshape scale to broadcast correctly
-        # Assume first dimension is output channels
-        scale_shape = [self.num_channels] + [1] * (x.ndim - 1)
-        scale_reshaped = self.scale.view(scale_shape)
-        
-        # Apply quantization per-channel
-        scaled = x / scale_reshaped
-        rounded = scaled.clamp(self.qn, self.qp).round()
-        
-        # Compute gradients if in training mode
-        if self.training:
-            # Use LSQ gradient approximation
-            mask = (scaled >= self.qn) & (scaled <= self.qp)
-            output = rounded * scale_reshaped
-            
-            # Straight-through for x
-            output = output + (x - x.detach()) * mask.float()
-            
-            # LSQ gradient for scale (handled by custom backward if needed)
-            # For now, use standard PyTorch autograd
-            return output
-        else:
-            return rounded * scale_reshaped
+        raise NotImplementedError
     
     def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> None:
         """

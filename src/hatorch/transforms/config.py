@@ -202,7 +202,7 @@ def mixed_precision_config(
             'bit_width': weight_bits,
             'signed': True,
             'symmetric': True,
-            'observer': MovingAverageMinMaxObserver(percentile=0.99),
+            'observer': None,
             'is_activation': False,
         }
     )
@@ -213,7 +213,7 @@ def mixed_precision_config(
             'bit_width': activation_bits,
             'signed': False,
             'symmetric': False,
-            'observer': MovingAverageMinMaxObserver(),
+            'observer': None,
             'is_activation': True,
         }
     )
