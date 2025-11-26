@@ -27,7 +27,7 @@ def main():
 
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
-    print(model.model)
+    # print(model.model)
 
     # qat config
     layer_config = mixed_precision_config(
@@ -35,19 +35,19 @@ def main():
         activation_bits=LSQ_BITS,
         quantize_bias=False,
         affine_activations=True,
-        per_channel_weights=False
+        per_channel_weights=True
     )
     model_config = ModelQuantConfig(default_config=layer_config)
     quant_model = transforms_utils.quantize_model(model.model, model_config, inplace=True)
-    transforms_utils.print_quantization_summary(quant_model)
+    # transforms_utils.print_quantization_summary(quant_model)
 
     # Move model to device before calibration
     model.to_device(DEVICE)
 
     # Calibration on real training data (if observers are used)
-    # transforms_utils.calibrate_model(model.model, train_loader, num_batches=0, device=DEVICE)
+    transforms_utils.calibrate_model(model.model, train_loader, num_batches=10, device=DEVICE)
 
-    print(model.model)
+    # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
     optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)

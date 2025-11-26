@@ -23,15 +23,17 @@ class Observer(ABC):
         self.min_val: Optional[Tensor] = None
         self.max_val: Optional[Tensor] = None
         self.mean_val: Optional[Tensor] = None
+        self.std_val: Optional[Tensor] = None
         self.count = 0
     
     @abstractmethod
-    def observe(self, x: Tensor) -> None:
+    def observe(self, x: Tensor, per_channel: bool = False) -> None:
         """
         Observe a tensor and update internal statistics.
         
         Args:
             x: Input tensor to observe
+            per_channel: If True, compute statistics per channel (dim 0). If False, compute per tensor.
         """
         pass
     
@@ -50,4 +52,5 @@ class Observer(ABC):
         self.min_val = None
         self.max_val = None
         self.mean_val = None
+        self.std_val = None
         self.count = 0

@@ -27,8 +27,20 @@ class BaseQuantizer(nn.Module, ABC):
         enabled: Whether quantization is enabled (default: True)
     """
     
-    def __init__(self, observer: Optional[Observer] = None, enabled: bool = True):
+    def __init__(
+        self,
+        is_activation: bool = False,
+        symmetric: bool = True,
+        per_channel: bool = False,
+        num_channels: Optional[int] = None,
+        observer: Optional[Observer] = None,
+        enabled: bool = True
+    ):
         super().__init__()
+        self.is_activation = is_activation
+        self.symmetric = symmetric
+        self.per_channel = per_channel
+        self.num_channels = num_channels
         self.observer = observer
         self.enabled = enabled
         self.register_buffer('is_initialized', torch.tensor(False))
@@ -81,15 +93,16 @@ class BaseQuantizer(nn.Module, ABC):
         """Check if quantizer is in calibration mode."""
         return self._calibration_mode
     
-    def observe_tensor(self, x: Tensor) -> None:
+    def observe_tensor(self, x: Tensor, per_channel: bool) -> None:
         """
         Observe tensor for statistics collection.
         
         Args:
             x: Tensor to observe
+            per_channel: Whether to observe per channel
         """
         if self.observer is not None:
-            self.observer.observe(x)
+            self.observer.observe(x, per_channel)
     
     def initialize_from_observer(self) -> None:
         """

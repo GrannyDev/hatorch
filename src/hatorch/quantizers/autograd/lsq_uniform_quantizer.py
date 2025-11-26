@@ -16,6 +16,11 @@ class LsqUniformQuantizer(torch.autograd.Function):
 
         """
         # compute scaled representation, clamp & round
+        if scale.numel() > 1:
+            # for broadcasting, assume channel first
+            new_shape = [scale.numel()] + [1] * (x.ndim - 1) 
+            scale = scale.view(new_shape)
+            bias = bias.view(new_shape)
         scaled = (x - bias) / scale  # scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
 
@@ -38,6 +43,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         qn, qp, g = ctx.other
 
         grad_x = grad_scale = grad_bias = None
+        sum_dims = list(range(1, scale.ndim))
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original
@@ -54,19 +60,12 @@ class LsqUniformQuantizer(torch.autograd.Function):
             if mask.any():
                 contrib[mask] = qp
             # grad_scale is sum( grad_output * g * contrib )
-            grad_scale = (grad_output * g * contrib).sum()
-            grad_scale = grad_scale.view_as(scale)
+            grad_scale = (grad_output * g * contrib).sum(dim=sum_dims)
         if ctx.needs_input_grad[2]:
             # zero point gradient: -1 inside range, 0 when clipped
-            # When inside: dq/dzp = -scale/scale + 1 = 0 + 1 = ... actually need to think about this
-            # Forward: q = scale * round((x - zp) / scale) + zp
-            # dq/dzp = scale * 0 + 1 = 1 when not saturated
-            # But we need the gradient w.r.t the input to round, which is -1/scale
-            # Then times scale = -1, plus the direct +zp term = +1, net = 0... 
-            # Actually for LSQ zero point: gradient is 1 when clipped, 0 when not clipped
             inside = (scaled > qn) & (scaled < qp)
             outside = ~inside
-            grad_bias = (grad_output * g * outside).sum()
+            grad_bias = (grad_output * g * outside).sum(dim=sum_dims)
 
             # other grads (qn, qp, g, is_init) are None (not learned)
         return grad_x, grad_scale, grad_bias, None, None, None

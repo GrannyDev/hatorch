@@ -38,12 +38,15 @@ class QuantizerSpec:
         if self.is_activation:
             if self.per_channel:
                 logger.warning(
-                    "Per-channel quantization might be unsupported by the computation backend for activations.")
+                    "Per-channel quantization is unsupported for activations. This will be ignored.")
+                self.per_channel = False
         else:
             if not self.symmetric:
-                logger.warning("Asymmetric quantization for weights is unsupported by the lowering process.")
+                logger.warning(
+                    "Asymmetric quantization for weights is unsupported by the lowering process. This will be ignored.")
+                self.symmetric = True
 
-    def create_quantizer(self):
+    def create_quantizer(self, num_channels: Optional[int] = None):
         """
         Create an instance of the quantizer.
 
@@ -53,7 +56,7 @@ class QuantizerSpec:
 
         # Deep copy kwargs to avoid sharing mutable objects (like observers) between quantizers
         kwargs_copy = copy.deepcopy(self.kwargs)
-        return self.quantizer_class(self.is_activation, self.symmetric, self.per_channel, **kwargs_copy)
+        return self.quantizer_class(self.is_activation, self.symmetric, self.per_channel, num_channels, **kwargs_copy)
 
 
 @dataclass

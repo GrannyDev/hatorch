@@ -46,15 +46,22 @@ class LsqQuantizer(BaseQuantizer):
         is_activation: bool = False,
         symmetric: bool = True,
         per_channel: bool = False,
+        num_channels: Optional[int] = None,
         bit_width: int = 8,
         signed: bool = True,
-        num_channels: Optional[int] = None,
         observer: Optional[Observer] = None,
         enabled: bool = True,
         g: Optional[float] = None,
         auto_compute_g: bool = True,
     ):
-        super().__init__(observer=observer, enabled=enabled)
+        super().__init__(
+            is_activation=is_activation,
+            symmetric=symmetric,
+            per_channel=per_channel,
+            num_channels=num_channels,
+            observer=observer,
+            enabled=enabled
+        )
 
         self.bit_width = bit_width
         self.signed = signed
@@ -63,6 +70,9 @@ class LsqQuantizer(BaseQuantizer):
         self.num_channels = num_channels
         self.auto_compute_g = auto_compute_g
         self.is_activation = is_activation
+
+        if is_activation and per_channel:
+            raise ValueError("Per-channel quantization is not supported for activations in LSQ.")
 
         # g will be computed automatically if auto_compute_g=True and g=None
         if g is not None:
@@ -142,6 +152,14 @@ class LsqQuantizer(BaseQuantizer):
         
         g = 1.0 / math.sqrt(n * self.qp)
         return g
+
+    def _scales_initializer(self, mean: Tensor, std: Tensor):
+        with torch.no_grad():
+            init_scale = torch.max(abs(mean - 3 * std), abs(mean + 3 * std)) / (
+                    2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
+            init_scale = torch.max(init_scale, torch.tensor(1e-8))  # Ensure not too small
+            self.scale.data.copy_(init_scale.to(self.scale.device))
+            self._scale_initialized.fill_(True)
     
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """
@@ -166,18 +184,14 @@ class LsqQuantizer(BaseQuantizer):
         
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized and self.observer is None and not self.calibration_mode:
-            with torch.no_grad():
-                # LSQ+ initialization: mean ± 3*std
+            if self.per_channel:
+                # Compute stats per channel (assumes channel dim=0)
+                mean = x.mean(dim=list(range(1, x.ndim)), keepdim=False)
+                std = x.std(dim=list(range(1, x.ndim)), keepdim=False)
+            else:
                 mean = x.mean()
                 std = x.std()
-                init_scale = max(abs(mean - 3 * std), abs(mean + 3 * std)) / (2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
-                init_scale = max(init_scale, 1e-8)  # Ensure not too small
-                self.scale.data.fill_(float(init_scale))
-                self._scale_initialized.fill_(True)
-
-                # if not self.symmetric:
-                #     # Initialize zero point to mean for asymmetric quantization
-                #     self.zero_point.data.fill_(float(mean))
+            self._scales_initializer(mean, std)
 
         if not self.enabled:
             # Return as QuantTensor with identity quantization
@@ -191,7 +205,7 @@ class LsqQuantizer(BaseQuantizer):
         
         # In calibration mode, observe statistics instead of quantizing
         if self.calibration_mode:
-            self.observe_tensor(x)
+            self.observe_tensor(x, self.per_channel)
             return QuantTensor(
                 value=x,
                 scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
@@ -201,10 +215,7 @@ class LsqQuantizer(BaseQuantizer):
             )
         
         # Apply quantization
-        if self.per_channel:
-            quant_value = self._forward_per_channel(x)
-        else:
-            quant_value = self._forward_per_tensor(x)
+        quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp, self.g)
         
         # Return as QuantTensor with scale information
         return QuantTensor(
@@ -214,20 +225,7 @@ class LsqQuantizer(BaseQuantizer):
             bit_width=self.bit_width,
             signed=self.signed,
         )
-    
-    def _forward_per_tensor(self, x: Tensor) -> Tensor:
-        """Apply per-tensor quantization using the autograd function."""
-        return LsqUniformQuantizerFunction.apply(
-            x, self.scale, self.zero_point, self.qn, self.qp, self.g
-        )
-    
-    def _forward_per_channel(self, x: Tensor) -> Tensor:
-        """
-        Apply per-channel quantization.
-        
-        Assumes first dimension is the channel dimension.
-        """
-        raise NotImplementedError
+
     
     def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> None:
         """
@@ -240,47 +238,7 @@ class LsqQuantizer(BaseQuantizer):
         Args:
             qparams: Dictionary containing 'min_val', 'max_val', and optionally 'mean'
         """
-        with torch.no_grad():
-            min_val = qparams['min_val']
-            max_val = qparams['max_val']
-            
-            if self.symmetric:
-                # Symmetric: use max absolute value
-                scale = max(abs(min_val), abs(max_val)) / max(abs(self.qp), abs(self.qn))
-            else:
-                # Asymmetric: use full range
-                scale = (max_val - min_val) / (self.qp - self.qn)
-
-            # Ensure scale is not too small
-            if isinstance(scale, Tensor):
-                scale = torch.clamp(scale, min=1e-8)
-            else:
-                scale = max(scale, 1e-8)
-            
-            # Handle per-channel vs per-tensor
-            if self.per_channel:
-                if isinstance(scale, Tensor) and scale.numel() == self.num_channels:
-                    self.scale.data.copy_(scale.to(self.scale.device))
-                else:
-                    # Broadcast scalar to all channels
-                    self.scale.data.fill_(float(scale))
-            else:
-                self.scale.data.copy_(scale.detach().clone().to(dtype=self.scale.dtype, device=self.scale.device))
-
-            # Initialize zero_point for asymmetric quantization
-            if not self.symmetric:
-                mean_val = qparams['mean']
-
-                if self.per_channel:
-                    if isinstance(mean_val, Tensor) and mean_val.numel() == self.num_channels:
-                        self.zero_point.data.copy_(mean_val.to(self.zero_point.device))
-                    else:
-                        self.zero_point.data.fill_(float(mean_val))
-                else:
-                    if isinstance(mean_val, Tensor):
-                        self.zero_point.data.copy_(mean_val.detach().clone().to(dtype=self.zero_point.dtype, device=self.zero_point.device))
-                    else:
-                        self.zero_point.data.fill_(float(mean_val))
+        self._scales_initializer(qparams['mean'], qparams['std'])
 
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""

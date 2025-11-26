@@ -97,15 +97,11 @@ def _create_quant_conv2d(
     # Create quantizers from config
     weight_quantizer = None
     if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer()
+        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
         activation_quantizer = config.activation_quantizer.create_quantizer()
-        # Set num_channels for activation quantizer to use layer's output channels
-        if hasattr(activation_quantizer, 'num_channels') and hasattr(activation_quantizer, 'is_activation'):
-            if activation_quantizer.is_activation:
-                activation_quantizer.num_channels = conv.out_channels
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
@@ -138,15 +134,11 @@ def _create_quant_linear(
     # Create quantizers from config
     weight_quantizer = None
     if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer()
+        weight_quantizer = config.weight_quantizer.create_quantizer(linear.out_features)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
         activation_quantizer = config.activation_quantizer.create_quantizer()
-        # Set num_channels for activation quantizer to use layer's output channels
-        if hasattr(activation_quantizer, 'num_channels') and hasattr(activation_quantizer, 'is_activation'):
-            if activation_quantizer.is_activation:
-                activation_quantizer.num_channels = linear.out_features
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
