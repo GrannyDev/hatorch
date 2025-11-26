@@ -8,13 +8,36 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 stages:
+  - test
   - build
 
-build-job:
-  stage: build
+.unit_python_job: &unit_python_job
   tags:
     - ci.inria.fr
     - medium
-  image: nixos/nix
+  image: python:3.13-slim
+  before_script:
+    - python -m venv .venv
+    - . .venv/bin/activate
+    - pip install --upgrade pip
+
+unit-tests:
+  stage: test
+  <<: *unit_python_job
   script:
-    - nix --extra-experimental-features "nix-command flakes" build .#hatorch-no-cuda
+    - pip install ".[cpu,dev]"
+    - pytest
+
+import-test:
+  stage: test
+  <<: *unit_python_job
+  script:
+    - pip install ".[cpu]"
+    - python -c "import torch, hatorch; print('Imports OK')"
+
+build-wheel:
+  stage: build
+  <<: *unit_python_job
+  script:
+    - pip install build
+    - python -m build
