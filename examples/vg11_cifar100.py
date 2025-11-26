@@ -45,7 +45,7 @@ def main():
     model.to_device(DEVICE)
 
     # Calibration on real training data (if observers are used)
-    transforms_utils.calibrate_model(model.model, train_loader, num_batches=10, device=DEVICE)
+    # transforms_utils.calibrate_model(model.model, train_loader, num_batches=10, device=DEVICE)
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
