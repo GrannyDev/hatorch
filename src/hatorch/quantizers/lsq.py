@@ -43,16 +43,16 @@ class LsqQuantizer(BaseQuantizer):
     
     def __init__(
         self,
-        bit_width: int = 8,
-        signed: bool = True,
+        is_activation: bool = False,
         symmetric: bool = True,
         per_channel: bool = False,
+        bit_width: int = 8,
+        signed: bool = True,
         num_channels: Optional[int] = None,
         observer: Optional[Observer] = None,
         enabled: bool = True,
         g: Optional[float] = None,
         auto_compute_g: bool = True,
-        is_activation: bool = False,
     ):
         super().__init__(observer=observer, enabled=enabled)
 

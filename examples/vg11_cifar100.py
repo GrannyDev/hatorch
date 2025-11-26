@@ -15,15 +15,15 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import uniform_8bit_config, ModelQuantConfig, mixed_precision_config
 
-EPOCHS = 30
+EPOCHS = 90
 DEVICE = "cuda"
 LR = 0.001
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 2
 
 def main():
     # Set seed BEFORE any model operations
-    # enable_full_determinism(42)
+    enable_full_determinism(42)
 
     model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
@@ -34,16 +34,18 @@ def main():
         weight_bits=LSQ_BITS,
         activation_bits=LSQ_BITS,
         quantize_bias=False,
+        affine_activations=True,
+        per_channel_weights=False
     )
-    model_config = ModelQuantConfig(default_config=layer_config, calibration_batches=200)
+    model_config = ModelQuantConfig(default_config=layer_config)
     quant_model = transforms_utils.quantize_model(model.model, model_config, inplace=True)
     transforms_utils.print_quantization_summary(quant_model)
 
     # Move model to device before calibration
     model.to_device(DEVICE)
 
-    # Calibration on real training data
-    transforms_utils.calibrate_model(model.model, train_loader, num_batches=200, device=DEVICE)
+    # Calibration on real training data (if observers are used)
+    # transforms_utils.calibrate_model(model.model, train_loader, num_batches=0, device=DEVICE)
 
     print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()

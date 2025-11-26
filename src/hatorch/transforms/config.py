@@ -7,8 +7,11 @@ should be used for different components (weights, activations, bias) in quantize
 
 from typing import Optional, Type, Dict, Any
 from dataclasses import dataclass, field
+import copy
 
+from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
+from hatorch.quantizers.lsq import LsqQuantizer
 from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMaxObserver
 
 
@@ -16,25 +19,41 @@ from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMa
 class QuantizerSpec:
     """
     Specification for a quantizer instance.
-    
+
     Attributes:
         quantizer_class: The quantizer class to instantiate
-        kwargs: Keyword arguments to pass to the quantizer constructor
+        is_activation: Whether this quantizer is for activations (True) or weights (False)
+        symmetric: Whether to use symmetric quantization around zero
+        per_channel: Whether to use per-channel quantization
+        kwargs: Additional keyword arguments to pass to the quantizer constructor
     """
     quantizer_class: Type
+    is_activation: bool
+    symmetric: bool
+    per_channel: bool
     kwargs: Dict[str, Any] = field(default_factory=dict)
-    
+
+    def __post_init__(self):
+        """Validate the quantizer specification."""
+        if self.is_activation:
+            if self.per_channel:
+                logger.warning(
+                    "Per-channel quantization might be unsupported by the computation backend for activations.")
+        else:
+            if not self.symmetric:
+                logger.warning("Asymmetric quantization for weights is unsupported by the lowering process.")
+
     def create_quantizer(self):
         """
         Create an instance of the quantizer.
-        
+
         Returns:
             Instantiated quantizer
         """
-        import copy
+
         # Deep copy kwargs to avoid sharing mutable objects (like observers) between quantizers
         kwargs_copy = copy.deepcopy(self.kwargs)
-        return self.quantizer_class(**kwargs_copy)
+        return self.quantizer_class(self.is_activation, self.symmetric, self.per_channel, **kwargs_copy)
 
 
 @dataclass
@@ -74,12 +93,10 @@ class ModelQuantConfig:
     Attributes:
         default_config: Default configuration for all layers
         layer_configs: Dictionary mapping layer names to specific configurations
-        calibration_batches: Number of batches to use for calibration (default: 100)
         first_layer_symmetric_activation: Whether first layer activation should be symmetric (default: True)
     """
     default_config: LayerQuantConfig
     layer_configs: Dict[str, LayerQuantConfig] = field(default_factory=dict)
-    calibration_batches: int = 100
     first_layer_symmetric_activation: bool = True
     
     def get_config_for_layer(self, layer_name: str, is_first_layer: bool = False) -> LayerQuantConfig:
@@ -116,6 +133,8 @@ def uniform_8bit_config(
     quantize_weights: bool = True,
     quantize_activations: bool = True,
     quantize_bias: bool = False,
+    affine_activations: bool = True,
+    per_channel_weights: bool = False,
 ) -> LayerQuantConfig:
     """
     Create a configuration for uniform 8-bit quantization.
@@ -124,51 +143,55 @@ def uniform_8bit_config(
         quantize_weights: Whether to quantize weights
         quantize_activations: Whether to quantize activations
         quantize_bias: Whether to quantize bias
+        affine_activations: Whether activations are affine (affects symmetry)
+        per_channel_weights: Whether to use per-channel quantization for weights
         
     Returns:
         LayerQuantConfig with 8-bit LSQ quantizers
     """
-    from hatorch.quantizers.lsq import LsqQuantizer
 
     weight_spec = None
     if quantize_weights:
         weight_spec = QuantizerSpec(
             quantizer_class=LsqQuantizer,
+            is_activation=False,
+            symmetric=True,
+            per_channel=per_channel_weights,
             kwargs={
                 'bit_width': 8,
                 'signed': True,
-                'symmetric': True,
-                'observer': MovingAverageMinMaxObserver(),
-                'is_activation': False,
+                'observer': None,
             }
         )
-    
+
     activation_spec = None
     if quantize_activations:
         activation_spec = QuantizerSpec(
             quantizer_class=LsqQuantizer,
+            is_activation=True,
+            symmetric=not affine_activations,
+            per_channel=False,
             kwargs={
                 'bit_width': 8,
-                'signed': False,  # Activations typically unsigned after ReLU
-                'symmetric': False,
-                'observer': MovingAverageMinMaxObserver(),
-                'is_activation': True,
+                'signed': False,
+                'observer': None,
             }
         )
-    
+
     bias_spec = None
     if quantize_bias:
         bias_spec = QuantizerSpec(
             quantizer_class=LsqQuantizer,
+            is_activation=False,
+            symmetric=True,
+            per_channel=False,
             kwargs={
-                'bit_width': 8,
+                'bit_width': 32,  # Typically higher precision for bias
                 'signed': True,
-                'symmetric': True,
-                'observer': MovingAverageMinMaxObserver(),
-                'is_activation': False,
+                'observer': None,
             }
         )
-    
+
     return LayerQuantConfig(
         weight_quantizer=weight_spec,
         activation_quantizer=activation_spec,
@@ -180,6 +203,8 @@ def mixed_precision_config(
     weight_bits: int = 8,
     activation_bits: int = 8,
     quantize_bias: bool = False,
+    affine_activations: bool = True,
+    per_channel_weights: bool = False,
 ) -> LayerQuantConfig:
     """
     Create a mixed-precision quantization configuration.
@@ -188,31 +213,33 @@ def mixed_precision_config(
         weight_bits: Bit width for weights
         activation_bits: Bit width for activations
         quantize_bias: Whether to quantize bias
+        affine_activations: Whether activations are affine (affects symmetry)
+        per_channel_weights: Whether to use per-channel quantization for weights
         
     Returns:
         LayerQuantConfig with specified bit widths
     """
-    from hatorch.quantizers.lsq import LsqQuantizer
-
     weight_spec = QuantizerSpec(
         quantizer_class=LsqQuantizer,
+        is_activation=False,
+        symmetric=True,
+        per_channel=per_channel_weights,
         kwargs={
             'bit_width': weight_bits,
             'signed': True,
-            'symmetric': True,
             'observer': None,
-            'is_activation': False,
         }
     )
     
     activation_spec = QuantizerSpec(
         quantizer_class=LsqQuantizer,
+        is_activation=True,
+        symmetric=not affine_activations,
+        per_channel=False,
         kwargs={
             'bit_width': activation_bits,
             'signed': False,
-            'symmetric': False,
             'observer': None,
-            'is_activation': True,
         }
     )
     
@@ -220,12 +247,13 @@ def mixed_precision_config(
     if quantize_bias:
         bias_spec = QuantizerSpec(
             quantizer_class=LsqQuantizer,
+            is_activation=False,
+            symmetric=True,
+            per_channel=False,
             kwargs={
                 'bit_width': 32,  # Typically higher precision for bias
                 'signed': True,
-                'symmetric': True,
-                'observer': MovingAverageMinMaxObserver(),
-                'is_activation': False,
+                'observer': None,
             }
         )
     
