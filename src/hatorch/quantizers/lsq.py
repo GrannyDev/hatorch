@@ -216,7 +216,6 @@ class LsqQuantizer(BaseQuantizer):
         
         # Apply quantization
         quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp, self.g)
-        
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,
