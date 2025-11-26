@@ -8,34 +8,52 @@ HATorch for _Hardware Aware PyTorch_ is a quantization-aware training framework 
 
 HATorch is still in the early stages of development. Important features are missing.
 
-## Setup guide
+## Setup Guide
 
-### Dependencies
+### Requirements
 
-You need:
+HATorch requires:
 
-- Python >= 3.9
-- torch
-- torchvision
-- torchaudio
-- pytorchcv
-- matplotlib
-- tqdm
+- Python ≥ 3.13  
+- PyTorch (CPU or CUDA)  
+- Torchvision  
+- PytorchCV  
+- Matplotlib  
+- TQDM  
 
-#### Nix
+## Python Setup (pip / uv)
 
-This project uses nix flake:
+### CPU installation (pip)
 
-- to enter the development shell, type `nix develop`.
-- to enter a shell with HATorch built and available in a python environment, type `nix develop .\#runShell`.
-- to build and test with CUDA: `nix build`
-- to build and test without CUDA: `nix build .#hatorch-no-cuda`
+```bash
+pip install .[cpu, dev]
+```
+
+### CUDA 13.0 installation (pip)
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+pip install .[cu130, dev]
+```
+
+### CPU installation (uv)
+
+```bash
+uv sync --extra cpu --extra dev
+```
+
+### CUDA 13.0 installation (uv)
+
+```bash
+uv sync --extra cu130 --extra dev
+```
 
 ## Getting Started
 
 See `examples/`
 
 ## Todo list (in order) mardi + mercredi
+
 - [x] Solve quantizer detached gradients computation
 - [x] Create a QTensor class
 - [ ] Rewrite QTensor compatible layers
@@ -53,5 +71,6 @@ See `examples/`
 - [ ] Handle mobilenets
 
 ## Experiences
+
 - ? jeudi + vendredi
 - which ones ?
