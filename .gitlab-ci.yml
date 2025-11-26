@@ -6,32 +6,42 @@ workflow:
           $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == 'web'
 
 stages:
   - test
+  - build
 
-cpu-tests:
-  stage: test
+.unit_python_job: &unit_python_job
   tags:
     - ci.inria.fr
     - medium
   image: python:3.13-slim
-  script:
+  before_script:
     - python -m venv .venv
     - . .venv/bin/activate
     - pip install --upgrade pip
-    # Install HATorch with CPU + dev extras (torch CPU, torchvision, pytorchcv, pytest, etc.)
+
+unit-tests:
+  stage: test
+  <<: *unit_python_job
+  script:
     - pip install ".[cpu,dev]"
     - pytest
 
 import-test:
   stage: test
-  image: python:3.13-slim
+  <<: *unit_python_job
   script:
-    - pip install .[cpu]
+    - pip install ".[cpu]"
     - python - << 'EOF'
       import torch
       import hatorch
       print("Imports OK")
       EOF
+
+build-wheel:
+  stage: build
+  <<: *unit_python_job
+  script:
+    - pip install build
+    - python -m build
