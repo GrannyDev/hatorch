@@ -6,15 +6,32 @@ workflow:
           $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == 'web'
 
 stages:
-  - build
+  - test
 
-build-job:
-  stage: build
+cpu-tests:
+  stage: test
   tags:
     - ci.inria.fr
     - medium
-  image: nixos/nix
+  image: python:3.13-slim
   script:
-    - nix --extra-experimental-features "nix-command flakes" build .#hatorch-no-cuda
+    - python -m venv .venv
+    - . .venv/bin/activate
+    - pip install --upgrade pip
+    # Install HATorch with CPU + dev extras (torch CPU, torchvision, pytorchcv, pytest, etc.)
+    - pip install ".[cpu,dev]"
+    - pytest
+
+import-test:
+  stage: test
+  image: python:3.13-slim
+  script:
+    - pip install .[cpu]
+    - python - << 'EOF'
+      import torch
+      import hatorch
+      print("Imports OK")
+      EOF
