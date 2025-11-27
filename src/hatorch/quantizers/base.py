@@ -33,7 +33,6 @@ class BaseQuantizer(nn.Module, ABC):
         symmetric: bool = True,
         per_channel: bool = False,
         num_channels: Optional[int] = None,
-        observer: Optional[Observer] = None,
         enabled: bool = True
     ):
         super().__init__()
@@ -41,7 +40,6 @@ class BaseQuantizer(nn.Module, ABC):
         self.symmetric = symmetric
         self.per_channel = per_channel
         self.num_channels = num_channels
-        self.observer = observer
         self.enabled = enabled
         self.register_buffer('is_initialized', torch.tensor(False))
         self._calibration_mode = False
@@ -136,7 +134,7 @@ class IdentityQuantizer(BaseQuantizer):
     """
     
     def __init__(self):
-        super().__init__(observer=None, enabled=True)
+        super().__init__(enabled=True)
     
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """Return input as QuantTensor with identity scale."""

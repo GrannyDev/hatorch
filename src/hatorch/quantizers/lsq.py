@@ -9,10 +9,10 @@ from typing import Optional, Dict, Any, Union
 import torch
 import torch.nn as nn
 from torch import Tensor
+from typing_extensions import override
 
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
-from hatorch.observers.observers import Observer
 from hatorch.layers.quantized_tensor import QuantTensor
 
 
@@ -32,7 +32,6 @@ class LsqQuantizer(BaseQuantizer):
         symmetric: Whether to use symmetric quantization around zero (default: True)
         per_channel: Whether to use per-channel quantization (default: False)
         num_channels: Number of channels for per-channel quantization (required if per_channel=True)
-        observer: Observer for automatic scale initialization (default: None)
         enabled: Whether quantization is enabled (default: True)
         g: Gradient scale factor for LSQ (default: None, auto-computed if auto_compute_g=True)
         auto_compute_g: Whether to auto-compute g from tensor size (default: True)
@@ -49,7 +48,6 @@ class LsqQuantizer(BaseQuantizer):
         num_channels: Optional[int] = None,
         bit_width: int = 8,
         signed: bool = True,
-        observer: Optional[Observer] = None,
         enabled: bool = True,
         g: Optional[float] = None,
         auto_compute_g: bool = True,
@@ -59,7 +57,6 @@ class LsqQuantizer(BaseQuantizer):
             symmetric=symmetric,
             per_channel=per_channel,
             num_channels=num_channels,
-            observer=observer,
             enabled=enabled
         )
 
@@ -119,6 +116,44 @@ class LsqQuantizer(BaseQuantizer):
         
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
+
+    @override
+    def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
+        """
+        Set calibration mode.
+        
+        For activation quantizers in calibration mode:
+        - Unfreezes scale and zero_point to allow learning (minimize ||x_r - x||_F^2)
+        
+        When exiting calibration mode:
+        - Refreezes scale and zero_point for activation quantizers
+        
+        Note: Assumes all parameters are frozen before entering calibration mode.
+        Weight quantizers remain frozen throughout.
+        
+        Args:
+            mode: Whether to enable calibration mode
+            
+        Returns:
+            Self for method chaining
+        """
+        # Call parent class method to set the flag
+        super().calibration_mode_(mode)
+        
+        # Only unfreeze/refreeze activation quantizer parameters
+        if self.is_activation:
+            if mode:
+                # Entering calibration: unfreeze to allow learning
+                self.scale.requires_grad_(True)
+                if isinstance(self.zero_point, nn.Parameter):
+                    self.zero_point.requires_grad_(True)
+            else:
+                # Exiting calibration: freeze again
+                self.scale.requires_grad_(False)
+                if isinstance(self.zero_point, nn.Parameter):
+                    self.zero_point.requires_grad_(False)
+        
+        return self
     
     def _compute_g_from_tensor(self, x: Tensor) -> float:
         """
@@ -153,14 +188,26 @@ class LsqQuantizer(BaseQuantizer):
         g = 1.0 / math.sqrt(n * self.qp)
         return g
 
-    def _scales_initializer(self, mean: Tensor, std: Tensor):
+    def scale_zp_initializer(self, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
         with torch.no_grad():
-            init_scale = torch.max(abs(mean - 3 * std), abs(mean + 3 * std)) / (
-                    2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
-            init_scale = torch.max(init_scale, torch.tensor(1e-8))  # Ensure not too small
+            if not self.is_activation:
+                init_scale = torch.max(abs(mean_v - 3 * std_v), abs(mean_v + 3 * std_v)) / (
+                        2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
+                init_scale = torch.max(init_scale, torch.tensor(1e-8))  # Ensure not too small
+            else:
+                if self.per_channel:
+                    init_scale = torch.full((self.num_channels, ), (max_v - min_v) / (self.qp - self.qn))
+                    if not self.symmetric:
+                        init_zp = torch.full((self.num_channels, ), (min_v - self.qn * init_scale))
+                        self.zero_point.copy_(init_zp.to(self.zero_point.device))
+                else:
+                    init_scale = (max_v - min_v) / (self.qp - self.qn)
+                    if not self.symmetric:
+                        init_zp = (min_v - self.qn * init_scale)
+                        self.zero_point.copy_(init_zp.to(self.zero_point.device))
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
-    
+
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
@@ -174,7 +221,6 @@ class LsqQuantizer(BaseQuantizer):
         # Extract tensor if QuantTensor input
         if isinstance(x, QuantTensor):
             x = x.value
-        
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
             self.g = self._compute_g_from_tensor(x)
@@ -183,15 +229,19 @@ class LsqQuantizer(BaseQuantizer):
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
         
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
-        if not self._scale_initialized and self.observer is None and not self.calibration_mode:
+        if not self._scale_initialized:
             if self.per_channel:
                 # Compute stats per channel (assumes channel dim=0)
-                mean = x.mean(dim=list(range(1, x.ndim)), keepdim=False)
-                std = x.std(dim=list(range(1, x.ndim)), keepdim=False)
+                mean_v = x.mean(dim=list(range(1, x.ndim)), keepdim=False)
+                std_v = x.std(dim=list(range(1, x.ndim)), keepdim=False)
+                max_v = x.amax(dim=list(range(1, x.ndim)), keepdim=False)
+                min_v = x.amin(dim=list(range(1, x.ndim)), keepdim=False)
             else:
-                mean = x.mean()
-                std = x.std()
-            self._scales_initializer(mean, std)
+                mean_v = x.mean()
+                std_v = x.std()
+                max_v = x.max()
+                min_v = x.min()
+            self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
         if not self.enabled:
             # Return as QuantTensor with identity quantization
@@ -203,18 +253,9 @@ class LsqQuantizer(BaseQuantizer):
                 signed=self.signed,
             )
         
-        # In calibration mode, observe statistics instead of quantizing
-        if self.calibration_mode:
-            self.observe_tensor(x, self.per_channel)
-            return QuantTensor(
-                value=x,
-                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-                zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
-                bit_width=self.bit_width,
-                signed=self.signed,
-            )
-        
-        # Apply quantization
+        # Apply quantization (works for both calibration and normal training/inference)
+        # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
+        # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
         quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp, self.g)
         # Return as QuantTensor with scale information
         return QuantTensor(
@@ -226,7 +267,7 @@ class LsqQuantizer(BaseQuantizer):
         )
 
     
-    def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> None:
+    def _initialize_from_qparams(self, qparams: Dict[str, Any]) -> NotImplementedError:
         """
         Initialize scale and zero_point from observer statistics.
         
@@ -237,7 +278,7 @@ class LsqQuantizer(BaseQuantizer):
         Args:
             qparams: Dictionary containing 'min_val', 'max_val', and optionally 'mean'
         """
-        self._scales_initializer(qparams['mean'], qparams['std'])
+        return NotImplementedError("LSQ+ doesn't use observer-based initialization.")
 
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""

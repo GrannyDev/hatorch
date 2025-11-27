@@ -1,7 +1,7 @@
 """untrained VGG11-CIFAR100 QAT with int weights & activations"""
 
 import torch
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, LinearLR, CosineAnnealingLR, SequentialLR
 
 from hatorch.datasets import DatasetName
 from hatorch.models import VGG
@@ -15,9 +15,9 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import uniform_8bit_config, ModelQuantConfig, mixed_precision_config
 
-EPOCHS = 90
+EPOCHS = 20
 DEVICE = "cuda"
-LR = 0.001
+LR = 0.01
 BATCH_SIZE = 128
 LSQ_BITS = 2
 
@@ -38,14 +38,11 @@ def main():
         per_channel_weights=True
     )
     model_config = ModelQuantConfig(default_config=layer_config)
-    quant_model = transforms_utils.quantize_model(model.model, model_config, inplace=True)
+    transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(quant_model)
 
     # Move model to device before calibration
     model.to_device(DEVICE)
-
-    # Calibration on real training data (if observers are used)
-    # transforms_utils.calibrate_model(model.model, train_loader, num_batches=10, device=DEVICE)
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
@@ -71,6 +68,10 @@ def main():
         lr_scheduler=scheduler,
         args=args,
     )
+
+    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9, weight_decay=5e-4)
+    trainer.calibrate(optimizer_calib, num_epochs=2, tqdm_steps=50)
 
     # Execute training
     trainer.train()

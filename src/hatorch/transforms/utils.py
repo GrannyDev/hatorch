@@ -185,64 +185,21 @@ def set_quantizers_to_mode(
             else:
                 raise ValueError(f"Unknown mode: {mode}")
 
+def freeze_model_parameters(model: nn.Module) -> Dict[int, bool]:
+    # start by storing the requires_grad state of each parameter in a dict
+    param_states = {id(p): p.requires_grad for p in model.parameters()}
 
-def calibrate_model(
-    model: nn.Module,
-    dataloader: torch.utils.data.DataLoader,
-    num_batches: int = 100,
-    device: Optional[torch.device] = None,
-) -> None:
-    """
-    Calibrate quantizers in a model using data from a dataloader.
-    
-    This runs the model in calibration mode to collect statistics for
-    initializing quantization parameters.
-    
-    Args:
-        model: Model with quantizers to calibrate
-        dataloader: DataLoader providing calibration data
-        num_batches: Number of batches to use for calibration
-        device: Device to run calibration on (default: model's current device)
-    """
-    # Set model to calibration mode
-    model.eval()
-    set_quantizers_to_mode(model, 'calibration')
-    
-    # Determine device
-    if device is None:
-        device = next(model.parameters()).device
-    
-    # Run calibration
-    with torch.no_grad():
-        for i, batch in enumerate(dataloader):
-            if i >= num_batches:
-                break
-            
-            # Handle different batch formats
-            if isinstance(batch, (tuple, list)):
-                inputs = batch[0]
-            else:
-                inputs = batch
-            
-            # If inputs has an extra batch dimension from DataLoader collation, squeeze it
-            # This happens when the dataset items are already batched
-            if inputs.dim() == 5 and inputs.size(0) == 1:
-                inputs = inputs.squeeze(0)
-            
-            inputs = inputs.to(device)
-            
-            # Forward pass to collect statistics
-            model(inputs)
-    
-    # Initialize quantizers from collected statistics
-    for module in model.modules():
-        if isinstance(module, BaseQuantizer):
-            if module.observer is not None and module.observer.count > 0:
-                module.initialize_from_observer()
-    
-    # Set back to training mode
-    set_quantizers_to_mode(model, 'training')
+    # then set requires_grad to False for all parameters
+    for param in model.parameters():
+        param.requires_grad = False
 
+    return param_states
+
+def unfreeze_model_parameters(model: nn.Module, param_states: Dict[int, bool]) -> None:
+    # restore the requires_grad state of each parameter from the provided dict
+    for param in model.parameters():
+        if id(param) in param_states:
+            param.requires_grad = param_states[id(param)]
 
 def freeze_quantizer_parameters(model: nn.Module) -> None:
     """
