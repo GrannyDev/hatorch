@@ -2,7 +2,7 @@
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 
 import os
-from typing import Optional, Callable, List
+from typing import Optional, Callable, List, Union
 import shutil
 
 import torch
@@ -23,9 +23,10 @@ from .callbacks import (
     SaveOptimizerCallback,
     SaveLRSchedulerCallback,
 )
+
+from hatorch.transforms import utils as transforms_utils
+
 from .utils import (
-    enable_full_determinism,
-    set_seed,
     EvaluationStrategy,
     SaveStrategy,
     LoggingStrategy,
@@ -80,14 +81,105 @@ class Trainer:
         # Setup loggers
         self.summary_writer = SummaryWriter(self.args.output_dir)
 
-        # Seed
-        if self.args.full_determinism:
-            enable_full_determinism(self.args.seed)
-        else:
-            set_seed(self.args.seed)
-
         # Callback "on_init_end"
         self._call_callbacks("on_init_end")
+
+    def calibrate(
+        self,
+        optimizer: torch.optim.Optimizer,
+        num_epochs: Optional[int] = None,
+        num_batches: Optional[int] = None,
+        tqdm_steps: int = 50,
+    ):
+        """
+        Calibrate quantizers by running forward and backward passes.
+        
+        Args:
+            optimizer: Optimizer for calibration (typically SGD with small LR)
+            num_epochs: Number of full epochs for calibration (mutually exclusive with num_batches)
+            num_batches: Number of batches for calibration (mutually exclusive with num_epochs)
+            tqdm_steps: Frequency of progress bar updates
+        """
+        if num_epochs is None and num_batches is None:
+            raise ValueError("Must specify either num_epochs or num_batches for calibration")
+        if num_epochs is not None and num_batches is not None:
+            raise ValueError("Cannot specify both num_epochs and num_batches")
+        
+        logger.info("Starting calibration phase")
+        
+        # Freeze model parameters and set quantizers to calibration mode
+        frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
+        transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
+        
+        self.model.model.train()
+        
+        if num_epochs is not None:
+            # Calibrate for specified number of epochs
+            for epoch in range(num_epochs):
+                self._calibrate_one_epoch(optimizer, epoch + 1, num_epochs, tqdm_steps)
+        else:
+            # Calibrate for specified number of batches
+            self._calibrate_batches(optimizer, num_batches, tqdm_steps)
+        
+        # Restore quantizers to training mode and unfreeze parameters
+        transforms_utils.set_quantizers_to_mode(self.model.model, "training")
+        transforms_utils.unfreeze_model_parameters(self.model.model, frozen_params)
+        
+        logger.info("Calibration phase completed")
+    
+    def _calibrate_one_epoch(self, optimizer, current_epoch, total_epochs, tqdm_steps):
+        """Run calibration for one full epoch."""
+        progress_bar = tqdm(
+            self.train_loader,
+            desc=f"Calibration Epoch {current_epoch}/{total_epochs}",
+            unit="batch",
+            dynamic_ncols=True,
+            colour="yellow",
+        )
+        
+        for batch_idx, (inputs, targets) in enumerate(progress_bar):
+            inputs, targets = inputs.to(self.device), targets.to(self.device)
+            optimizer.zero_grad()
+            outputs = self.model.model(inputs)
+            loss = self.compute_loss_func(outputs, targets)
+            loss.backward()
+            optimizer.step()
+            
+            if batch_idx % tqdm_steps == 0:
+                progress_bar.set_postfix(loss=f"{loss.item():.4f}")
+        
+        logger.info(f"Calibration Epoch {current_epoch}/{total_epochs} completed")
+    
+    def _calibrate_batches(self, optimizer, num_batches, tqdm_steps):
+        """Run calibration for a specified number of batches."""
+        progress_bar = tqdm(
+            total=num_batches,
+            desc=f"Calibration",
+            unit="batch",
+            dynamic_ncols=True,
+            colour="yellow",
+        )
+        
+        batch_count = 0
+        for inputs, targets in self.train_loader:
+            if batch_count >= num_batches:
+                break
+                
+            inputs, targets = inputs.to(self.device), targets.to(self.device)
+            optimizer.zero_grad()
+            outputs = self.model.model(inputs)
+            loss = self.compute_loss_func(outputs, targets)
+            loss.backward()
+            optimizer.step()
+            
+            if batch_count % tqdm_steps == 0:
+                progress_bar.set_postfix(loss=f"{loss.item():.4f}")
+            
+            progress_bar.update(1)
+            batch_count += 1
+        
+        progress_bar.close()
+        logger.info(f"Calibration completed after {batch_count} batches")
 
     def _create_output_dir(self):
         args = self.args

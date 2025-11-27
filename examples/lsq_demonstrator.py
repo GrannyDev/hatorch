@@ -3,8 +3,7 @@ from torch.autograd import Variable
 import matplotlib.pyplot as plt
 import matplotlib
 
-from autograd.lsq_uniform_quantizer import LsqUniformQuantizer
-from autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
+from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 
 # matplotlib.use("pgf")
 # matplotlib.rcParams.update({
@@ -38,40 +37,33 @@ alpha_grads_rscm = []
 
 
 # Compute for both quantizers
-for i in range(4100):
-    value = (i * 0.01) - 21
+for i in range(2000):
+    value = (i * 0.01) - 10
     weight = Variable(torch.Tensor([value]), requires_grad=True)
-    alpha_int4 = torch.ones(1, requires_grad=True)
-    alpha_rscm = torch.ones(1, requires_grad=True)
+    alpha_int4 = torch.ones([], requires_grad=True)
+    bias_int4 = torch.zeros([], requires_grad=True)
     is_init = torch.Tensor([True])
 
     ws.append(weight.data.item())
 
     # INT4 quantization
-    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, Qn, Qp, g, is_init)
+    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, bias_int4, Qn, Qp, g)
     wqs_int4.append(w_q_int4.data.item())
     w_q_int4.backward(retain_graph=True)
     alpha_grads_int4.append(alpha_int4.grad.item())
 
-    # RSCM quantization (run separately to prevent in-place gradient overwrite)
-    weight_rscm = Variable(torch.Tensor([value]), requires_grad=True)
-    w_q_rscm = LsqNonUniformQuantizer.apply(weight_rscm, alpha_rscm, targets, Qn_rscm, Qp_rscm, g)
-    wqs_rscm.append(w_q_rscm.data.item())
-    w_q_rscm.backward(retain_graph=True)
-    alpha_grads_rscm.append(alpha_rscm.grad.item())
-
 # Plot vhat comparison
 plt.subplot(2, 1, 1)
 plt.plot(ws, wqs_int4, label='INT4', color='#5e81ac', alpha=0.8)
-plt.plot(ws, wqs_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
-plt.title('LSQ quantizer for INT4 and the RSCM in Fig. 6', fontsize=15)
+# plt.plot(ws, wqs_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
+plt.title('LSQ quantizer for INT4', fontsize=15)
 plt.ylabel('vhat', fontsize=15)
 plt.legend()
 
 # Plot gradient comparison
 plt.subplot(2, 1, 2)
 plt.plot(ws, alpha_grads_int4, label='INT4', color='#5e81ac', alpha=0.8)
-plt.plot(ws, alpha_grads_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
+# plt.plot(ws, alpha_grads_rscm, label='Fig. 6', color='#b48ead', alpha=0.8)
 plt.xlabel('v', fontsize=15)
 plt.ylabel('dvhat/ds', fontsize=15)
 plt.legend()
