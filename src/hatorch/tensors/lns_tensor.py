@@ -31,8 +31,8 @@ class LNSTensor:
         scale: Tensor,
         zero_point: Optional[Tensor] = None,
         log_base: float = 2.0,
-        exponent_msb: int = 0,
-        exponent_lsb: int = 0,
+        exponent_msb: int = -1,
+        exponent_lsb: int = -3,
         signed_exponent: bool = False,
     ):
         """
