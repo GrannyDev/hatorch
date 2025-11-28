@@ -152,7 +152,6 @@ class LsqQuantizer(BaseQuantizer):
                 self.scale.requires_grad_(False)
                 if isinstance(self.zero_point, nn.Parameter):
                     self.zero_point.requires_grad_(False)
-        
         return self
     
     def _compute_g_from_tensor(self, x: Tensor) -> float:
@@ -207,6 +206,8 @@ class LsqQuantizer(BaseQuantizer):
                         self.zero_point.copy_(init_zp.to(self.zero_point.device))
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
+            self.scale.requires_grad_(True)
+            self.scale.register_hook(lambda grad: grad * self.g)
 
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """
@@ -260,8 +261,8 @@ class LsqQuantizer(BaseQuantizer):
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,
-            scale=self.scale.detach().clone() if self.per_channel else self.scale.detach(),
-            zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
+            scale=self.scale,
+            zero_point=self.zero_point,
             bit_width=self.bit_width,
             signed=self.signed,
         )

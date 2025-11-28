@@ -15,9 +15,9 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import uniform_8bit_config, ModelQuantConfig, mixed_precision_config
 
-EPOCHS = 20
+EPOCHS = 1
 DEVICE = "cuda"
-LR = 0.01
+LR = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 2
 
@@ -34,7 +34,7 @@ def main():
         weight_bits=LSQ_BITS,
         activation_bits=LSQ_BITS,
         quantize_bias=False,
-        affine_activations=True,
+        affine_activations=False,
         per_channel_weights=True
     )
     model_config = ModelQuantConfig(default_config=layer_config)
@@ -69,9 +69,10 @@ def main():
         args=args,
     )
 
+
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9, weight_decay=5e-4)
-    trainer.calibrate(optimizer_calib, num_epochs=2, tqdm_steps=50)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9, weight_decay=5e-4)
+    trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()
