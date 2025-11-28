@@ -230,7 +230,6 @@ def mixed_precision_config(
         kwargs={
             'bit_width': weight_bits,
             'signed': True,
-            'observer': None,
         }
     )
     
@@ -242,7 +241,6 @@ def mixed_precision_config(
         kwargs={
             'bit_width': activation_bits,
             'signed': False,
-            'observer': None,
         }
     )
     
