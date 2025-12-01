@@ -11,7 +11,7 @@ import torch.nn as nn
 from torch import Tensor
 from typing_extensions import override
 
-from hatorch.quantizers.base import BaseQuantizer
+from .base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
 from hatorch.layers.quantized_tensor import QuantTensor
 

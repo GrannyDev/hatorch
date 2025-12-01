@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from hatorch.tensors.lns_tensor import LNSTensor
-from hatorch.quantizers.base import BaseQuantizer, IdentityQuantizer
+from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
 
 
 class LNSLinear(nn.Module):

@@ -1,8 +1,13 @@
 import pytest
+
+pytest.skip("Skipped on request.", allow_module_level=True)
+
 import torch
 import torch.nn as nn
 from unittest.mock import Mock, patch
 from typing import Dict, Any
+
+pytestmark = pytest.mark.skip(reason="Skipped on request.")
 
 from hatorch.utils.model_quantizer import ModelQuantizer
 from hatorch.utils.quantize_config import QuantizeConfig

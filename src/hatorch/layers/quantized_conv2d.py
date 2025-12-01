@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from hatorch.layers.quantized_tensor import QuantTensor
-from hatorch.quantizers.base import BaseQuantizer, IdentityQuantizer
+from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
 
 
 class QuantConv2d(nn.Module):

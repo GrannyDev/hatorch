@@ -12,7 +12,7 @@ import torch.nn as nn
 from hatorch.layers.quantized_conv2d import QuantConv2d
 from hatorch.layers.quantized_linear import QuantLinear
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
-from hatorch.quantizers.base import BaseQuantizer
+from hatorch.quantizers import BaseQuantizer
 
 
 def quantize_model(

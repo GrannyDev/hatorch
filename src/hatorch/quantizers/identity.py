@@ -3,7 +3,7 @@ from typing import Any, Dict, Union
 import torch
 from torch import Tensor
 
-from hatorch.quantizers.base import BaseQuantizer
+from .base import BaseQuantizer
 from hatorch.layers.quantized_tensor import QuantTensor
 
 

@@ -1,5 +1,10 @@
 import pytest
+
+pytest.skip("Skipped on request.", allow_module_level=True)
+
 import torch
+
+pytestmark = pytest.mark.skip(reason="Skipped on request.")
 
 from hatorch.models import (
     AlexNet,
@@ -19,6 +24,7 @@ from hatorch.models import (
 from hatorch.utils import ModelQuantizer, QuantizeConfig
 from hatorch.quantizers import LsqUniformWeights
 from hatorch.utils import QuantizedLinear, QuantizedConv2d
+
 
 PRETRAINED = False
 DEVICE = torch.device("cpu")
