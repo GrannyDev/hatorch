@@ -146,7 +146,7 @@ class IdentityQuantizer(BaseQuantizer):
         return QuantTensor(
             value=x,
             scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-            zero_point=None,
+            zero_point=torch.tensor(0, device=x.device, dtype=x.dtype),
             bit_width=None,
             signed=True,
         )

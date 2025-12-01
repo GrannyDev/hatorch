@@ -57,13 +57,12 @@ See `examples/`
 - [x] Solve quantizer detached gradients computation
 - [x] Create a QTensor class
 - [ ] Rewrite QTensor compatible layers
-- [ ] Write both graph transformations
 - [x] Update interface
 - [ ] Add universal quantizer
-- [ ] Add per channel qat to universal quantizer
-- [ ] Add zero point to universal quantizer
+- [x] Add per channel qat to universal quantizer
+- [x] Add zero point to universal quantizer
 - [ ] Add custom fixed-point scaling support
-- [ ] Handle batch-norm folding
+- [x] Handle batch-norm folding
 - [ ] Handle bias quantization and fusion ??
 - [ ] Add actual LUTs
 - [x] Add calibration via observers

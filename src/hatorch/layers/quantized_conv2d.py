@@ -6,7 +6,7 @@ using QuantTensor for proper quantization flow and configurable quantizers.
 """
 
 import math
-from typing import Optional, Union
+from typing import Optional, Union, Literal
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -14,6 +14,7 @@ from torch import Tensor
 
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.base import BaseQuantizer, IdentityQuantizer
+from quantized_tensor import QuantTensor
 
 
 class QuantConv2d(nn.Module):
@@ -48,6 +49,8 @@ class QuantConv2d(nn.Module):
         dilation: Union[int, tuple] = 1,
         groups: int = 1,
         bias: bool = True,
+        padding_mode: Literal["zeros", "reflect", "replicate", "circular"] = "zeros",
+        reversed_padding_repeated_twice: list[int] = None,
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
@@ -61,6 +64,8 @@ class QuantConv2d(nn.Module):
         self.stride = stride if isinstance(stride, tuple) else (stride, stride)
         self.padding = padding if isinstance(padding, tuple) else (padding, padding)
         self.dilation = dilation if isinstance(dilation, tuple) else (dilation, dilation)
+        self.padding_mode = padding_mode
+        self.reversed_padding_repeated_twice = reversed_padding_repeated_twice
         self.groups = groups
         self.return_quant_tensor = return_quant_tensor
         
@@ -104,11 +109,9 @@ class QuantConv2d(nn.Module):
 
         # Quantize bias if present (returns QuantTensor)
         if self.bias is not None:
-            quant_bias_qt = self.bias_quantizer(self.bias)
-            quant_bias = quant_bias_qt.value
+            quant_bias = self.bias_quantizer(self.bias).value
         else:
             quant_bias = None
-            quant_bias_qt = None
 
         # Reshape scales/zero_points for per-channel quantization (channel-first)
         if quant_weight_qt.value.numel() > 1:
@@ -120,8 +123,16 @@ class QuantConv2d(nn.Module):
                 quant_weight_qt.zero_point = quant_weight_qt.zero_point.view(new_shape)
         
         # Perform convolution with quantized values (extract .value from QuantTensors)
+        if self.padding_mode != "zeros":
+            x = F.pad(
+                quant_input_qt.value,
+                self.reversed_padding_repeated_twice,
+                mode=self.padding_mode,
+            )
+        else:
+            x = quant_input_qt.value
         output = F.conv2d(
-            quant_input_qt.value * quant_input_qt.scale + quant_input_qt.zero_point,
+            x * quant_input_qt.scale + quant_input_qt.zero_point,
             quant_weight_qt.value * quant_weight_qt.scale + quant_weight_qt.zero_point,
             quant_bias,
             stride=self.stride,
@@ -199,6 +210,8 @@ class QuantConv2d(nn.Module):
             dilation=conv.dilation,
             groups=conv.groups,
             bias=conv.bias is not None,
+            padding_mode=conv.padding_mode,
+            reversed_padding_repeated_twice=conv._reversed_padding_repeated_twice, # No idea why this is private
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
