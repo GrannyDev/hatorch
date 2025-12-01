@@ -1,9 +1,11 @@
-from typing import Optional, Union
-import torch
+from typing import Optional
+
 from torch import Tensor
 
+from hatorch.tensors.quantized_tensor import QuantizedTensor
 
-class IntTensor:
+
+class IntTensor(QuantizedTensor):
     """
     A Brevitas-style quantized tensor that holds the quantized values along with
     scale and zero-point quantization parameters.
@@ -34,11 +36,7 @@ class IntTensor:
             bit_width: The bit width used for quantization (default: None).
             signed: Whether the quantization is signed (default: True).
         """
-        self.value = value
-        self.scale = scale
-        self.zero_point = (
-            zero_point if zero_point is not None else torch.zeros_like(scale)
-        )
+        super().__init__(value=value, scale=scale, zero_point=zero_point)
         self.bit_width = bit_width
         self.signed = signed
 
@@ -49,13 +47,13 @@ class IntTensor:
         Returns:
             A new IntTensor with detached tensors.
         """
+        value, scale, zero_point = self._detach_common()
+        bit_width = self.bit_width.detach() if self.bit_width is not None else None
         return IntTensor(
-            value=self.value.detach(),
-            scale=self.scale.detach(),
-            zero_point=(
-                self.zero_point.detach() if self.zero_point is not None else None
-            ),
-            bit_width=self.bit_width.detach() if self.bit_width is not None else None,
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
+            bit_width=bit_width,
             signed=self.signed,
         )
 
@@ -66,11 +64,13 @@ class IntTensor:
         Returns:
             A new IntTensor with cloned tensors.
         """
+        value, scale, zero_point = self._clone_common()
+        bit_width = self.bit_width.clone() if self.bit_width is not None else None
         return IntTensor(
-            value=self.value.clone(),
-            scale=self.scale.clone(),
-            zero_point=self.zero_point.clone() if self.zero_point is not None else None,
-            bit_width=self.bit_width.clone() if self.bit_width is not None else None,
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
+            bit_width=bit_width,
             signed=self.signed,
         )
 
@@ -81,52 +81,16 @@ class IntTensor:
         Returns:
             A new IntTensor with converted tensors.
         """
-        return IntTensor(
-            value=self.value.to(*args, **kwargs),
-            scale=self.scale.to(*args, **kwargs),
-            zero_point=(
-                self.zero_point.to(*args, **kwargs)
-                if self.zero_point is not None
-                else None
-            ),
-            bit_width=(
-                self.bit_width.to(*args, **kwargs)
-                if self.bit_width is not None
-                else None
-            ),
-            signed=self.signed,
+        value, scale, zero_point = self._to_common(*args, **kwargs)
+        bit_width = (
+            self.bit_width.to(*args, **kwargs) if self.bit_width is not None else None
         )
-
-    def cpu(self) -> "IntTensor":
-        """Move all tensors to CPU."""
-        return self.to("cpu")
-
-    def cuda(self, device: Optional[Union[int, str]] = None) -> "IntTensor":
-        """Move all tensors to CUDA."""
-        return self.to("cuda" if device is None else f"cuda:{device}")
-
-    @property
-    def device(self) -> torch.device:
-        """Return the device of the value tensor."""
-        return self.value.device
-
-    @property
-    def dtype(self) -> torch.dtype:
-        """Return the dtype of the value tensor."""
-        return self.value.dtype
-
-    @property
-    def shape(self) -> torch.Size:
-        """Return the shape of the value tensor."""
-        return self.value.shape
-
-    @property
-    def requires_grad(self) -> bool:
-        """Check if any tensor requires gradients."""
-        return (
-            self.value.requires_grad
-            or self.scale.requires_grad
-            or (self.zero_point is not None and self.zero_point.requires_grad)
+        return IntTensor(
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
+            bit_width=bit_width,
+            signed=self.signed,
         )
 
     def __repr__(self) -> str:

@@ -6,12 +6,14 @@ stores affine dequantization metadata (scale/zero_point) for improved accuracy
 when interfacing with standard neural network layers.
 """
 
-from typing import Optional, Union
-import torch
+from typing import Optional
+
 from torch import Tensor
 
+from hatorch.tensors.quantized_tensor import QuantizedTensor
 
-class LNSTensor:
+
+class LNSTensor(QuantizedTensor):
     """
     Log-Number-System tensor carrying its affine dequantization metadata.
 
@@ -50,11 +52,7 @@ class LNSTensor:
         if exponent_msb < exponent_lsb:
             raise ValueError("exponent_msb must be >= exponent_lsb")
 
-        self.value = value
-        self.scale = scale
-        self.zero_point = (
-            zero_point if zero_point is not None else torch.zeros_like(scale)
-        )
+        super().__init__(value=value, scale=scale, zero_point=zero_point)
         self.log_base = float(log_base)
         self.exponent_msb = int(exponent_msb)
         self.exponent_lsb = int(exponent_lsb)
@@ -67,12 +65,11 @@ class LNSTensor:
         Returns:
             A new LNSTensor with detached tensors.
         """
+        value, scale, zero_point = self._detach_common()
         return LNSTensor(
-            value=self.value.detach(),
-            scale=self.scale.detach(),
-            zero_point=(
-                self.zero_point.detach() if self.zero_point is not None else None
-            ),
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
             log_base=self.log_base,
             exponent_msb=self.exponent_msb,
             exponent_lsb=self.exponent_lsb,
@@ -81,10 +78,11 @@ class LNSTensor:
 
     def clone(self) -> "LNSTensor":
         """Create a deep copy of this LNSTensor."""
+        value, scale, zero_point = self._clone_common()
         return LNSTensor(
-            value=self.value.clone(),
-            scale=self.scale.clone(),
-            zero_point=self.zero_point.clone() if self.zero_point is not None else None,
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
             log_base=self.log_base,
             exponent_msb=self.exponent_msb,
             exponent_lsb=self.exponent_lsb,
@@ -98,56 +96,21 @@ class LNSTensor:
         Returns:
             A new LNSTensor with converted tensors.
         """
+        value, scale, zero_point = self._to_common(*args, **kwargs)
         return LNSTensor(
-            value=self.value.to(*args, **kwargs),
-            scale=self.scale.to(*args, **kwargs),
-            zero_point=(
-                self.zero_point.to(*args, **kwargs)
-                if self.zero_point is not None
-                else None
-            ),
+            value=value,
+            scale=scale,
+            zero_point=zero_point,
             log_base=self.log_base,
             exponent_msb=self.exponent_msb,
             exponent_lsb=self.exponent_lsb,
             signed_exponent=self.signed_exponent,
         )
 
-    def cpu(self) -> "LNSTensor":
-        """Move all tensors to CPU."""
-        return self.to("cpu")
-
-    def cuda(self, device: Optional[Union[int, str]] = None) -> "LNSTensor":
-        """Move all tensors to CUDA."""
-        return self.to("cuda" if device is None else f"cuda:{device}")
-
-    @property
-    def device(self) -> torch.device:
-        """Return the device of the value tensor."""
-        return self.value.device
-
-    @property
-    def dtype(self) -> torch.dtype:
-        """Return the dtype of the value tensor."""
-        return self.value.dtype
-
-    @property
-    def shape(self) -> torch.Size:
-        """Return the shape of the value tensor."""
-        return self.value.shape
-
     @property
     def bit_width(self) -> int:
         """Return total bit width derived from exponent bounds."""
         return self.exponent_msb - self.exponent_lsb + 2
-
-    @property
-    def requires_grad(self) -> bool:
-        """Check if any tensor requires gradients."""
-        return (
-            self.value.requires_grad
-            or self.scale.requires_grad
-            or (self.zero_point is not None and self.zero_point.requires_grad)
-        )
 
     def __repr__(self) -> str:
         """Return a string representation of the LNSTensor."""
