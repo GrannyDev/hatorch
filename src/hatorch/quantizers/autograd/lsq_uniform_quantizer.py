@@ -27,7 +27,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
         ctx.other = (qn, qp, g)
-        return rounded * scale + bias
+        return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -47,26 +47,22 @@ class LsqUniformQuantizer(torch.autograd.Function):
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original
-            grad_x = grad_output * mask_x
+            grad_x = grad_output * mask_x / scale
         if ctx.needs_input_grad[1]:
-            # compute interior delta
-            delta = - scaled + scaled.round()  # interior contribution
-            # create contribution tensor and fill per region
-            contrib = delta.clone()  # start with interior values
-            mask = scaled < qn
-            if mask.any():
-                contrib[mask] = qn
-            mask = scaled > qp
-            if mask.any():
-                contrib[mask] = qp
-            # grad_scale is sum( grad_output * g * contrib )
-            grad_scale = (grad_output * g * contrib).sum(dim=sum_dims)
+            delta = -scaled / scale
+            contrib = delta.clone()
+            mask_saturated = (scaled < qn) | (scaled > qp)
+            if mask_saturated.any():
+                contrib[mask_saturated] = 0
+            grad_scale = (grad_output * contrib).sum(dim=sum_dims)
         if ctx.needs_input_grad[2]:
-            # zero point gradient: -1 inside range, 0 when clipped
-            inside = (scaled > qn) & (scaled < qp)
-            outside = ~inside
-            grad_bias = (grad_output * g * outside).sum(dim=sum_dims)
+            grad_bias_contrib = -1.0 / scale
+            # Zero out gradients if saturated (Bias shouldn't move if we are clamped)
+            mask_active = (scaled > qn) & (scaled < qp)
+            grad_bias_contrib = grad_bias_contrib * mask_active.float()
+            # Sum unscaled gradients
+            grad_bias = (grad_output * grad_bias_contrib).sum(dim=sum_dims)
 
-            # other grads (qn, qp, g, is_init) are None (not learned)
+        # other grads (qn, qp, g, is_init) are None (not learned)
         return grad_x, grad_scale, grad_bias, None, None, None
 

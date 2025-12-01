@@ -152,7 +152,6 @@ class LsqQuantizer(BaseQuantizer):
                 self.scale.requires_grad_(False)
                 if isinstance(self.zero_point, nn.Parameter):
                     self.zero_point.requires_grad_(False)
-        
         return self
     
     def _compute_g_from_tensor(self, x: Tensor) -> float:
@@ -208,6 +207,19 @@ class LsqQuantizer(BaseQuantizer):
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
+            # add back hooks for gradients normalization
+            # only useful is the dequantization is not done in the quantizer
+            # a bit hacky but works
+            did_scale_required_grad = self.scale.requires_grad
+            self.scale.requires_grad_(True)
+            self.scale.register_hook(lambda grad: grad * self.g)
+            self.scale.requires_grad_(did_scale_required_grad)
+            if not self.symmetric and self.is_activation:
+                did_zero_point_required_grad = self.zero_point.requires_grad
+                self.zero_point.requires_grad_(True)
+                self.zero_point.register_hook(lambda grad: grad * self.g)
+                self.zero_point.requires_grad_(did_zero_point_required_grad)
+
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
@@ -260,8 +272,8 @@ class LsqQuantizer(BaseQuantizer):
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,
-            scale=self.scale.detach().clone() if self.per_channel else self.scale.detach(),
-            zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
+            scale=self.scale,
+            zero_point=self.zero_point,
             bit_width=self.bit_width,
             signed=self.signed,
         )

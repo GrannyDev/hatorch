@@ -52,7 +52,7 @@ for i in range(2000):
     ws.append(weight.data.item())
 
     # INT4 quantization
-    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, bias_int4, Qn, Qp, g)
+    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, bias_int4, Qn, Qp, g) * alpha_int4 + bias_int4
     output = w_q_int4 + bias
 
     # Backward pass
@@ -210,5 +210,15 @@ if conv.activation_quantizer.scale.grad is not None:
     print(f"  Min:  {act_scale_grad.min().item():.6e}")
 else:
     print("\nActivation Scale Gradient: None")
+
+# Activation zero-point gradients
+if conv.activation_quantizer.zero_point is not None and conv.activation_quantizer.zero_point.grad is not None:
+    act_zp_grad = conv.activation_quantizer.zero_point.grad
+    print(f"\nActivation Zero-Point Gradient:")
+    print(f"  Max:  {act_zp_grad.max().item():.6e}")
+    print(f"  Mean: {act_zp_grad.mean().item():.6e}")
+    print(f"  Min:  {act_zp_grad.min().item():.6e}")
+else:
+    print("\nActivation Zero-Point Gradient: None")
 
 print("\n" + "="*80)

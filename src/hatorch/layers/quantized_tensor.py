@@ -28,7 +28,7 @@ class QuantTensor:
         value: Tensor,
         scale: Tensor,
         zero_point: Optional[Tensor] = None,
-        bit_width: Optional[Tensor] = None,
+        bit_width: Optional[int] = None,
         signed: bool = True,
     ):
         """

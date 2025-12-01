@@ -91,9 +91,23 @@ class QuantLinear(nn.Module):
         else:
             quant_bias = None
             quant_bias_qt = None
+
+        # Reshape scales/zero_points for per-channel quantization (channel-first)
+        if quant_weight_qt.value.numel() > 1:
+            # Weight: [out_channels, in_channels/groups, kH, kW]
+            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
+            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.ndim - 1)
+            quant_weight_qt.scale = quant_weight_qt.scale.view(new_shape)
+            if quant_weight_qt.zero_point is not None:
+                quant_weight_qt.zero_point = quant_weight_qt.zero_point.view(new_shape)
         
         # Perform linear operation with quantized values (extract .value from QuantTensors)
-        output = F.linear(quant_input_qt.value, quant_weight_qt.value, quant_bias)
+        # Note: quantizers return dequantized values in .value
+        output = F.linear(
+            quant_input_qt.value * quant_input_qt.scale + quant_input_qt.zero_point,
+            quant_weight_qt.value * quant_weight_qt.scale + quant_weight_qt.zero_point,
+            quant_bias
+        )
         
         # Return as QuantTensor if requested
         if self.return_quant_tensor:
