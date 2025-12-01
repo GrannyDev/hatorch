@@ -34,7 +34,7 @@ def main():
         weight_bits=LSQ_BITS,
         activation_bits=LSQ_BITS,
         quantize_bias=False,
-        affine_activations=False,
+        affine_activations=True,
         per_channel_weights=True
     )
     model_config = ModelQuantConfig(default_config=layer_config)
@@ -68,7 +68,6 @@ def main():
         lr_scheduler=scheduler,
         args=args,
     )
-
 
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9, weight_decay=5e-4)

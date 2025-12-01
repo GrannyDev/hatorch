@@ -206,8 +206,19 @@ class LsqQuantizer(BaseQuantizer):
                         self.zero_point.copy_(init_zp.to(self.zero_point.device))
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
+
+            # add back hooks for gradients normalization
+            # only useful is the dequantization is not done in the quantizer
+            # a bit hacky but works
+            did_scale_required_grad = self.scale.requires_grad
             self.scale.requires_grad_(True)
             self.scale.register_hook(lambda grad: grad * self.g)
+            self.scale.requires_grad_(did_scale_required_grad)
+            if not self.symmetric and self.is_activation:
+                did_zero_point_required_grad = self.zero_point.requires_grad
+                self.zero_point.requires_grad_(True)
+                self.zero_point.register_hook(lambda grad: grad * self.g)
+                self.zero_point.requires_grad_(did_zero_point_required_grad)
 
     def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
         """
