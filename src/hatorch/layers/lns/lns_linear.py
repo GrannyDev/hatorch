@@ -2,7 +2,7 @@
 Quantized linear (fully connected) layer.
 
 This module provides a quantized version of PyTorch's Linear layer,
-using QuantTensor for proper quantization flow and configurable quantizers.
+using LNSTensor wrappers for proper quantization flow and configurable quantizers.
 """
 
 import math
@@ -77,10 +77,10 @@ class LNSLinear(nn.Module):
         Forward pass with quantization.
 
         Args:
-            x: Input tensor or QuantTensor
+            x: Input tensor or LNSTensor
 
         Returns:
-            Output tensor or QuantTensor
+            Output tensor or LNSTensor
         """
         if isinstance(x, Tensor):
             x_lns = self.activation_quantizer_fallback(x)
@@ -93,38 +93,6 @@ class LNSLinear(nn.Module):
             weight_lns = self.weight
             return x_lns
 
-
-        # Quantize bias if present (returns QuantTensor)
-        if self.bias is not None:
-            quant_bias_qt = self.bias_quantizer(self.bias)
-            quant_bias = quant_bias_qt.value
-        else:
-            quant_bias = None
-            quant_bias_qt = None
-
-        # Perform linear operation with quantized values (extract .value from QuantTensors)
-        output = F.linear(quant_input_qt.value, quant_weight_qt.value, quant_bias)
-
-        # Return as QuantTensor if requested
-        if self.return_quant_tensor:
-            # Compute output scale: weight_scale * input_scale
-            output_scale = quant_weight_qt.scale * quant_input_qt.scale
-
-            # Handle per-channel scales (weight quantization might be per-channel)
-            if output_scale.numel() > 1:
-                # Per-channel output scale - reshape to broadcast correctly
-                output_scale = output_scale.view(-1, 1)
-
-            return QuantTensor(
-                value=output,
-                scale=output_scale,
-                zero_point=None,
-                bit_width=quant_input_qt.bit_width,
-                signed=True,
-            )
-        else:
-            # Return plain tensor
-            return output
 
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""
@@ -147,7 +115,7 @@ class LNSLinear(nn.Module):
     #         weight_quantizer: Quantizer for weights
     #         activation_quantizer: Quantizer for activations
     #         bias_quantizer: Quantizer for bias
-    #         return_quant_tensor: Whether to return QuantTensor
+    #         return_quant_tensor: Whether to return a quantized tensor
 
     #     Returns:
     #         QuantLinear layer with copied parameters

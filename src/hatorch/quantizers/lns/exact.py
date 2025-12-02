@@ -70,7 +70,7 @@ class LNSQuantizer(BaseQuantizer):
             x = x.value
 
         if not self.enabled:
-            # Return as QuantTensor with identity quantization
+            # Return as LNSTensor with identity quantization
             return LNSTensor(
                 value=x,
                 scale=torch.tensor([1.0]),

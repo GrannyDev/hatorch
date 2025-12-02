@@ -4,7 +4,7 @@ import torch
 from torch import Tensor
 
 from .base import BaseQuantizer
-from hatorch.layers.quantized_tensor import QuantTensor
+from hatorch.tensors import IntTensor, QuantizedTensor
 
 
 class IdentityQuantizer(BaseQuantizer):
@@ -17,14 +17,14 @@ class IdentityQuantizer(BaseQuantizer):
     def __init__(self):
         super().__init__(enabled=True)
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
-        """Return input as QuantTensor with identity scale."""
-        # Extract tensor if QuantTensor input
-        if isinstance(x, QuantTensor):
-            return x  # Pass through existing QuantTensor
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> QuantizedTensor:
+        """Return input as QuantizedTensor with identity scale."""
+        # Extract tensor if QuantizedTensor input
+        if isinstance(x, QuantizedTensor):
+            return x  # Pass through existing quantized tensor
 
-        # Wrap plain tensor as QuantTensor with identity quantization
-        return QuantTensor(
+        # Wrap plain tensor as IntTensor with identity quantization
+        return IntTensor(
             value=x,
             scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
             zero_point=None,

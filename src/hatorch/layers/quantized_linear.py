@@ -2,7 +2,7 @@
 Quantized linear (fully connected) layer.
 
 This module provides a quantized version of PyTorch's Linear layer,
-using QuantTensor for proper quantization flow and configurable quantizers.
+using quantized tensor wrappers for proper quantization flow and configurable quantizers.
 """
 
 import math
@@ -12,8 +12,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
+from hatorch.tensors import IntTensor, QuantizedTensor
 
 
 class QuantLinear(nn.Module):
@@ -27,7 +27,7 @@ class QuantLinear(nn.Module):
         weight_quantizer: Quantizer for weights
         activation_quantizer: Quantizer for activations
         bias_quantizer: Quantizer for bias
-        return_quant_tensor: Whether to return QuantTensor
+        return_quant_tensor: Whether to return a quantized tensor
     """
     
     def __init__(
@@ -68,23 +68,23 @@ class QuantLinear(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
     
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, IntTensor]:
         """
         Forward pass with quantization.
         
         Args:
-            x: Input tensor or QuantTensor
+            x: Input tensor or quantized tensor
             
         Returns:
-            Output tensor or QuantTensor
+            Output tensor or IntTensor
         """
-        # Quantize input activation (quantizers now return QuantTensor)
+        # Quantize input activation (quantizers now return quantized tensors)
         quant_input_qt = self.activation_quantizer(x)
         
-        # Quantize weight (returns QuantTensor)
+        # Quantize weight (returns quantized tensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
         
-        # Quantize bias if present (returns QuantTensor)
+        # Quantize bias if present (returns quantized tensor)
         if self.bias is not None:
             quant_bias_qt = self.bias_quantizer(self.bias)
             quant_bias = quant_bias_qt.value
@@ -92,10 +92,10 @@ class QuantLinear(nn.Module):
             quant_bias = None
             quant_bias_qt = None
         
-        # Perform linear operation with quantized values (extract .value from QuantTensors)
+        # Perform linear operation with quantized values (extract .value from quantized tensors)
         output = F.linear(quant_input_qt.value, quant_weight_qt.value, quant_bias)
         
-        # Return as QuantTensor if requested
+        # Return as IntTensor if requested
         if self.return_quant_tensor:
             # Compute output scale: weight_scale * input_scale
             output_scale = quant_weight_qt.scale * quant_input_qt.scale
@@ -105,7 +105,7 @@ class QuantLinear(nn.Module):
                 # Per-channel output scale - reshape to broadcast correctly
                 output_scale = output_scale.view(-1, 1)
             
-            return QuantTensor(
+            return IntTensor(
                 value=output,
                 scale=output_scale,
                 zero_point=None,
@@ -137,7 +137,7 @@ class QuantLinear(nn.Module):
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
-            return_quant_tensor: Whether to return QuantTensor
+            return_quant_tensor: Whether to return a quantized tensor
             
         Returns:
             QuantLinear layer with copied parameters

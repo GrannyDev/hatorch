@@ -12,7 +12,7 @@ import torch.nn as nn
 from torch import Tensor
 
 from hatorch.observers.observers import Observer
-from hatorch.layers.quantized_tensor import QuantTensor
+from hatorch.tensors import QuantizedTensor
 
 
 class BaseQuantizer(nn.Module, ABC):
@@ -45,15 +45,15 @@ class BaseQuantizer(nn.Module, ABC):
         self._calibration_mode = False
 
     @abstractmethod
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> QuantizedTensor:
         """
         Apply quantization to input tensor.
 
         Args:
-            x: Input tensor or QuantTensor to quantize
+            x: Input tensor or QuantizedTensor to quantize
 
         Returns:
-            QuantTensor with quantized value and metadata
+            QuantizedTensor with quantized value and metadata
         """
         pass
 

@@ -16,7 +16,7 @@ from .base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import (
     LsqUniformQuantizer as LsqUniformQuantizerFunction,
 )
-from hatorch.layers.quantized_tensor import QuantTensor
+from hatorch.tensors import IntTensor, QuantizedTensor
 
 
 class LsqQuantizer(BaseQuantizer):
@@ -224,18 +224,18 @@ class LsqQuantizer(BaseQuantizer):
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> IntTensor:
         """
         Apply LSQ quantization to input tensor.
 
         Args:
-            x: Input tensor or QuantTensor to quantize
+            x: Input tensor or QuantizedTensor to quantize
 
         Returns:
-            QuantTensor with quantized value and scale information
+            IntTensor with quantized value and scale information
         """
-        # Extract tensor if QuantTensor input
-        if isinstance(x, QuantTensor):
+        # Extract tensor if QuantizedTensor input
+        if isinstance(x, QuantizedTensor):
             x = x.value
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
@@ -260,8 +260,8 @@ class LsqQuantizer(BaseQuantizer):
             self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
         if not self.enabled:
-            # Return as QuantTensor with identity quantization
-            return QuantTensor(
+            # Return as IntTensor with identity quantization
+            return IntTensor(
                 value=x,
                 scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
                 zero_point=(
@@ -279,8 +279,8 @@ class LsqQuantizer(BaseQuantizer):
         quant_value = LsqUniformQuantizerFunction.apply(
             x, self.scale, self.zero_point, self.qn, self.qp, self.g
         )
-        # Return as QuantTensor with scale information
-        return QuantTensor(
+        # Return as IntTensor with scale information
+        return IntTensor(
             value=quant_value,
             scale=(
                 self.scale.detach().clone() if self.per_channel else self.scale.detach()

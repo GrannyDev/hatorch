@@ -17,7 +17,7 @@ from hatorch.quantizers.lsq import LsqQuantizer
 from hatorch.observers.min_max_observer import MinMaxObserver
 from hatorch.layers.quantized_conv2d import QuantConv2d
 from hatorch.layers.quantized_linear import QuantLinear
-from hatorch.layers.quantized_tensor import QuantTensor
+from hatorch.tensors import IntTensor
 from hatorch.transforms import utils as transforms_utils
 
 pytestmark = pytest.mark.skip(reason="Skipped on request.")
@@ -57,8 +57,8 @@ class TestQuantizers:
         x = torch.randn(10, 10)
         y = quantizer(x)
 
-        # y is now a QuantTensor, extract value
-        assert isinstance(y, QuantTensor)
+        # y is now an IntTensor, extract value
+        assert isinstance(y, IntTensor)
         assert torch.allclose(x, y.value)
         assert y.scale == 1.0
 
@@ -79,8 +79,8 @@ class TestQuantizers:
         x = torch.randn(10, 10)
         y = quantizer(x)
 
-        # y is now a QuantTensor
-        assert isinstance(y, QuantTensor)
+        # y is now an IntTensor
+        assert isinstance(y, IntTensor)
         assert y.value.shape == x.shape
         # Values should be different (quantized)
         assert not torch.allclose(x, y.value)
@@ -101,8 +101,8 @@ class TestQuantizers:
         x = torch.randn(10, 10)
         y = quantizer(x)
 
-        # In calibration mode, output should be unchanged (but wrapped in QuantTensor)
-        assert isinstance(y, QuantTensor)
+        # In calibration mode, output should be unchanged (but wrapped in IntTensor)
+        assert isinstance(y, IntTensor)
         assert torch.allclose(x, y.value)
         # Observer should have collected statistics
         assert observer.count > 0

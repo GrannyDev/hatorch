@@ -2,7 +2,7 @@
 Quantized 2D convolution layer.
 
 This module provides a quantized version of PyTorch's Conv2d layer,
-using QuantTensor for proper quantization flow and configurable quantizers.
+using quantized tensor wrappers for proper quantization flow and configurable quantizers.
 """
 
 import math
@@ -12,8 +12,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
+from hatorch.tensors import IntTensor, QuantizedTensor
 
 
 class QuantConv2d(nn.Module):
@@ -35,7 +35,7 @@ class QuantConv2d(nn.Module):
         weight_quantizer: Quantizer for weights (default: IdentityQuantizer)
         activation_quantizer: Quantizer for activations (default: IdentityQuantizer)
         bias_quantizer: Quantizer for bias (default: IdentityQuantizer)
-        return_quant_tensor: Whether to return QuantTensor or regular Tensor (default: False)
+        return_quant_tensor: Whether to return a quantized tensor or regular Tensor (default: False)
     """
     
     def __init__(
@@ -86,23 +86,23 @@ class QuantConv2d(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
     
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, IntTensor]:
         """
         Forward pass with quantization.
         
         Args:
-            x: Input tensor or QuantTensor
+            x: Input tensor or quantized tensor
             
         Returns:
-            Output tensor or QuantTensor (depending on return_quant_tensor)
+            Output tensor or IntTensor (depending on return_quant_tensor)
         """
-        # Quantize input activation (quantizers now return QuantTensor)
+        # Quantize input activation (quantizers now return quantized tensors)
         quant_input_qt = self.activation_quantizer(x)
         
-        # Quantize weight (returns QuantTensor)
+        # Quantize weight (returns quantized tensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
 
-        # Quantize bias if present (returns QuantTensor)
+        # Quantize bias if present (returns quantized tensor)
         if self.bias is not None:
             quant_bias_qt = self.bias_quantizer(self.bias)
             quant_bias = quant_bias_qt.value
@@ -110,7 +110,7 @@ class QuantConv2d(nn.Module):
             quant_bias = None
             quant_bias_qt = None
         
-        # Perform convolution with quantized values (extract .value from QuantTensors)
+        # Perform convolution with quantized values (extract .value from quantized tensors)
         output = F.conv2d(
             quant_input_qt.value,
             quant_weight_qt.value,
@@ -121,7 +121,7 @@ class QuantConv2d(nn.Module):
             groups=self.groups,
         )
         
-        # Return as QuantTensor if requested
+        # Return as IntTensor if requested
         if self.return_quant_tensor:
             # Compute output scale: weight_scale * input_scale
             # This is the proper scale for the output of convolution
@@ -132,7 +132,7 @@ class QuantConv2d(nn.Module):
                 # Per-channel output scale - reshape to broadcast correctly
                 output_scale = output_scale.view(-1, 1, 1, 1)
             
-            return QuantTensor(
+            return IntTensor(
                 value=output,
                 scale=output_scale,
                 zero_point=None,
@@ -176,7 +176,7 @@ class QuantConv2d(nn.Module):
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
-            return_quant_tensor: Whether to return QuantTensor
+            return_quant_tensor: Whether to return a quantized tensor
             
         Returns:
             QuantConv2d layer with copied parameters
