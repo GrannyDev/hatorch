@@ -14,7 +14,6 @@ from torch import Tensor
 
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.base import BaseQuantizer, IdentityQuantizer
-from quantized_tensor import QuantTensor
 
 
 class QuantConv2d(nn.Module):

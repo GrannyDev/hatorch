@@ -5,34 +5,41 @@
 
 # mypy: allow-untyped-defs
 import math
-from typing import ClassVar, Optional, Union, Literal
+from typing import ClassVar, Optional, Union
 
 import torch
 import torch.ao.nn.intrinsic as nni
 import torch.ao.nn.qat as nnqat
 import torch.nn as nn
 import torch.nn.functional as F
+from torch import Tensor
 from torch.nn import init
-from torch.nn.modules.utils import _pair, _single, _triple # ...
-from torch.nn.utils import fuse_conv_bn_weights
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.layers.quantized_tensor import QuantTensor
 
 
 __all__ = [
     "QuantConvBn2d",
-    "ConvBn2d",
-    "ConvBnReLU2d",
-    "ConvReLU2d",
-    "update_bn_stats",
-    "freeze_bn_stats",
+    "QuantConvBnReLU2d",
+    "QuantConvReLU2d",
 ]
 
 
 def _dequantize(quant_tensor: Union[torch.Tensor, QuantTensor]) -> torch.Tensor:
     """Extract dequantized tensor value from QuantTensor or plain tensor."""
     if isinstance(quant_tensor, QuantTensor):
-        result = quant_tensor.value * quant_tensor.scale + quant_tensor.zero_point
+        scale = quant_tensor.scale
+        zero_point = quant_tensor.zero_point
+        
+        # Reshape scales/zero_points for per-channel quantization
+        if scale.numel() > 1 and scale.ndim < quant_tensor.value.ndim:
+            # Scale: [C] -> [C, 1, 1, ...]
+            new_shape = [scale.numel()] + [1] * (quant_tensor.value.ndim - 1)
+            scale = scale.view(new_shape)
+            if zero_point is not None:
+                zero_point = zero_point.view(new_shape)
+        
+        result = quant_tensor.value * scale + zero_point
         return result
     return quant_tensor
 
@@ -139,13 +146,13 @@ class QuantConvBn2d(nn.Module):
         self.bn.training = False
         return self
     
-    def _conv2d(self, input: torch.Tensor, weight: torch.Tensor, bias: Optional[torch.Tensor]) -> torch.Tensor:
+    def _conv2d(self, x: torch.Tensor, weight: torch.Tensor, bias: Optional[torch.Tensor]) -> torch.Tensor:
         """Perform 2D convolution with proper padding handling."""
         if self.padding_mode != 'zeros':
-            input = F.pad(input, self.reversed_padding_repeated_twice, mode=self.padding_mode)
-            return F.conv2d(input, weight, bias, self.stride, (0, 0), self.dilation, self.groups)
+            x = F.pad(x, self.reversed_padding_repeated_twice, mode=self.padding_mode)
+            return F.conv2d(x, weight, bias, self.stride, (0, 0), self.dilation, self.groups)
         else:
-            return F.conv2d(input, weight, bias, self.stride, self.padding, self.dilation, self.groups)
+            return F.conv2d(x, weight, bias, self.stride, self.padding, self.dilation, self.groups)
 
     @classmethod
     def from_conv_bn(
@@ -212,7 +219,7 @@ class QuantConvBn2d(nn.Module):
         
         return quant_conv_bn
 
-    def _forward_slow(self, input):
+    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
         """
         A more accurate but slow method to compute conv bn fusion, following https://arxiv.org/pdf/1806.08342.pdf
         It requires two forward passes but handles the case bn.weight == 0
@@ -248,7 +255,7 @@ class QuantConvBn2d(nn.Module):
         # using zero bias here since the bias for original conv
         # will be added later
         zero_bias = torch.zeros(
-            self.out_channels, device=self.weight.device, dtype=input.dtype
+            self.out_channels, device=self.weight.device, dtype=x.dtype
         )
 
         weight_shape = [1] * len(self.weight.shape)
@@ -257,13 +264,11 @@ class QuantConvBn2d(nn.Module):
         bias_shape[1] = -1
 
         # Quantize input activation and dequantize for computation
-        input_quantized = _dequantize(self.activation_quantizer(input))
+        input_quantized = _dequantize(self.activation_quantizer(x))
 
         if self.bn.training:
             # needed to compute batch mean/std
-            weights_quantized = _dequantize(self.weight_quantizer(self.weight))
-            conv_out = self._conv2d(input_quantized, weights_quantized, zero_bias)
-            
+            conv_out = self._conv2d(input_quantized, self.weight, zero_bias)
             # update bn statistics
             with torch.no_grad():
                 conv_out_bias = (
@@ -275,7 +280,7 @@ class QuantConvBn2d(nn.Module):
 
             # fused conv + bn without bias using bn running statistics
             running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
-            
+
             # Compute batch statistics for unscaling
             avg_dims = [0] + list(range(2, len(self.weight.shape)))
             batch_mean = conv_out.mean(avg_dims)
@@ -283,16 +288,16 @@ class QuantConvBn2d(nn.Module):
                 avg_dims
             )
             batch_std = torch.sqrt(batch_var + self.bn.eps)
-            
+
             # Apply unscaling factor before quantization
             # We want: (γ * W / batch_std) instead of (γ * W / running_std)
             # So we scale by: (running_std / batch_std)
             unscale_factor = running_std / batch_std
             scale_factor = (self.bn.weight * unscale_factor) / running_std
-            
+
             # Quantize scaled weight and dequantize for computation
             scaled_weight = _dequantize(self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape)))
-            
+
             # fused conv without bias: (r * W / batch_std) * X
             conv_bn = self._conv2d(input_quantized, scaled_weight, zero_bias)
 
@@ -302,10 +307,10 @@ class QuantConvBn2d(nn.Module):
             # fused conv + bn without bias using bn running statistics
             running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
             scale_factor = self.bn.weight / running_std
-            
+
             # Quantize scaled weight and dequantize for computation
             scaled_weight = _dequantize(self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape)))
-            
+
             # fused conv without bias for inference: (r * W / running_std) * X
             conv_bn = self._conv2d(input_quantized, scaled_weight, zero_bias)
 
@@ -332,9 +337,6 @@ class QuantConvBn2d(nn.Module):
         # TODO(jerryzh): extend
         return super().extra_repr()
 
-    def forward(self, input):
-        return self._forward(input)
-
     def train(self, mode=True):
         """
         Batchnorm's training behavior is using the self.training flag. Prevent
@@ -347,782 +349,165 @@ class QuantConvBn2d(nn.Module):
                 module.train(mode)
         return self
 
-    # ===== Serialization version history =====
-    #
-    # Version 1/None
-    #   self
-    #   |--- weight : Tensor
-    #   |--- bias : Tensor
-    #   |--- gamma : Tensor
-    #   |--- beta : Tensor
-    #   |--- running_mean : Tensor
-    #   |--- running_var : Tensor
-    #   |--- num_batches_tracked : Tensor
-    #
-    # Version 2
-    #   self
-    #   |--- weight : Tensor
-    #   |--- bias : Tensor
-    #   |--- bn : Module
-    #        |--- weight : Tensor (moved from v1.self.gamma)
-    #        |--- bias : Tensor (moved from v1.self.beta)
-    #        |--- running_mean : Tensor (moved from v1.self.running_mean)
-    #        |--- running_var : Tensor (moved from v1.self.running_var)
-    #        |--- num_batches_tracked : Tensor (moved from v1.self.num_batches_tracked)
-    def _load_from_state_dict(
-        self,
-        state_dict,
-        prefix,
-        local_metadata,
-        strict,
-        missing_keys,
-        unexpected_keys,
-        error_msgs,
-    ):
-        version = local_metadata.get("version", None)
-        if version is None or version == 1:
-            # BN related parameters and buffers were moved into the BN module for v2
-            v2_to_v1_names = {
-                "bn.weight": "gamma",
-                "bn.bias": "beta",
-                "bn.running_mean": "running_mean",
-                "bn.running_var": "running_var",
-                "bn.num_batches_tracked": "num_batches_tracked",
-            }
-            for v2_name, v1_name in v2_to_v1_names.items():
-                if prefix + v1_name in state_dict:
-                    state_dict[prefix + v2_name] = state_dict[prefix + v1_name]
-                    state_dict.pop(prefix + v1_name)
-                elif prefix + v2_name in state_dict:
-                    # there was a brief period where forward compatibility
-                    # for this module was broken (between
-                    # https://github.com/pytorch/pytorch/pull/38478
-                    # and https://github.com/pytorch/pytorch/pull/38820)
-                    # and modules emitted the v2 state_dict format while
-                    # specifying that version == 1. This patches the forward
-                    # compatibility issue by allowing the v2 style entries to
-                    # be used.
-                    pass
-                elif strict:
-                    missing_keys.append(prefix + v2_name)
 
-        super()._load_from_state_dict(
-            state_dict,
-            prefix,
-            local_metadata,
-            strict,
-            missing_keys,
-            unexpected_keys,
-            error_msgs,
-        )
-
-    @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):
-        r"""Create a qat module from a float module or qparams_dict
-
-        Args: `mod` a float module, either produced by torch.ao.quantization utilities
-        or directly from user
-        """
-        # The ignore is because _FLOAT_MODULE is a TypeVar here where the bound
-        # has no __name__ (code is fine though)
-        assert type(mod) == cls._FLOAT_MODULE, (
-            "qat."
-            + cls.__name__
-            + ".from_float only works for "
-            + cls._FLOAT_MODULE.__name__
-        )
-        assert hasattr(mod, "qconfig"), "Input float module must have qconfig defined"
-        assert mod.qconfig, "Input float module must have a valid qconfig"
-        qconfig = mod.qconfig
-        conv, bn = mod[0], mod[1]  # type: ignore[index]
-        qat_convbn = cls(
-            conv.in_channels,
-            conv.out_channels,
-            conv.kernel_size,
-            conv.stride,
-            conv.padding,
-            conv.dilation,
-            conv.groups,
-            conv.bias is not None,
-            conv.padding_mode,
-            bn.eps,
-            bn.momentum,
-            False,
-            qconfig,
-        )
-        qat_convbn.weight = conv.weight
-        qat_convbn.bias = conv.bias
-        qat_convbn.bn.weight = bn.weight
-        qat_convbn.bn.bias = bn.bias
-        qat_convbn.bn.running_mean = bn.running_mean
-        qat_convbn.bn.running_var = bn.running_var
-        # mypy error: Cannot determine type of 'num_batches_tracked'
-        qat_convbn.bn.num_batches_tracked = bn.num_batches_tracked
-        return qat_convbn
-
-    def to_float(self):
-        cls = type(self)
-        conv = cls._FLOAT_CONV_MODULE(  # type: ignore[attr-defined]
-            self.in_channels,
-            self.out_channels,
-            self.kernel_size,
-            self.stride,
-            self.padding,
-            self.dilation,
-            self.groups,
-            self.bias is not None,
-            self.padding_mode,
-        )
-        conv.weight = torch.nn.Parameter(self.weight.detach())
-        if self.bias is not None:
-            conv.bias = torch.nn.Parameter(self.bias.detach())
-
-        if cls._FLOAT_BN_MODULE:  # type: ignore[attr-defined]
-            # fuse bn into conv
-            assert self.bn.running_var is not None and self.bn.running_mean is not None
-            conv.weight, conv.bias = fuse_conv_bn_weights(
-                conv.weight,
-                conv.bias,
-                self.bn.running_mean,
-                self.bn.running_var,
-                self.bn.eps,
-                self.bn.weight,
-                self.bn.bias,
-            )
-
-        if cls._FLOAT_RELU_MODULE:  # type: ignore[attr-defined]
-            modules = []
-            modules.append(conv)
-            relu = cls._FLOAT_RELU_MODULE()  # type: ignore[attr-defined]
-            modules.append(relu)
-            conv_relu = cls._FUSED_FLOAT_MODULE(*modules)  # type: ignore[attr-defined]
-            conv_relu.train(self.training)
-            return conv_relu
-        else:
-            conv.train(self.training)
-            return conv
-
-
-class ConvBn1d(_ConvBnNd, nn.Conv1d):
-    r"""
-    A ConvBn1d module is a module fused from Conv1d and BatchNorm1d,
-    attached with FakeQuantize modules for weight,
-    used in quantization aware training.
-
-    We combined the interface of :class:`torch.nn.Conv1d` and
-    :class:`torch.nn.BatchNorm1d`.
-
-    Similar to :class:`torch.nn.Conv1d`, with FakeQuantize modules initialized
-    to default.
-
-    Attributes:
-        freeze_bn:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_BN_MODULE: ClassVar[type[nn.BatchNorm1d]] = nn.BatchNorm1d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = None
-    _FLOAT_MODULE: ClassVar[type[nn.Module]] = nni.ConvBn1d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv1d]] = nn.Conv1d
-
-    def __init__(
-        self,
-        # Conv1d args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
-        # BatchNorm1d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
-    ):
-        kernel_size = _single(kernel_size)
-        stride = _single(stride)
-        padding = _single(padding)
-        dilation = _single(dilation)
-        _ConvBnNd.__init__(
-            self,
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            False,
-            _single(0),
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-            dim=1,
-        )
-
-
-class ConvBnReLU1d(ConvBn1d):
-    r"""
-    A ConvBnReLU1d module is a module fused from Conv1d, BatchNorm1d and ReLU,
-    attached with FakeQuantize modules for weight,
-    used in quantization aware training.
-
-    We combined the interface of :class:`torch.nn.Conv1d` and
-    :class:`torch.nn.BatchNorm1d` and :class:`torch.nn.ReLU`.
-
-    Similar to `torch.nn.Conv1d`, with FakeQuantize modules initialized to
-    default.
-
-    Attributes:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    # base class defines _FLOAT_MODULE as "ConvBn1d"
-    _FLOAT_MODULE: ClassVar[type[nn.Module]] = nni.ConvBnReLU1d
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv1d]] = nn.Conv1d
-    _FLOAT_BN_MODULE: ClassVar[type[nn.BatchNorm1d]] = nn.BatchNorm1d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.ReLU
-    # module class after fusing bn into conv
-    _FUSED_FLOAT_MODULE: ClassVar[Optional[type[nn.Module]]] = nni.ConvReLU1d
-
-    def __init__(
-        self,
-        # Conv1d args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
-        # BatchNorm1d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
-    ):
-        super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-        )
-
-    def forward(self, input):
-        return F.relu(self._forward(input))
-
-    @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):
-        return super().from_float(mod, use_precomputed_fake_quant)
-
-
-class ConvReLU1d(nnqat.Conv1d, nni._FusedModule):
-    r"""A ConvReLU1d module is a fused module of Conv1d and ReLU, attached with
-    FakeQuantize modules for weight for
-    quantization aware training.
-
-    We combined the interface of :class:`~torch.nn.Conv1d` and
-    :class:`~torch.nn.BatchNorm1d`.
-
-    Attributes:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_MODULE: ClassVar[type[nni.ConvReLU1d]] = nni.ConvReLU1d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv1d]] = nn.Conv1d
-    _FLOAT_BN_MODULE: ClassVar[Optional[type[nn.Module]]] = None
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.ReLU
-
-    def __init__(
-        self,
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=True,
-        padding_mode="zeros",
-        qconfig=None,
-    ):
-        super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride=stride,
-            padding=padding,
-            dilation=dilation,
-            groups=groups,
-            bias=bias,
-            padding_mode=padding_mode,
-            qconfig=qconfig,
-        )
-        assert qconfig, "qconfig must be provided for QAT module"
-        self.qconfig = qconfig
-        self.weight_fake_quant = self.qconfig.weight()
-
-    def forward(self, input):
-        return F.relu(
-            self._conv_forward(input, self.weight_fake_quant(self.weight), self.bias)
-        )
-
-    @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):  # type: ignore[override]
-        return super().from_float(
-            mod, use_precomputed_fake_quant=use_precomputed_fake_quant
-        )
-
-
-class ConvBn2d(_ConvBnNd, nn.Conv2d):
-    r"""
-    A ConvBn2d module is a module fused from Conv2d and BatchNorm2d,
-    attached with FakeQuantize modules for weight,
-    used in quantization aware training.
-
-    We combined the interface of :class:`torch.nn.Conv2d` and
-    :class:`torch.nn.BatchNorm2d`.
-
-    Similar to :class:`torch.nn.Conv2d`, with FakeQuantize modules initialized
-    to default.
-
-    Attributes:
-        freeze_bn:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_MODULE: ClassVar[type[nni.ConvBn2d]] = nni.ConvBn2d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv2d]] = nn.Conv2d
-    _FLOAT_BN_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.BatchNorm2d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = None
-
-    def __init__(
-        self,
-        # ConvNd args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
-        # BatchNorm2d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
-    ):
-        kernel_size = _pair(kernel_size)
-        stride = _pair(stride)
-        padding = _pair(padding)
-        dilation = _pair(dilation)
-        _ConvBnNd.__init__(
-            self,
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            False,
-            _pair(0),
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-            dim=2,
-        )
-
-
-class ConvBnReLU2d(ConvBn2d):
+class QuantConvBnReLU2d(QuantConvBn2d):
     r"""
     A ConvBnReLU2d module is a module fused from Conv2d, BatchNorm2d and ReLU,
-    attached with FakeQuantize modules for weight,
+    attached with quantizers for weight, activation, and bias,
     used in quantization aware training.
 
-    We combined the interface of :class:`torch.nn.Conv2d` and
+    We combined the interface of :class:`torch.nn.Conv2d`,
     :class:`torch.nn.BatchNorm2d` and :class:`torch.nn.ReLU`.
 
-    Similar to `torch.nn.Conv2d`, with FakeQuantize modules initialized to
-    default.
-
     Attributes:
-        weight_fake_quant: fake quant module for weight
-
+        weight_quantizer: quantizer for weight
+        activation_quantizer: quantizer for activations
+        bias_quantizer: quantizer for bias
     """
-
-    # base class defines _FLOAT_MODULE as "ConvBn2d"
-    _FLOAT_MODULE: ClassVar[type[nni.ConvBnReLU2d]] = nni.ConvBnReLU2d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv2d]] = nn.Conv2d
-    _FLOAT_BN_MODULE: ClassVar[type[nn.BatchNorm2d]] = nn.BatchNorm2d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.ReLU
-    # module class after fusing bn into conv
-    _FUSED_FLOAT_MODULE: ClassVar[Optional[type[nni.ConvReLU2d]]] = nni.ConvReLU2d
 
     def __init__(
         self,
         # Conv2d args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
+        in_channels: int,
+        out_channels: int,
+        kernel_size: Union[int, tuple],
+        stride: Union[int, tuple] = 1,
+        padding: Union[int, tuple] = 0,
+        dilation: Union[int, tuple] = 1,
+        groups: int = 1,
+        bias: bool = True,
+        padding_mode: str = "zeros",
+        reversed_padding_repeated_twice: list[int] = None,
         # BatchNorm2d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
+        bn_eps: float = 1e-05,
+        bn_momentum: float = 0.1,
+        # Quantization args
+        weight_quantizer: Optional[BaseQuantizer] = None,
+        activation_quantizer: Optional[BaseQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer] = None,
+        return_quant_tensor: bool = False,
+        freeze_bn: bool = False,
     ):
         super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-        )
-
-    def forward(self, input):
-        return F.relu(self._forward(input))
-
-    @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):
-        return super().from_float(mod, use_precomputed_fake_quant)
-
-
-class ConvReLU2d(nnqat.Conv2d, nni._FusedModule):
-    r"""A ConvReLU2d module is a fused module of Conv2d and ReLU, attached with
-    FakeQuantize modules for weight for
-    quantization aware training.
-
-    We combined the interface of :class:`~torch.nn.Conv2d` and
-    :class:`~torch.nn.BatchNorm2d`.
-
-    Attributes:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_MODULE: ClassVar[type[nn.Module]] = nni.ConvReLU2d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv2d]] = nn.Conv2d
-    _FLOAT_BN_MODULE: ClassVar[Optional[type[nn.Module]]] = None
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.ReLU
-
-    def __init__(
-        self,
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=True,
-        padding_mode="zeros",
-        qconfig=None,
-    ):
-        super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
+            in_channels=in_channels,
+            out_channels=out_channels,
+            kernel_size=kernel_size,
             stride=stride,
             padding=padding,
             dilation=dilation,
             groups=groups,
             bias=bias,
             padding_mode=padding_mode,
-            qconfig=qconfig,
+            reversed_padding_repeated_twice=reversed_padding_repeated_twice,
+            bn_eps=bn_eps,
+            bn_momentum=bn_momentum,
+            weight_quantizer=weight_quantizer,
+            activation_quantizer=activation_quantizer,
+            bias_quantizer=bias_quantizer,
+            return_quant_tensor=return_quant_tensor,
+            freeze_bn=freeze_bn,
         )
-        assert qconfig, "qconfig must be provided for QAT module"
-        self.qconfig = qconfig
-        self.weight_fake_quant = self.qconfig.weight()
 
-    def forward(self, input):
-        return F.relu(
-            self._conv_forward(input, self.weight_fake_quant(self.weight), self.bias)
-        )
-
+    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+        return F.relu(super().forward(x))
+    
     @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):  # type: ignore[override]
-        return super().from_float(
-            mod, use_precomputed_fake_quant=use_precomputed_fake_quant
-        )
+    def from_conv_bn(cls, conv: nn.Conv2d, bn: nn.BatchNorm2d, **kwargs) -> 'QuantConvBnReLU2d':
+        """Create QuantConvBnReLU2d from Conv2d and BatchNorm2d layers.
+        
+        Args:
+            conv: Original Conv2d layer
+            bn: Original BatchNorm2d layer
+            **kwargs: Additional arguments (weight_quantizer, activation_quantizer, 
+                     bias_quantizer, return_quant_tensor, freeze_bn)
+        
+        Returns:
+            QuantConvBnReLU2d layer with copied parameters
+        """
+        # Delegate to parent class factory method, but instantiate child class
+        return super(QuantConvBnReLU2d, cls).from_conv_bn(conv, bn, **kwargs)
 
 
-class ConvBn3d(_ConvBnNd, nn.Conv3d):
+class QuantConvReLU2d(nn.Module):
     r"""
-    A ConvBn3d module is a module fused from Conv3d and BatchNorm3d,
-    attached with FakeQuantize modules for weight,
+    A ConvReLU2d module is a fused module of Conv2d and ReLU,
+    attached with quantizers for weight, activation, and bias,
     used in quantization aware training.
 
-    We combined the interface of :class:`torch.nn.Conv3d` and
-    :class:`torch.nn.BatchNorm3d`.
-
-    Similar to :class:`torch.nn.Conv3d`, with FakeQuantize modules initialized
-    to default.
+    We combined the interface of :class:`torch.nn.Conv2d` and :class:`torch.nn.ReLU`.
 
     Attributes:
-        freeze_bn:
-        weight_fake_quant: fake quant module for weight
-
+        weight_quantizer: quantizer for weight
+        activation_quantizer: quantizer for activations
+        bias_quantizer: quantizer for bias
     """
-
-    _FLOAT_MODULE: ClassVar[type[nni.ConvBn3d]] = nni.ConvBn3d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv3d]] = nn.Conv3d
-    _FLOAT_BN_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.BatchNorm3d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = None
 
     def __init__(
         self,
-        # ConvNd args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
-        # BatchNorm3d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
+        # Conv2d args
+        in_channels: int,
+        out_channels: int,
+        kernel_size: Union[int, tuple],
+        stride: Union[int, tuple] = 1,
+        padding: Union[int, tuple] = 0,
+        dilation: Union[int, tuple] = 1,
+        groups: int = 1,
+        bias: bool = True,
+        padding_mode: str = "zeros",
+        reversed_padding_repeated_twice: list[int] = None,
+        # Quantization args
+        weight_quantizer: Optional[BaseQuantizer] = None,
+        activation_quantizer: Optional[BaseQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer] = None,
+        return_quant_tensor: bool = False,
     ):
-        kernel_size = _triple(kernel_size)
-        stride = _triple(stride)
-        padding = _triple(padding)
-        dilation = _triple(dilation)
-        _ConvBnNd.__init__(
-            self,
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            False,
-            _triple(0),
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-            dim=3,
-        )
-
-
-class ConvBnReLU3d(ConvBn3d):
-    r"""
-    A ConvBnReLU3d module is a module fused from Conv3d, BatchNorm3d and ReLU,
-    attached with FakeQuantize modules for weight,
-    used in quantization aware training.
-
-    We combined the interface of :class:`torch.nn.Conv3d` and
-    :class:`torch.nn.BatchNorm3d` and :class:`torch.nn.ReLU`.
-
-    Similar to `torch.nn.Conv3d`, with FakeQuantize modules initialized to
-    default.
-
-    Attributes:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_MODULE: ClassVar[type[nni.ConvBnReLU3d]] = nni.ConvBnReLU3d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv3d]] = nn.Conv3d
-    _FLOAT_BN_MODULE: ClassVar[type[nn.BatchNorm3d]] = nn.BatchNorm3d
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.ReLU]]] = nn.ReLU
-    # module class after fusing bn into conv
-    _FUSED_FLOAT_MODULE: ClassVar[Optional[type[nni.ConvReLU3d]]] = nni.ConvReLU3d
-
-    def __init__(
-        self,
-        # Conv3d args
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=None,
-        padding_mode="zeros",
-        # BatchNorm3d args
-        # num_features: out_channels
-        eps=1e-05,
-        momentum=0.1,
-        # affine: True
-        # track_running_stats: True
-        # Args for this module
-        freeze_bn=False,
-        qconfig=None,
-    ):
-        super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
-            stride,
-            padding,
-            dilation,
-            groups,
-            bias,
-            padding_mode,
-            eps,
-            momentum,
-            freeze_bn,
-            qconfig,
-        )
-
-    def forward(self, input):
-        return F.relu(ConvBn3d._forward(self, input))
-
-    @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):
-        return super().from_float(
-            mod, use_precomputed_fake_quant=use_precomputed_fake_quant
-        )
-
-
-class ConvReLU3d(nnqat.Conv3d, nni._FusedModule):
-    r"""A ConvReLU3d module is a fused module of Conv3d and ReLU, attached with
-    FakeQuantize modules for weight for
-    quantization aware training.
-
-    We combined the interface of :class:`~torch.nn.Conv3d` and
-    :class:`~torch.nn.BatchNorm3d`.
-
-    Attributes:
-        weight_fake_quant: fake quant module for weight
-
-    """
-
-    _FLOAT_MODULE: ClassVar[type[nni.ConvReLU3d]] = nni.ConvReLU3d  # type: ignore[assignment]
-    _FLOAT_CONV_MODULE: ClassVar[type[nn.Conv3d]] = nn.Conv3d
-    _FLOAT_BN_MODULE: ClassVar[Optional[type[nn.Module]]] = None
-    _FLOAT_RELU_MODULE: ClassVar[Optional[type[nn.Module]]] = nn.ReLU
-
-    def __init__(
-        self,
-        in_channels,
-        out_channels,
-        kernel_size,
-        stride=1,
-        padding=0,
-        dilation=1,
-        groups=1,
-        bias=True,
-        padding_mode="zeros",
-        qconfig=None,
-    ):
-        super().__init__(
-            in_channels,
-            out_channels,
-            kernel_size,
+        super().__init__()
+        
+        # Import and create QuantConv2d
+        from hatorch.layers.quantized_conv2d import QuantConv2d
+        
+        self.conv = QuantConv2d(
+            in_channels=in_channels,
+            out_channels=out_channels,
+            kernel_size=kernel_size,
             stride=stride,
             padding=padding,
             dilation=dilation,
             groups=groups,
             bias=bias,
             padding_mode=padding_mode,
-            qconfig=qconfig,
-        )
-        assert qconfig, "qconfig must be provided for QAT module"
-        self.qconfig = qconfig
-        self.weight_fake_quant = self.qconfig.weight()
-
-    def forward(self, input):
-        return F.relu(
-            self._conv_forward(input, self.weight_fake_quant(self.weight), self.bias)
+            reversed_padding_repeated_twice=reversed_padding_repeated_twice,
+            weight_quantizer=weight_quantizer,
+            activation_quantizer=activation_quantizer,
+            bias_quantizer=bias_quantizer,
+            return_quant_tensor=return_quant_tensor,
         )
 
+    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+        return F.relu(self.conv(x))
+    
     @classmethod
-    def from_float(cls, mod, use_precomputed_fake_quant=False):  # type: ignore[override]
-        return super().from_float(
-            mod, use_precomputed_fake_quant=use_precomputed_fake_quant
-        )
-
-
-def update_bn_stats(mod):
-    if type(mod) in {
-        ConvBnReLU1d,
-        ConvBnReLU2d,
-        ConvBnReLU3d,
-        ConvBn1d,
-        ConvBn2d,
-        ConvBn3d,
-    }:
-        mod.update_bn_stats()
-
-
-def freeze_bn_stats(mod):
-    if type(mod) in {
-        ConvBnReLU1d,
-        ConvBnReLU2d,
-        ConvBnReLU3d,
-        ConvBn1d,
-        ConvBn2d,
-        ConvBn3d,
-    }:
-        mod.freeze_bn_stats()
+    def from_conv(cls, conv: nn.Conv2d, **kwargs) -> 'QuantConvReLU2d':
+        """Create QuantConvReLU2d from Conv2d layer.
+        
+        Args:
+            conv: Original Conv2d layer
+            **kwargs: Additional arguments (weight_quantizer, activation_quantizer,
+                     bias_quantizer, return_quant_tensor)
+            
+        Returns:
+            QuantConvReLU2d layer with copied parameters
+        """
+        from hatorch.layers.quantized_conv2d import QuantConv2d
+        
+        # Use QuantConv2d's factory method to create the inner conv
+        quant_conv = QuantConv2d.from_conv2d(conv, **kwargs)
+        
+        # Create instance without calling __init__
+        instance = cls.__new__(cls)
+        nn.Module.__init__(instance)
+        
+        # Assign the created conv
+        instance.conv = quant_conv
+        
+        return instance
