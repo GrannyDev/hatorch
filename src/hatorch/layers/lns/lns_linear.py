@@ -9,26 +9,26 @@ import math
 from typing import Optional, Union
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.tensors.lns_tensor import LNSTensor
-from hatorch.quantizers import LNSQuantizer
+from hatorch.tensors import IntTensor, LNSTensor, QuantizedTensor
+from hatorch.quantizers import (
+    IntQuantizer,
+    BaseQuantizer,
+    IdentityQuantizer,
+)
 
 
-class LNSLinear(nn.Module):
+class LNSNeuronLinear(nn.Module):
 
     def __init__(
         self,
         in_features: int,
         out_features: int,
         bias: bool = True,
-        # TODO: weight quantizer is typed LNSQuantizer
-        weight_quantizer_fallback: Optional[LNSQuantizer] = None,
-        # TODO: activation quantizer is typed LNSQuantizer
-        activation_quantizer_fallback: Optional[LNSQuantizer] = None,
-        # TODO: accumulator quantizer is typed SfixQuantizer
-        accumulator_quantizer: Optional[LNSQuantizer] = None,
+        weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
+        activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
+        accumulator_quantizer: Optional[IntQuantizer] = None,
         return_quant_tensor: bool = True,
     ):
         super().__init__()
@@ -48,13 +48,11 @@ class LNSLinear(nn.Module):
 
         # Set up quantizers
         self.weight_quantizer_fallback = (
-            weight_quantizer_fallback
-            if weight_quantizer_fallback is not None
-            else IdentityQuantizer()
+            weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
         )
         self.activation_quantizer_fallback = (
-            activation_quantizer_fallback
-            if activation_quantizer_fallback is not None
+            activation_quantizer
+            if activation_quantizer is not None
             else IdentityQuantizer()
         )
         self.accumulator_quantizer = (
@@ -71,8 +69,7 @@ class LNSLinear(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
 
-    # TODO: implement the forward. If x is LNSTensor then quantize with s
-    def forward(self, x: Union[Tensor, LNSTensor]) -> Union[Tensor, LNSTensor]:
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, LNSTensor]:
         """
         Forward pass with quantization.
 
@@ -82,17 +79,38 @@ class LNSLinear(nn.Module):
         Returns:
             Output tensor or LNSTensor
         """
-        if isinstance(x, Tensor):
-            x_lns = self.activation_quantizer_fallback(x)
-            # TODO: quant self.weight to same lns format of x_lns
-            weight_lns = self.weight
-            return x_lns
-        else:
-            x_lns: LNSTensor = x
-            # TODO: quant self.weight to same lns format of x_lns
-            weight_lns = self.weight
-            return x_lns
+        # Quantize inputs and weights in LNS domain
+        quant_input = self.activation_quantizer_fallback(x)
+        quant_weight = self.weight_quantizer_fallback(self.weight)
 
+        # Elementwise products in LNS space (broadcasted over batch and output dim)
+        products = quant_input.value.unsqueeze(1) * quant_weight.value.unsqueeze(0)
+
+        # Accumulator quantization before reduction
+        quant_products = self.accumulator_quantizer(products)
+        summed = quant_products.value.sum(dim=-1)
+
+        if self.bias is not None:
+            summed = summed + self.accumulator_quantizer(self.bias)
+
+        if not self.return_quant_tensor:
+            return summed
+
+        if isinstance(quant_products, IntTensor):
+            return IntTensor(
+                value=summed,
+                scale=quant_products.scale,
+                zero_point=quant_products.zero_point,
+                bit_width=quant_products.bit_width,
+                signed=quant_products.signed,
+            )
+
+        # Fallback: preserve quantization metadata if accumulator uses identity or other QT
+        return QuantizedTensor(
+            value=summed,
+            scale=quant_products.scale,
+            zero_point=quant_products.zero_point,
+        )
 
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""

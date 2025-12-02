@@ -12,7 +12,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
+from hatorch.quantizers import BaseQuantizer, IdentityQuantizer, IntQuantizer
 from hatorch.tensors import IntTensor, QuantizedTensor
 
 
@@ -48,9 +48,9 @@ class IntConv2d(nn.Module):
         dilation: Union[int, tuple] = 1,
         groups: int = 1,
         bias: bool = True,
-        weight_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
-        activation_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
-        bias_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
+        weight_quantizer: Optional[IntQuantizer] = None,
+        activation_quantizer: Optional[IntQuantizer] = None,
+        bias_quantizer: Optional[IntQuantizer] = None,
         return_quant_tensor: bool = False,
     ):
         super().__init__()
