@@ -19,10 +19,10 @@ from hatorch.tensors import IntTensor, QuantizedTensor
 class IntConv2d(nn.Module):
     """
     Quantized 2D convolution layer.
-    
+
     Applies quantization to weights, activations, and optionally bias.
     Supports different quantizers for each component.
-    
+
     Args:
         in_channels: Number of input channels
         out_channels: Number of output channels
@@ -37,7 +37,7 @@ class IntConv2d(nn.Module):
         bias_quantizer: Quantizer for bias (default: IdentityQuantizer)
         return_quant_tensor: Whether to return a quantized tensor or regular Tensor (default: False)
     """
-    
+
     def __init__(
         self,
         in_channels: int,
@@ -48,36 +48,52 @@ class IntConv2d(nn.Module):
         dilation: Union[int, tuple] = 1,
         groups: int = 1,
         bias: bool = True,
-        weight_quantizer: Optional[BaseQuantizer] = None,
-        activation_quantizer: Optional[BaseQuantizer] = None,
-        bias_quantizer: Optional[BaseQuantizer] = None,
+        weight_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
+        activation_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
+        bias_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
         return_quant_tensor: bool = False,
     ):
         super().__init__()
-        
+
         self.in_channels = in_channels
         self.out_channels = out_channels
-        self.kernel_size = kernel_size if isinstance(kernel_size, tuple) else (kernel_size, kernel_size)
+        self.kernel_size = (
+            kernel_size
+            if isinstance(kernel_size, tuple)
+            else (kernel_size, kernel_size)
+        )
         self.stride = stride if isinstance(stride, tuple) else (stride, stride)
         self.padding = padding if isinstance(padding, tuple) else (padding, padding)
-        self.dilation = dilation if isinstance(dilation, tuple) else (dilation, dilation)
+        self.dilation = (
+            dilation if isinstance(dilation, tuple) else (dilation, dilation)
+        )
         self.groups = groups
         self.return_quant_tensor = return_quant_tensor
-        
+
         # Initialize weight and bias
-        self.weight = nn.Parameter(torch.empty(out_channels, in_channels // groups, *self.kernel_size))
+        self.weight = nn.Parameter(
+            torch.empty(out_channels, in_channels // groups, *self.kernel_size)
+        )
         if bias:
             self.bias = nn.Parameter(torch.empty(out_channels))
         else:
-            self.register_parameter('bias', None)
-        
+            self.register_parameter("bias", None)
+
         self.reset_parameters()
-        
+
         # Set up quantizers
-        self.weight_quantizer = weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
-        self.activation_quantizer = activation_quantizer if activation_quantizer is not None else IdentityQuantizer()
-        self.bias_quantizer = bias_quantizer if bias_quantizer is not None else IdentityQuantizer()
-    
+        self.weight_quantizer = (
+            weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
+        )
+        self.activation_quantizer = (
+            activation_quantizer
+            if activation_quantizer is not None
+            else IdentityQuantizer()
+        )
+        self.bias_quantizer = (
+            bias_quantizer if bias_quantizer is not None else IdentityQuantizer()
+        )
+
     def reset_parameters(self) -> None:
         """Initialize parameters using Kaiming initialization."""
         nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
@@ -85,20 +101,20 @@ class IntConv2d(nn.Module):
             fan_in, _ = nn.init._calculate_fan_in_and_fan_out(self.weight)
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
-    
+
     def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, IntTensor]:
         """
         Forward pass with quantization.
-        
+
         Args:
             x: Input tensor or quantized tensor
-            
+
         Returns:
             Output tensor or IntTensor (depending on return_quant_tensor)
         """
         # Quantize input activation (quantizers now return quantized tensors)
         quant_input_qt = self.activation_quantizer(x)
-        
+
         # Quantize weight (returns quantized tensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
 
@@ -109,7 +125,7 @@ class IntConv2d(nn.Module):
         else:
             quant_bias = None
             quant_bias_qt = None
-        
+
         # Perform convolution with quantized values (extract .value from quantized tensors)
         output = F.conv2d(
             quant_input_qt.value,
@@ -120,18 +136,18 @@ class IntConv2d(nn.Module):
             dilation=self.dilation,
             groups=self.groups,
         )
-        
+
         # Return as IntTensor if requested
         if self.return_quant_tensor:
             # Compute output scale: weight_scale * input_scale
             # This is the proper scale for the output of convolution
             output_scale = quant_weight_qt.scale * quant_input_qt.scale
-            
+
             # Handle per-channel scales (weight quantization might be per-channel)
             if output_scale.numel() > 1:
                 # Per-channel output scale - reshape to broadcast correctly
                 output_scale = output_scale.view(-1, 1, 1, 1)
-            
+
             return IntTensor(
                 value=output,
                 scale=output_scale,
@@ -142,11 +158,13 @@ class IntConv2d(nn.Module):
         else:
             # Return plain tensor
             return output
-    
+
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""
-        s = (f"{self.in_channels}, {self.out_channels}, kernel_size={self.kernel_size}, "
-             f"stride={self.stride}")
+        s = (
+            f"{self.in_channels}, {self.out_channels}, kernel_size={self.kernel_size}, "
+            f"stride={self.stride}"
+        )
         if self.padding != (0, 0):
             s += f", padding={self.padding}"
         if self.dilation != (1, 1):
@@ -156,7 +174,7 @@ class IntConv2d(nn.Module):
         if self.bias is None:
             s += ", bias=False"
         return s
-    
+
     @classmethod
     def from_conv2d(
         cls,
@@ -165,19 +183,19 @@ class IntConv2d(nn.Module):
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
         return_quant_tensor: bool = False,
-    ) -> 'IntConv2d':
+    ) -> "IntConv2d":
         """
         Create an IntConv2d from an existing Conv2d layer.
-        
+
         Copies weights and configuration from the original layer.
-        
+
         Args:
             conv: Original Conv2d layer
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
             return_quant_tensor: Whether to return a quantized tensor
-            
+
         Returns:
             IntConv2d layer with copied parameters
         """
@@ -195,11 +213,11 @@ class IntConv2d(nn.Module):
             bias_quantizer=bias_quantizer,
             return_quant_tensor=return_quant_tensor,
         )
-        
+
         # Copy weights
         with torch.no_grad():
             quant_conv.weight.copy_(conv.weight)
             if conv.bias is not None:
                 quant_conv.bias.copy_(conv.bias)
-        
+
         return quant_conv

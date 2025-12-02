@@ -19,7 +19,7 @@ from hatorch.quantizers.autograd.lsq_uniform_quantizer import (
 from hatorch.tensors import IntTensor, QuantizedTensor
 
 
-class LsqQuantizer(BaseQuantizer):
+class IntLsqQuantizer(BaseQuantizer[IntTensor]):
     """
     Learned Step Size Quantization (LSQ) quantizer.
 
@@ -125,7 +125,7 @@ class LsqQuantizer(BaseQuantizer):
         )
 
     @override
-    def calibration_mode_(self, mode: bool = True) -> "LsqQuantizer":
+    def calibration_mode_(self, mode: bool = True) -> "IntLsqQuantizer":
         """
         Set calibration mode.
 

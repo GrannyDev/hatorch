@@ -35,9 +35,9 @@ class IntLinear(nn.Module):
         in_features: int,
         out_features: int,
         bias: bool = True,
-        weight_quantizer: Optional[BaseQuantizer] = None,
-        activation_quantizer: Optional[BaseQuantizer] = None,
-        bias_quantizer: Optional[BaseQuantizer] = None,
+        weight_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
+        activation_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
+        bias_quantizer: Optional[BaseQuantizer[IntTensor]] = None,
         return_quant_tensor: bool = False,
     ):
         super().__init__()

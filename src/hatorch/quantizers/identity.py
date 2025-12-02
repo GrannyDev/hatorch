@@ -7,7 +7,7 @@ from .base import BaseQuantizer
 from hatorch.tensors import IntTensor, QuantizedTensor
 
 
-class IdentityQuantizer(BaseQuantizer):
+class IdentityQuantizer(BaseQuantizer[QuantizedTensor]):
     """
     Identity quantizer that performs no quantization (pass-through).
 
@@ -18,18 +18,16 @@ class IdentityQuantizer(BaseQuantizer):
         super().__init__(enabled=True)
 
     def forward(self, x: Union[Tensor, QuantizedTensor]) -> QuantizedTensor:
-        """Return input as QuantizedTensor with identity scale."""
-        # Extract tensor if QuantizedTensor input
+        """Return input as a quantized tensor with identity scale."""
+        # Pass through existing quantized tensors (IntTensor, LNSTensor, etc.)
         if isinstance(x, QuantizedTensor):
-            return x  # Pass through existing quantized tensor
+            return x
 
-        # Wrap plain tensor as IntTensor with identity quantization
-        return IntTensor(
+        # Wrap plain tensor
+        return QuantizedTensor(
             value=x,
             scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
             zero_point=None,
-            bit_width=None,
-            signed=True,
         )
 
     def extra_repr(self) -> str:

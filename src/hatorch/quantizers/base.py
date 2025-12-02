@@ -6,7 +6,7 @@ all quantizers.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any, Union
+from typing import Optional, Dict, Any, Union, Generic, TypeVar
 import torch
 import torch.nn as nn
 from torch import Tensor
@@ -14,8 +14,11 @@ from torch import Tensor
 from hatorch.observers.observers import Observer
 from hatorch.tensors import QuantizedTensor
 
+# Type variable for quantized tensor outputs
+QT = TypeVar("QT", bound=QuantizedTensor)
 
-class BaseQuantizer(nn.Module, ABC):
+
+class BaseQuantizer(Generic[QT], nn.Module, ABC):
     """
     Abstract base class for all quantizers.
 
@@ -45,7 +48,7 @@ class BaseQuantizer(nn.Module, ABC):
         self._calibration_mode = False
 
     @abstractmethod
-    def forward(self, x: Union[Tensor, QuantizedTensor]) -> QuantizedTensor:
+    def forward(self, x: Union[Tensor, QT]) -> QT:
         """
         Apply quantization to input tensor.
 

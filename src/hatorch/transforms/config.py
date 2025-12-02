@@ -11,7 +11,7 @@ import copy
 
 from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
-from hatorch.quantizers.lsq import LsqQuantizer
+from hatorch.quantizers.lsq import IntLsqQuantizer
 from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMaxObserver
 
 
@@ -156,7 +156,7 @@ def uniform_8bit_config(
     weight_spec = None
     if quantize_weights:
         weight_spec = QuantizerSpec(
-            quantizer_class=LsqQuantizer,
+            quantizer_class=IntLsqQuantizer,
             is_activation=False,
             symmetric=True,
             per_channel=per_channel_weights,
@@ -170,7 +170,7 @@ def uniform_8bit_config(
     activation_spec = None
     if quantize_activations:
         activation_spec = QuantizerSpec(
-            quantizer_class=LsqQuantizer,
+            quantizer_class=IntLsqQuantizer,
             is_activation=True,
             symmetric=not affine_activations,
             per_channel=False,
@@ -223,7 +223,7 @@ def mixed_precision_config(
         LayerQuantConfig with specified bit widths
     """
     weight_spec = QuantizerSpec(
-        quantizer_class=LsqQuantizer,
+        quantizer_class=IntLsqQuantizer,
         is_activation=False,
         symmetric=True,
         per_channel=per_channel_weights,
@@ -234,7 +234,7 @@ def mixed_precision_config(
     )
     
     activation_spec = QuantizerSpec(
-        quantizer_class=LsqQuantizer,
+        quantizer_class=IntLsqQuantizer,
         is_activation=True,
         symmetric=not affine_activations,
         per_channel=False,
@@ -247,7 +247,7 @@ def mixed_precision_config(
     bias_spec = None
     if quantize_bias:
         bias_spec = QuantizerSpec(
-            quantizer_class=LsqQuantizer,
+            quantizer_class=IntLsqQuantizer,
             is_activation=False,
             symmetric=True,
             per_channel=False,

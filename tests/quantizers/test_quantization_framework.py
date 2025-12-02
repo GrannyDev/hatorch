@@ -13,7 +13,7 @@ import torch.nn as nn
 
 from hatorch.quantizers import IdentityQuantizer, BaseQuantizer
 from hatorch.transforms.config import QuantizerSpec, LayerQuantConfig, uniform_8bit_config, ModelQuantConfig
-from hatorch.quantizers.lsq import LsqQuantizer
+from hatorch.quantizers.lsq import IntLsqQuantizer
 from hatorch.observers.min_max_observer import MinMaxObserver
 from hatorch.layers.int.int_conv2d import IntConv2d
 from hatorch.layers.int.int_linear import IntLinear
@@ -64,7 +64,7 @@ class TestQuantizers:
 
     def test_lsq_quantizer_forward(self):
         """Test LSQ quantizer forward pass."""
-        quantizer = LsqQuantizer(
+        quantizer = IntLsqQuantizer(
             bit_width=8,
             signed=True,
             symmetric=True,
@@ -88,7 +88,7 @@ class TestQuantizers:
     def test_lsq_quantizer_calibration(self):
         """Test LSQ quantizer calibration mode."""
         observer = MinMaxObserver()
-        quantizer = LsqQuantizer(
+        quantizer = IntLsqQuantizer(
             bit_width=8,
             signed=True,
             symmetric=True,
@@ -110,7 +110,7 @@ class TestQuantizers:
     def test_lsq_quantizer_initialization(self):
         """Test LSQ quantizer observer-based initialization."""
         observer = MinMaxObserver()
-        quantizer = LsqQuantizer(
+        quantizer = IntLsqQuantizer(
             bit_width=8,
             signed=True,
             symmetric=True,
@@ -205,7 +205,7 @@ class TestConfiguration:
         )
 
         quantizer = spec.create_quantizer()
-        assert isinstance(quantizer, LsqQuantizer)
+        assert isinstance(quantizer, IntLsqQuantizer)
         assert quantizer.bit_width == 8
 
     def test_layer_quant_config(self):
@@ -291,7 +291,7 @@ class TestModelTransformation:
 
     def test_set_quantizers_to_mode(self):
         """Test setting quantizer modes."""
-        quantizer = LsqQuantizer(bit_width=8)
+        quantizer = IntLsqQuantizer(bit_width=8)
 
         model = nn.Sequential(quantizer)
 
