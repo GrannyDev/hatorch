@@ -144,7 +144,7 @@ conv = QuantConv2d(
     weight_quantizer=weight_quantizer,
     activation_quantizer=activation_quantizer,
     bias_quantizer=bias_quantizer,
-    return_quant_tensor=False
+    use_quant_tensor=False
 )
 
 # Forward pass

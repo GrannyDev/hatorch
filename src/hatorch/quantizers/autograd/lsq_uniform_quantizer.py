@@ -8,7 +8,7 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, bias: Tensor, qn: int, qp: int, g: int) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, bias: Tensor, qn: int, qp: int) -> Tensor:
         r"""
         The formula used is:
 
@@ -26,7 +26,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
 
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
-        ctx.other = (qn, qp, g)
+        ctx.other = (qn, qp)
         return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
@@ -40,7 +40,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
         scaled, scale = ctx.saved_tensors
-        qn, qp, g = ctx.other
+        qn, qp = ctx.other
 
         grad_x = grad_scale = grad_bias = None
         sum_dims = list(range(1, scale.ndim))
@@ -63,6 +63,6 @@ class LsqUniformQuantizer(torch.autograd.Function):
             # Sum unscaled gradients
             grad_bias = (grad_output * grad_bias_contrib).sum(dim=sum_dims)
 
-        # other grads (qn, qp, g, is_init) are None (not learned)
-        return grad_x, grad_scale, grad_bias, None, None, None
+        # other grads (qn, qp) are None (not learned)
+        return grad_x, grad_scale, grad_bias, None, None
 

@@ -5,17 +5,16 @@
 
 # mypy: allow-untyped-defs
 import math
-from typing import ClassVar, Optional, Union
+from typing import Optional, Union
 
 import torch
-import torch.ao.nn.intrinsic as nni
-import torch.ao.nn.qat as nnqat
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 from torch.nn import init
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.layers.quantized_tensor import QuantTensor
+from hatorch.layers.quantized_relu import QuantReLU
 
 
 __all__ = [
@@ -23,26 +22,6 @@ __all__ = [
     "QuantConvBnReLU2d",
     "QuantConvReLU2d",
 ]
-
-
-def _dequantize(quant_tensor: Union[torch.Tensor, QuantTensor]) -> torch.Tensor:
-    """Extract dequantized tensor value from QuantTensor or plain tensor."""
-    if isinstance(quant_tensor, QuantTensor):
-        scale = quant_tensor.scale
-        zero_point = quant_tensor.zero_point
-        
-        # Reshape scales/zero_points for per-channel quantization
-        if scale.numel() > 1 and scale.ndim < quant_tensor.value.ndim:
-            # Scale: [C] -> [C, 1, 1, ...]
-            new_shape = [scale.numel()] + [1] * (quant_tensor.value.ndim - 1)
-            scale = scale.view(new_shape)
-            if zero_point is not None:
-                zero_point = zero_point.view(new_shape)
-        
-        result = quant_tensor.value * scale + zero_point
-        return result
-    return quant_tensor
-
 
 class QuantConvBn2d(nn.Module):
     def __init__(
@@ -64,7 +43,6 @@ class QuantConvBn2d(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
         freeze_bn: bool = False,
     ):
         super().__init__()
@@ -99,7 +77,6 @@ class QuantConvBn2d(nn.Module):
         self.weight_quantizer = weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
         self.activation_quantizer = activation_quantizer if activation_quantizer is not None else IdentityQuantizer()
         self.bias_quantizer = bias_quantizer if bias_quantizer is not None else IdentityQuantizer()
-        self.return_quant_tensor = return_quant_tensor
 
         # this needs to be called after reset_bn_parameters,
         # as they modify the same state
@@ -118,7 +95,6 @@ class QuantConvBn2d(nn.Module):
             fan_in, _ = nn.init._calculate_fan_in_and_fan_out(self.weight)
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
-
 
     def reset_running_stats(self):
         self.bn.reset_running_stats()
@@ -162,7 +138,6 @@ class QuantConvBn2d(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
         freeze_bn: bool = False,
     ) -> 'QuantConvBn2d':
         """
@@ -174,7 +149,6 @@ class QuantConvBn2d(nn.Module):
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
-            return_quant_tensor: Whether to return QuantTensor
             freeze_bn: Whether to freeze BN statistics
             
         Returns:
@@ -196,7 +170,6 @@ class QuantConvBn2d(nn.Module):
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
-            return_quant_tensor=return_quant_tensor,
             freeze_bn=freeze_bn,
         )
         
@@ -219,7 +192,7 @@ class QuantConvBn2d(nn.Module):
         
         return quant_conv_bn
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+    def forward(self, x: QuantTensor) -> QuantTensor:
         """
         A more accurate but slow method to compute conv bn fusion, following https://arxiv.org/pdf/1806.08342.pdf
         It requires two forward passes but handles the case bn.weight == 0
@@ -264,17 +237,22 @@ class QuantConvBn2d(nn.Module):
         bias_shape[1] = -1
 
         # Quantize input activation and dequantize for computation
-        input_quantized = _dequantize(self.activation_quantizer(x))
+        if x.value.numel() > 1:
+            # Weight: [out_channels, in_channels/groups, kH, kW]
+            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
+            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+            x.scale = x.scale.view(new_shape)
+        input_quantized = self.activation_quantizer(x.value * x.scale)
 
         if self.bn.training:
             # needed to compute batch mean/std
-            conv_out = self._conv2d(input_quantized, self.weight, zero_bias)
+            conv_out = self._conv2d(input_quantized.value * input_quantized.scale, self.weight, zero_bias)
             # update bn statistics
             with torch.no_grad():
                 conv_out_bias = (
                     conv_out
                     if self.bias is None
-                    else conv_out + _dequantize(self.bias_quantizer(self.bias)).reshape(bias_shape)
+                    else conv_out + self.bias.reshape(bias_shape)
                 )
                 self.bn(conv_out_bias)
 
@@ -296,10 +274,10 @@ class QuantConvBn2d(nn.Module):
             scale_factor = (self.bn.weight * unscale_factor) / running_std
 
             # Quantize scaled weight and dequantize for computation
-            scaled_weight = _dequantize(self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape)))
+            scaled_weight = self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape))
 
             # fused conv without bias: (r * W / batch_std) * X
-            conv_bn = self._conv2d(input_quantized, scaled_weight, zero_bias)
+            conv_bn = self._conv2d(input_quantized.value, scaled_weight.value, zero_bias)
 
             fused_mean = batch_mean
             fused_std = batch_std
@@ -309,10 +287,10 @@ class QuantConvBn2d(nn.Module):
             scale_factor = self.bn.weight / running_std
 
             # Quantize scaled weight and dequantize for computation
-            scaled_weight = _dequantize(self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape)))
+            scaled_weight = self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape))
 
             # fused conv without bias for inference: (r * W / running_std) * X
-            conv_bn = self._conv2d(input_quantized, scaled_weight, zero_bias)
+            conv_bn = self._conv2d(input_quantized.value, scaled_weight.value, zero_bias)
 
             fused_mean = self.bn.running_mean - (
                 self.bias if self.bias is not None else 0
@@ -323,7 +301,8 @@ class QuantConvBn2d(nn.Module):
         fused_bias_unquant = self.bn.bias - self.bn.weight * fused_mean / fused_std
         
         # Quantize fused bias and add to output
-        fused_bias = _dequantize(self.bias_quantizer(fused_bias_unquant))
+        bias_scale = input_quantized.scale.squeeze() * scaled_weight.scale.squeeze()
+        fused_bias = self.bias_quantizer(fused_bias_unquant, bias_scale)
         conv_bn += fused_bias.reshape(bias_shape)
 
         # HACK to let conv bias participate in loss to avoid DDP error (parameters
@@ -331,7 +310,7 @@ class QuantConvBn2d(nn.Module):
         if self.bias is not None:
             conv_bn += (self.bias - self.bias).reshape(bias_shape)
 
-        return conv_bn
+        return QuantTensor(conv_bn, input_quantized.scale * scaled_weight.scale, None)
 
     def extra_repr(self):
         # TODO(jerryzh): extend
@@ -352,12 +331,12 @@ class QuantConvBn2d(nn.Module):
 
 class QuantConvBnReLU2d(QuantConvBn2d):
     r"""
-    A ConvBnReLU2d module is a module fused from Conv2d, BatchNorm2d and ReLU,
+    A ConvBnReLU2d module is a module fused from Conv2d, BatchNorm2d, and ReLU,
     attached with quantizers for weight, activation, and bias,
-    used in quantization aware training.
+    used in quantization-aware training.
 
-    We combined the interface of :class:`torch.nn.Conv2d`,
-    :class:`torch.nn.BatchNorm2d` and :class:`torch.nn.ReLU`.
+    We combined the interface of: class:`torch.nn.Conv2d`,
+    :class:`torch.nn.BatchNorm2d` and: class:`torch.nn.ReLU`.
 
     Attributes:
         weight_quantizer: quantizer for weight
@@ -385,7 +364,6 @@ class QuantConvBnReLU2d(QuantConvBn2d):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
         freeze_bn: bool = False,
     ):
         super().__init__(
@@ -404,12 +382,13 @@ class QuantConvBnReLU2d(QuantConvBn2d):
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
-            return_quant_tensor=return_quant_tensor,
             freeze_bn=freeze_bn,
         )
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
-        return F.relu(super().forward(x))
+        self.relu = QuantReLU(True)
+
+    def forward(self, x: QuantTensor) -> QuantTensor:
+        return self.relu(super().forward(x))
     
     @classmethod
     def from_conv_bn(cls, conv: nn.Conv2d, bn: nn.BatchNorm2d, **kwargs) -> 'QuantConvBnReLU2d':
@@ -419,7 +398,7 @@ class QuantConvBnReLU2d(QuantConvBn2d):
             conv: Original Conv2d layer
             bn: Original BatchNorm2d layer
             **kwargs: Additional arguments (weight_quantizer, activation_quantizer, 
-                     bias_quantizer, return_quant_tensor, freeze_bn)
+                     bias_quantizer, freeze_bn)
         
         Returns:
             QuantConvBnReLU2d layer with copied parameters
@@ -459,9 +438,9 @@ class QuantConvReLU2d(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
     ):
         super().__init__()
+        self.relu = QuantReLU(True)
         
         # Import and create QuantConv2d
         from hatorch.layers.quantized_conv2d import QuantConv2d
@@ -480,11 +459,10 @@ class QuantConvReLU2d(nn.Module):
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
-            return_quant_tensor=return_quant_tensor,
         )
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
-        return F.relu(self.conv(x))
+    def forward(self, x: QuantTensor) -> QuantTensor:
+        return self.relu(self.conv(x))
     
     @classmethod
     def from_conv(cls, conv: nn.Conv2d, **kwargs) -> 'QuantConvReLU2d':
@@ -493,7 +471,7 @@ class QuantConvReLU2d(nn.Module):
         Args:
             conv: Original Conv2d layer
             **kwargs: Additional arguments (weight_quantizer, activation_quantizer,
-                     bias_quantizer, return_quant_tensor)
+                     bias_quantizer)
             
         Returns:
             QuantConvReLU2d layer with copied parameters

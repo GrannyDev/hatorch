@@ -220,7 +220,7 @@ class LsqQuantizer(BaseQuantizer):
                 self.zero_point.register_hook(lambda grad: grad * self.g)
                 self.zero_point.requires_grad_(did_zero_point_required_grad)
 
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+    def forward(self, x: Tensor) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
         
@@ -230,9 +230,6 @@ class LsqQuantizer(BaseQuantizer):
         Returns:
             QuantTensor with quantized value and scale information
         """
-        # Extract tensor if QuantTensor input
-        if isinstance(x, QuantTensor):
-            x = x.value
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
             self.g = self._compute_g_from_tensor(x)
@@ -268,7 +265,7 @@ class LsqQuantizer(BaseQuantizer):
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
-        quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp, self.g)
+        quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp)
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,

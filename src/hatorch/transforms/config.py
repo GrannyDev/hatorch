@@ -12,6 +12,7 @@ import copy
 from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
 from hatorch.quantizers.lsq import LsqQuantizer
+from hatorch.quantizers.bias.bias_quantizer import BiasQuantizer
 from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMaxObserver
 
 
@@ -73,7 +74,7 @@ class LayerQuantConfig:
     """
     weight_quantizer: Optional[QuantizerSpec] = None
     activation_quantizer: Optional[QuantizerSpec] = None
-    bias_quantizer: Optional[QuantizerSpec] = None
+    bias_quantizer: Optional[BiasQuantizer] = None
     
     def __post_init__(self):
         """Validate configuration."""
@@ -82,8 +83,8 @@ class LayerQuantConfig:
             raise TypeError("weight_quantizer must be a QuantizerSpec or None")
         if self.activation_quantizer is not None and not isinstance(self.activation_quantizer, QuantizerSpec):
             raise TypeError("activation_quantizer must be a QuantizerSpec or None")
-        if self.bias_quantizer is not None and not isinstance(self.bias_quantizer, QuantizerSpec):
-            raise TypeError("bias_quantizer must be a QuantizerSpec or None")
+        if self.bias_quantizer is not None and not isinstance(self.bias_quantizer, BiasQuantizer):
+            raise TypeError("bias_quantizer must be a BiasQuantizer or None")
 
 
 @dataclass
@@ -205,7 +206,6 @@ def uniform_8bit_config(
 def mixed_precision_config(
     weight_bits: int = 8,
     activation_bits: int = 8,
-    quantize_bias: bool = False,
     affine_activations: bool = True,
     per_channel_weights: bool = False,
 ) -> LayerQuantConfig:
@@ -244,22 +244,10 @@ def mixed_precision_config(
         }
     )
     
-    bias_spec = None
-    if quantize_bias:
-        bias_spec = QuantizerSpec(
-            quantizer_class=LsqQuantizer,
-            is_activation=False,
-            symmetric=True,
-            per_channel=False,
-            kwargs={
-                'bit_width': 32,  # Typically higher precision for bias
-                'signed': True,
-                'observer': None,
-            }
-        )
+    bias_quantizer = BiasQuantizer(bit_width=weight_bits, signed=True, enabled=True)
     
     return LayerQuantConfig(
         weight_quantizer=weight_spec,
         activation_quantizer=activation_spec,
-        bias_quantizer=bias_spec,
+        bias_quantizer=bias_quantizer,
     )

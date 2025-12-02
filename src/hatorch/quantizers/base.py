@@ -45,12 +45,12 @@ class BaseQuantizer(nn.Module, ABC):
         self._calibration_mode = False
     
     @abstractmethod
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+    def forward(self, x: Tensor) -> QuantTensor:
         """
         Apply quantization to input tensor.
         
         Args:
-            x: Input tensor or QuantTensor to quantize
+            x: Input tensor to quantize
             
         Returns:
             QuantTensor with quantized value and metadata
@@ -136,12 +136,8 @@ class IdentityQuantizer(BaseQuantizer):
     def __init__(self):
         super().__init__(enabled=True)
     
-    def forward(self, x: Union[Tensor, QuantTensor]) -> QuantTensor:
+    def forward(self, x: Tensor) -> QuantTensor:
         """Return input as QuantTensor with identity scale."""
-        # Extract tensor if QuantTensor input
-        if isinstance(x, QuantTensor):
-            return x  # Pass through existing QuantTensor
-        
         # Wrap plain tensor as QuantTensor with identity quantization
         return QuantTensor(
             value=x,

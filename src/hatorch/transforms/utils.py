@@ -12,6 +12,11 @@ import torch.nn as nn
 from hatorch.layers.quantized_conv2d import QuantConv2d
 from hatorch.layers.quantized_conv2d_bn_relu import QuantConvBn2d, QuantConvBnReLU2d, QuantConvReLU2d
 from hatorch.layers.quantized_linear import QuantLinear
+from hatorch.layers.quantized_relu import QuantReLU
+from hatorch.layers.quantized_maxpool2d import QuantMaxPool2d
+from hatorch.layers.quantized_dropout import QuantDropout
+from hatorch.layers.quantize import Quantize
+from hatorch.layers.dequantize import Dequantize
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
 from hatorch.quantizers.base import BaseQuantizer
 
@@ -20,6 +25,8 @@ def quantize_model(
     model: nn.Module,
     config: ModelQuantConfig,
     inplace: bool = False,
+    add_quantize: bool = True,
+    add_dequantize: bool = True,
 ) -> nn.Module:
     """
     Transform a model by replacing standard layers with quantized versions.
@@ -28,6 +35,8 @@ def quantize_model(
         model: Original PyTorch model
         config: Quantization configuration specifying which quantizers to use
         inplace: Whether to modify the model in-place (default: False)
+        add_quantize: Whether to add a Quantize layer at the beginning (default: True)
+        add_dequantize: Whether to add a Dequantize layer at the end (default: True)
         
     Returns:
         Quantized model
@@ -36,10 +45,87 @@ def quantize_model(
         import copy
         model = copy.deepcopy(model)
     
+    # Add Quantize and Dequantize layers directly into the model structure
+    if add_quantize or add_dequantize:
+        _inject_quantize_dequantize_layers(model, add_quantize, add_dequantize)
+    
     # Recursively replace layers
     _replace_layers_recursive(model, config, "")
     
     return model
+
+
+def _inject_quantize_dequantize_layers(
+    module: nn.Module,
+    add_quantize: bool,
+    add_dequantize: bool,
+) -> None:
+    """
+    Inject Quantize and Dequantize layers into the model structure.
+    
+    This function finds the first Sequential container for Quantize (beginning)
+    and the last Sequential container for Dequantize (end) to ensure proper placement.
+    
+    Args:
+        module: Module to modify
+        add_quantize: Whether to add Quantize layer at the beginning
+        add_dequantize: Whether to add Dequantize layer at the end
+    """
+    # Find the first Sequential or similar container to inject layers
+    children = list(module.named_children())
+    
+    if not children:
+        return
+    
+    # Find first and last Sequential containers
+    first_sequential_name = None
+    first_sequential = None
+    last_sequential_name = None
+    last_sequential = None
+    
+    for name, child in children:
+        if isinstance(child, nn.Sequential):
+            if first_sequential is None:
+                first_sequential_name = name
+                first_sequential = child
+            last_sequential_name = name
+            last_sequential = child
+    
+    # Add Quantize to the first Sequential
+    if add_quantize and first_sequential is not None:
+        layers = [Quantize()]
+        for name, layer in first_sequential.named_children():
+            layers.append(layer)
+        setattr(module, first_sequential_name, nn.Sequential(*layers))
+    
+    # Add Dequantize to the last Sequential
+    if add_dequantize and last_sequential is not None:
+        layers = []
+        for name, layer in last_sequential.named_children():
+            layers.append(layer)
+        layers.append(Dequantize())
+        setattr(module, last_sequential_name, nn.Sequential(*layers))
+    
+    # If no Sequential found, wrap all children
+    if first_sequential is None:
+        layers = []
+        if add_quantize:
+            layers.append(Quantize())
+        
+        children_to_wrap = []
+        for name, child in children:
+            children_to_wrap.append((name, child))
+        
+        for name, child in children_to_wrap:
+            layers.append(child)
+        
+        if add_dequantize:
+            layers.append(Dequantize())
+        
+        for name, _ in children_to_wrap:
+            delattr(module, name)
+        
+        module.add_module('_quantized_sequential', nn.Sequential(*layers))
 
 
 def _replace_layers_recursive(
@@ -83,14 +169,14 @@ def _replace_layers_recursive(
             next_relu = None
             bn_name = None
             relu_name = None
-            
+
             # Check for BatchNorm after Conv
             if i + 1 < len(children_list):
                 next_name, next_child = children_list[i + 1]
                 if isinstance(next_child, nn.BatchNorm2d):
                     next_bn = next_child
                     bn_name = next_name
-                    
+
                     # Check for ReLU after BatchNorm
                     if i + 2 < len(children_list):
                         relu_candidate_name, relu_candidate = children_list[i + 2]
@@ -142,6 +228,28 @@ def _replace_layers_recursive(
             quant_layer = _create_quant_linear(child, linear_config)
             setattr(module, name, quant_layer)
         
+        # Replace standalone ReLU layers (not fused with Conv)
+        elif isinstance(child, nn.ReLU):
+            quant_layer = QuantReLU(inplace=child.inplace)
+            setattr(module, name, quant_layer)
+        
+        # Replace MaxPool2d layers
+        elif isinstance(child, nn.MaxPool2d):
+            quant_layer = QuantMaxPool2d(
+                kernel_size=child.kernel_size,
+                stride=child.stride,
+                padding=child.padding,
+                dilation=child.dilation,
+                return_indices=child.return_indices,
+                ceil_mode=child.ceil_mode
+            )
+            setattr(module, name, quant_layer)
+        
+        # Replace Dropout layers
+        elif isinstance(child, nn.Dropout):
+            quant_layer = QuantDropout(p=child.p, inplace=child.inplace)
+            setattr(module, name, quant_layer)
+        
         # Always recursively process child modules (for nested structures)
         elif hasattr(child, 'children') and len(list(child.children())) > 0:
             _replace_layers_recursive(child, config, full_name, is_first_quantized_layer)
@@ -172,7 +280,7 @@ def _create_quant_conv2d(
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
-        bias_quantizer = config.bias_quantizer.create_quantizer()
+        bias_quantizer = config.bias_quantizer
     
     # Create quantized layer
     return QuantConv2d.from_conv2d(
@@ -180,7 +288,6 @@ def _create_quant_conv2d(
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
-        return_quant_tensor=False,
     )
 
 
@@ -211,7 +318,7 @@ def _create_quant_conv_bn(
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
-        bias_quantizer = config.bias_quantizer.create_quantizer()
+        bias_quantizer = config.bias_quantizer
     
     # Create fused quantized layer
     return QuantConvBn2d.from_conv_bn(
@@ -220,7 +327,6 @@ def _create_quant_conv_bn(
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
-        return_quant_tensor=False,
         freeze_bn=False,
     )
 
@@ -252,7 +358,7 @@ def _create_quant_conv_bn_relu(
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
-        bias_quantizer = config.bias_quantizer.create_quantizer()
+        bias_quantizer = config.bias_quantizer
     
     # Create fused quantized layer
     return QuantConvBnReLU2d.from_conv_bn(
@@ -261,7 +367,6 @@ def _create_quant_conv_bn_relu(
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
-        return_quant_tensor=False,
         freeze_bn=False,
     )
 
@@ -291,7 +396,7 @@ def _create_quant_conv_relu(
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
-        bias_quantizer = config.bias_quantizer.create_quantizer()
+        bias_quantizer = config.bias_quantizer
     
     # Create fused quantized layer
     return QuantConvReLU2d.from_conv(
@@ -299,7 +404,6 @@ def _create_quant_conv_relu(
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
-        return_quant_tensor=False,
     )
 
 
@@ -328,7 +432,7 @@ def _create_quant_linear(
     
     bias_quantizer = None
     if config.bias_quantizer is not None:
-        bias_quantizer = config.bias_quantizer.create_quantizer()
+        bias_quantizer = config.bias_quantizer
     
     # Create quantized layer
     return QuantLinear.from_linear(
@@ -336,7 +440,6 @@ def _create_quant_linear(
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
-        return_quant_tensor=False,
     )
 
 
@@ -431,6 +534,11 @@ def count_quantized_layers(model: nn.Module) -> Dict[str, int]:
         'QuantConvReLU2d': 0,
         'QuantConvBnReLU2d': 0,
         'QuantLinear': 0,
+        'QuantReLU': 0,
+        'QuantMaxPool2d': 0,
+        'QuantDropout': 0,
+        'Quantize': 0,
+        'Dequantize': 0,
         'Quantizers': 0,
     }
     
@@ -445,6 +553,16 @@ def count_quantized_layers(model: nn.Module) -> Dict[str, int]:
             counts['QuantConv2d'] += 1
         elif isinstance(module, QuantLinear):
             counts['QuantLinear'] += 1
+        elif isinstance(module, QuantReLU):
+            counts['QuantReLU'] += 1
+        elif isinstance(module, QuantMaxPool2d):
+            counts['QuantMaxPool2d'] += 1
+        elif isinstance(module, QuantDropout):
+            counts['QuantDropout'] += 1
+        elif isinstance(module, Quantize):
+            counts['Quantize'] += 1
+        elif isinstance(module, Dequantize):
+            counts['Dequantize'] += 1
         elif isinstance(module, BaseQuantizer):
             counts['Quantizers'] += 1
     

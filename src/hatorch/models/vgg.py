@@ -54,7 +54,7 @@ class _VGG(nn.Module):
 
     def forward(self, x):
         x = self.features(x)
-        x = x.view(x.size(0), -1)
+        x.value = x.value.view(x.value.size(0), -1) # HACK
         x = self.classifier(x)
         return x
 

@@ -10,7 +10,6 @@ from typing import Optional, Union, Literal
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch import Tensor
 
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.base import BaseQuantizer, IdentityQuantizer
@@ -35,7 +34,6 @@ class QuantConv2d(nn.Module):
         weight_quantizer: Quantizer for weights (default: IdentityQuantizer)
         activation_quantizer: Quantizer for activations (default: IdentityQuantizer)
         bias_quantizer: Quantizer for bias (default: IdentityQuantizer)
-        return_quant_tensor: Whether to return QuantTensor or regular Tensor (default: False)
     """
     
     def __init__(
@@ -53,7 +51,6 @@ class QuantConv2d(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
     ):
         super().__init__()
         
@@ -66,8 +63,7 @@ class QuantConv2d(nn.Module):
         self.padding_mode = padding_mode
         self.reversed_padding_repeated_twice = reversed_padding_repeated_twice
         self.groups = groups
-        self.return_quant_tensor = return_quant_tensor
-        
+
         # Initialize weight and bias
         self.weight = nn.Parameter(torch.empty(out_channels, in_channels // groups, *self.kernel_size))
         if bias:
@@ -90,25 +86,33 @@ class QuantConv2d(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
     
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+    def forward(self, x: QuantTensor) -> QuantTensor:
         """
         Forward pass with quantization.
         
         Args:
-            x: Input tensor or QuantTensor
+            x: QuantTensor
             
         Returns:
-            Output tensor or QuantTensor (depending on return_quant_tensor)
+            QuantTensor
         """
         # Quantize input activation (quantizers now return QuantTensor)
-        quant_input_qt = self.activation_quantizer(x)
+        if x.value.numel() > 1:
+            # Weight: [out_channels, in_channels/groups, kH, kW]
+            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
+            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+            x.scale = x.scale.view(new_shape)
+        quant_input_qt = self.activation_quantizer(x.value * x.scale)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
 
         # Quantize bias if present (returns QuantTensor)
         if self.bias is not None:
-            quant_bias = self.bias_quantizer(self.bias).value
+            # bias scale = input_scale * weight_scale
+            # Handle per-channel weight scales: both should be [out_channels] or scalar
+            bias_scale = quant_input_qt.scale.squeeze() * quant_weight_qt.scale.squeeze()
+            quant_bias = self.bias_quantizer(self.bias, bias_scale)
         else:
             quant_bias = None
 
@@ -116,7 +120,7 @@ class QuantConv2d(nn.Module):
         if quant_weight_qt.value.numel() > 1:
             # Weight: [out_channels, in_channels/groups, kH, kW]
             # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.ndim - 1)
+            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.value.ndim - 1)
             quant_weight_qt.scale = quant_weight_qt.scale.view(new_shape)
             if quant_weight_qt.zero_point is not None:
                 quant_weight_qt.zero_point = quant_weight_qt.zero_point.view(new_shape)
@@ -139,28 +143,23 @@ class QuantConv2d(nn.Module):
             dilation=self.dilation,
             groups=self.groups,
         )
-        
-        # Return as QuantTensor if requested
-        if self.return_quant_tensor:
-            # Compute output scale: weight_scale * input_scale
-            # This is the proper scale for the output of convolution
-            output_scale = quant_weight_qt.scale * quant_input_qt.scale
-            
-            # Handle per-channel scales (weight quantization might be per-channel)
-            if output_scale.numel() > 1:
-                # Per-channel output scale - reshape to broadcast correctly
-                output_scale = output_scale.view(-1, 1, 1, 1)
-            
-            return QuantTensor(
-                value=output,
-                scale=output_scale,
-                zero_point=None,
-                bit_width=quant_input_qt.bit_width,  # Use input bit width for output
-                signed=True,
-            )
-        else:
-            # Return plain tensor
-            return output
+
+        # Compute output scale: weight_scale * input_scale
+        # This is the proper scale for the output of convolution
+        output_scale = quant_weight_qt.scale * quant_input_qt.scale
+
+        # Handle per-channel scales (weight quantization might be per-channel)
+        if output_scale.numel() > 1:
+            # Per-channel output scale - reshape to broadcast correctly
+            output_scale = output_scale.view(-1, 1, 1, 1)
+
+        return QuantTensor(
+            value=output,
+            scale=output_scale,
+            zero_point=None,
+            bit_width=quant_input_qt.bit_width,  # Use input bit width for output
+            signed=True,
+        )
     
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""
@@ -183,7 +182,6 @@ class QuantConv2d(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
     ) -> 'QuantConv2d':
         """
         Create a QuantConv2d from an existing Conv2d layer.
@@ -195,8 +193,7 @@ class QuantConv2d(nn.Module):
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
-            return_quant_tensor: Whether to return QuantTensor
-            
+
         Returns:
             QuantConv2d layer with copied parameters
         """
@@ -214,7 +211,6 @@ class QuantConv2d(nn.Module):
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
-            return_quant_tensor=return_quant_tensor,
         )
         
         # Copy weights

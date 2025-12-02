@@ -27,7 +27,6 @@ class QuantLinear(nn.Module):
         weight_quantizer: Quantizer for weights
         activation_quantizer: Quantizer for activations
         bias_quantizer: Quantizer for bias
-        return_quant_tensor: Whether to return QuantTensor
     """
     
     def __init__(
@@ -38,14 +37,12 @@ class QuantLinear(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
     ):
         super().__init__()
         
         self.in_features = in_features
         self.out_features = out_features
-        self.return_quant_tensor = return_quant_tensor
-        
+
         # Initialize weight and bias
         self.weight = nn.Parameter(torch.empty(out_features, in_features))
         if bias:
@@ -68,7 +65,7 @@ class QuantLinear(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
     
-    def forward(self, x: Union[Tensor, QuantTensor]) -> Union[Tensor, QuantTensor]:
+    def forward(self, x: QuantTensor) -> QuantTensor:
         """
         Forward pass with quantization.
         
@@ -79,24 +76,30 @@ class QuantLinear(nn.Module):
             Output tensor or QuantTensor
         """
         # Quantize input activation (quantizers now return QuantTensor)
-        quant_input_qt = self.activation_quantizer(x)
+        if x.value.numel() > 1:
+            # Weight: [out_channels, in_channels/groups, kH, kW]
+            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
+            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+            x.scale = x.scale.view(new_shape)
+        quant_input_qt = self.activation_quantizer(x.value * x.scale)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
         
         # Quantize bias if present (returns QuantTensor)
         if self.bias is not None:
-            quant_bias_qt = self.bias_quantizer(self.bias)
-            quant_bias = quant_bias_qt.value
+            # bias scale = input_scale * weight_scale
+            # Handle per-channel weight scales: both should be [out_channels] or scalar
+            bias_scale = quant_input_qt.scale.squeeze() * quant_weight_qt.scale.squeeze()
+            quant_bias = self.bias_quantizer(self.bias, bias_scale)
         else:
             quant_bias = None
-            quant_bias_qt = None
 
         # Reshape scales/zero_points for per-channel quantization (channel-first)
         if quant_weight_qt.value.numel() > 1:
             # Weight: [out_channels, in_channels/groups, kH, kW]
             # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.ndim - 1)
+            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.value.ndim - 1)
             quant_weight_qt.scale = quant_weight_qt.scale.view(new_shape)
             if quant_weight_qt.zero_point is not None:
                 quant_weight_qt.zero_point = quant_weight_qt.zero_point.view(new_shape)
@@ -104,31 +107,26 @@ class QuantLinear(nn.Module):
         # Perform linear operation with quantized values (extract .value from QuantTensors)
         # Note: quantizers return dequantized values in .value
         output = F.linear(
-            quant_input_qt.value * quant_input_qt.scale + quant_input_qt.zero_point,
-            quant_weight_qt.value * quant_weight_qt.scale + quant_weight_qt.zero_point,
+            quant_input_qt.value,
+            quant_weight_qt.value,
             quant_bias
         )
-        
-        # Return as QuantTensor if requested
-        if self.return_quant_tensor:
-            # Compute output scale: weight_scale * input_scale
-            output_scale = quant_weight_qt.scale * quant_input_qt.scale
-            
-            # Handle per-channel scales (weight quantization might be per-channel)
-            if output_scale.numel() > 1:
-                # Per-channel output scale - reshape to broadcast correctly
-                output_scale = output_scale.view(-1, 1)
-            
-            return QuantTensor(
-                value=output,
-                scale=output_scale,
-                zero_point=None,
-                bit_width=quant_input_qt.bit_width,
-                signed=True,
-            )
-        else:
-            # Return plain tensor
-            return output
+
+        # Compute output scale: weight_scale * input_scale
+        output_scale = quant_weight_qt.scale * quant_input_qt.scale
+
+        # Handle per-channel scales (weight quantization might be per-channel)
+        if output_scale.numel() > 1:
+            # Per-channel output scale - reshape to broadcast correctly
+            output_scale = output_scale.view(-1, 1)
+
+        return QuantTensor(
+            value=output,
+            scale=output_scale,
+            zero_point=None,
+            bit_width=quant_input_qt.bit_width,
+            signed=True,
+        )
     
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""
@@ -141,7 +139,6 @@ class QuantLinear(nn.Module):
         weight_quantizer: Optional[BaseQuantizer] = None,
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
-        return_quant_tensor: bool = False,
     ) -> 'QuantLinear':
         """
         Create a QuantLinear from an existing Linear layer.
@@ -151,8 +148,7 @@ class QuantLinear(nn.Module):
             weight_quantizer: Quantizer for weights
             activation_quantizer: Quantizer for activations
             bias_quantizer: Quantizer for bias
-            return_quant_tensor: Whether to return QuantTensor
-            
+
         Returns:
             QuantLinear layer with copied parameters
         """
@@ -163,7 +159,6 @@ class QuantLinear(nn.Module):
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
-            return_quant_tensor=return_quant_tensor,
         )
         
         # Copy weights
