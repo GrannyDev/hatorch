@@ -11,7 +11,7 @@ class IntTensor(QuantizedTensor):
     scale and zero-point quantization parameters.
 
     Attributes:
-        value (Tensor): The quantized tensor values (typically int representation).
+        value (Tensor): The quantized tensor values (integer representation).
         scale (Tensor): The scaling factor(s) for dequantization.
         zero_point (Tensor): The zero-point offset(s) for dequantization.
         bit_width (Optional[Tensor]): The bit width used for quantization.
@@ -37,8 +37,13 @@ class IntTensor(QuantizedTensor):
             signed: Whether the quantization is signed (default: True).
         """
         super().__init__(value=value, scale=scale, zero_point=zero_point)
-        self.bit_width = bit_width
+        self._bit_width = bit_width
         self.signed = signed
+
+    @property
+    def bit_width(self) -> Optional[Tensor]:
+        """Bit width used for quantization."""
+        return self._bit_width
 
     def detach(self) -> "IntTensor":
         """

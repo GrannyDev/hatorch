@@ -118,7 +118,6 @@ class LNSTensor(QuantizedTensor):
             f"LNSTensor(value={self.value.shape}, "
             f"scale={self.scale.shape}, "
             f"zero_point={self.zero_point.shape if self.zero_point is not None else None}, "
-            f"bit_width={self.bit_width}, "
             f"log_base={self.log_base}, "
             f"exp_msb={self.exponent_msb}, "
             f"exp_lsb={self.exponent_lsb}, "

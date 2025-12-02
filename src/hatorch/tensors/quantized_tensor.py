@@ -1,27 +1,29 @@
 """
 Shared utilities for quantized tensors.
 
-This module defines a base class that stores common quantization metadata
-value/scale/zero_point and provides helper methods for basic tensor
-manipulations.
+This module defines an abstract base class that stores common quantization
+metadata (value/scale/zero_point). To obtain the represented real value of a
+quantized tensor, compute ``value * scale + zero_point``.
 """
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from typing import Optional, Union, Self
 
 import torch
 from torch import Tensor
 
 
-class QuantizedTensor:
+class QuantizedTensor(ABC):
     """
-    Base quantized tensor carrying its dequantization metadata.
+    Abstract quantized tensor carrying its affine dequantization metadata.
 
     Attributes:
         value (Tensor): Quantized values.
         scale (Tensor): Affine scale applied for dequantization.
         zero_point (Tensor): Affine zero-point applied for dequantization.
+        bit_width (int | Tensor | None): Bit width of the quantized representation.
     """
 
     def __init__(
@@ -32,6 +34,12 @@ class QuantizedTensor:
         self.zero_point = (
             zero_point if zero_point is not None else torch.zeros_like(scale)
         )
+
+    @property
+    @abstractmethod
+    def bit_width(self):
+        """Bit width of the quantized representation."""
+        raise NotImplementedError
 
     def _detach_common(self) -> tuple[Tensor, Tensor, Optional[Tensor]]:
         """Detach common quantization tensors."""
@@ -114,6 +122,7 @@ class QuantizedTensor:
             f"{self.__class__.__name__}(value={self.value.shape}, "
             f"scale={self.scale.shape}, "
             f"zero_point={self.zero_point.shape if self.zero_point is not None else None}, "
+            f"bit_width={self.bit_width}, "
             f"device={self.device})"
         )
 
