@@ -9,8 +9,8 @@ from typing import Optional, Dict
 import torch
 import torch.nn as nn
 
-from hatorch.layers.quantized_conv2d import QuantConv2d
-from hatorch.layers.quantized_linear import QuantLinear
+from hatorch.layers.int.int_conv2d import IntConv2d
+from hatorch.layers.int.int_linear import IntLinear
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
 from hatorch.quantizers import BaseQuantizer
 
@@ -83,16 +83,16 @@ def _replace_layers_recursive(
 def _create_quant_conv2d(
     conv: nn.Conv2d,
     config: LayerQuantConfig,
-) -> QuantConv2d:
+) -> IntConv2d:
     """
-    Create a QuantConv2d from a Conv2d layer with specified configuration.
+    Create an IntConv2d from a Conv2d layer with specified configuration.
     
     Args:
         conv: Original Conv2d layer
         config: Layer quantization configuration
         
     Returns:
-        QuantConv2d layer
+        IntConv2d layer
     """
     # Create quantizers from config
     weight_quantizer = None
@@ -108,7 +108,7 @@ def _create_quant_conv2d(
         bias_quantizer = config.bias_quantizer.create_quantizer()
     
     # Create quantized layer
-    return QuantConv2d.from_conv2d(
+    return IntConv2d.from_conv2d(
         conv,
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
@@ -120,16 +120,16 @@ def _create_quant_conv2d(
 def _create_quant_linear(
     linear: nn.Linear,
     config: LayerQuantConfig,
-) -> QuantLinear:
+) -> IntLinear:
     """
-    Create a QuantLinear from a Linear layer with specified configuration.
+    Create an IntLinear from a Linear layer with specified configuration.
     
     Args:
         linear: Original Linear layer
         config: Layer quantization configuration
         
     Returns:
-        QuantLinear layer
+        IntLinear layer
     """
     # Create quantizers from config
     weight_quantizer = None
@@ -145,7 +145,7 @@ def _create_quant_linear(
         bias_quantizer = config.bias_quantizer.create_quantizer()
     
     # Create quantized layer
-    return QuantLinear.from_linear(
+    return IntLinear.from_linear(
         linear,
         weight_quantizer=weight_quantizer,
         activation_quantizer=activation_quantizer,
@@ -240,16 +240,16 @@ def count_quantized_layers(model: nn.Module) -> Dict[str, int]:
         Dictionary with counts of different quantized layer types
     """
     counts = {
-        'QuantConv2d': 0,
-        'QuantLinear': 0,
+        'IntConv2d': 0,
+        'IntLinear': 0,
         'Quantizers': 0,
     }
     
     for module in model.modules():
-        if isinstance(module, QuantConv2d):
-            counts['QuantConv2d'] += 1
-        elif isinstance(module, QuantLinear):
-            counts['QuantLinear'] += 1
+        if isinstance(module, IntConv2d):
+            counts['IntConv2d'] += 1
+        elif isinstance(module, IntLinear):
+            counts['IntLinear'] += 1
         elif isinstance(module, BaseQuantizer):
             counts['Quantizers'] += 1
     
@@ -276,7 +276,7 @@ def print_quantization_summary(model: nn.Module) -> None:
     print("-" * 80)
     
     for name, module in model.named_modules():
-        if isinstance(module, (QuantConv2d, QuantLinear)):
+        if isinstance(module, (IntConv2d, IntLinear)):
             print(f"\n{name} ({type(module).__name__}):")
             print(f"  Weight quantizer: {type(module.weight_quantizer).__name__}")
             print(f"  Activation quantizer: {type(module.activation_quantizer).__name__}")

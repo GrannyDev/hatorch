@@ -16,7 +16,7 @@ from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
 from hatorch.tensors import IntTensor, QuantizedTensor
 
 
-class QuantConv2d(nn.Module):
+class IntConv2d(nn.Module):
     """
     Quantized 2D convolution layer.
     
@@ -165,9 +165,9 @@ class QuantConv2d(nn.Module):
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
         return_quant_tensor: bool = False,
-    ) -> 'QuantConv2d':
+    ) -> 'IntConv2d':
         """
-        Create a QuantConv2d from an existing Conv2d layer.
+        Create an IntConv2d from an existing Conv2d layer.
         
         Copies weights and configuration from the original layer.
         
@@ -179,7 +179,7 @@ class QuantConv2d(nn.Module):
             return_quant_tensor: Whether to return a quantized tensor
             
         Returns:
-            QuantConv2d layer with copied parameters
+            IntConv2d layer with copied parameters
         """
         quant_conv = cls(
             in_channels=conv.in_channels,

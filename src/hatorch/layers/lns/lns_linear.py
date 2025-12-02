@@ -108,7 +108,7 @@ class LNSLinear(nn.Module):
     #     return_quant_tensor: bool = False,
     # ) -> "LNSLinear":
     #     """
-    #     Create a QuantLinear from an existing Linear layer.
+    #     Create an IntLinear from an existing Linear layer.
 
     #     Args:
     #         linear: Original Linear layer
@@ -118,7 +118,7 @@ class LNSLinear(nn.Module):
     #         return_quant_tensor: Whether to return a quantized tensor
 
     #     Returns:
-    #         QuantLinear layer with copied parameters
+    #         IntLinear layer with copied parameters
     #     """
     #     quant_linear = cls(
     #         in_features=linear.in_features,

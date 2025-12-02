@@ -15,8 +15,8 @@ from hatorch.quantizers import IdentityQuantizer, BaseQuantizer
 from hatorch.transforms.config import QuantizerSpec, LayerQuantConfig, uniform_8bit_config, ModelQuantConfig
 from hatorch.quantizers.lsq import LsqQuantizer
 from hatorch.observers.min_max_observer import MinMaxObserver
-from hatorch.layers.quantized_conv2d import QuantConv2d
-from hatorch.layers.quantized_linear import QuantLinear
+from hatorch.layers.int.int_conv2d import IntConv2d
+from hatorch.layers.int.int_linear import IntLinear
 from hatorch.tensors import IntTensor
 from hatorch.transforms import utils as transforms_utils
 
@@ -136,8 +136,8 @@ class TestQuantizedLayers:
     """Test quantized layer implementations."""
 
     def test_quant_conv2d_creation(self):
-        """Test QuantConv2d creation."""
-        layer = QuantConv2d(
+        """Test IntConv2d creation."""
+        layer = IntConv2d(
             in_channels=3,
             out_channels=64,
             kernel_size=3,
@@ -150,8 +150,8 @@ class TestQuantizedLayers:
         assert layer.weight.shape == (64, 3, 3, 3)
 
     def test_quant_conv2d_forward(self):
-        """Test QuantConv2d forward pass."""
-        layer = QuantConv2d(
+        """Test IntConv2d forward pass."""
+        layer = IntConv2d(
             in_channels=3,
             out_channels=64,
             kernel_size=3,
@@ -166,9 +166,9 @@ class TestQuantizedLayers:
         assert y.shape == (1, 64, 32, 32)
 
     def test_quant_conv2d_from_conv2d(self):
-        """Test creating QuantConv2d from Conv2d."""
+        """Test creating IntConv2d from Conv2d."""
         conv = nn.Conv2d(3, 64, kernel_size=3, padding=1)
-        quant_conv = QuantConv2d.from_conv2d(
+        quant_conv = IntConv2d.from_conv2d(
             conv,
             weight_quantizer=IdentityQuantizer(),
             activation_quantizer=IdentityQuantizer(),
@@ -180,8 +180,8 @@ class TestQuantizedLayers:
             assert torch.allclose(conv.bias, quant_conv.bias)
 
     def test_quant_linear_forward(self):
-        """Test QuantLinear forward pass."""
-        layer = QuantLinear(
+        """Test IntLinear forward pass."""
+        layer = IntLinear(
             in_features=128,
             out_features=10,
             weight_quantizer=IdentityQuantizer(),
@@ -261,7 +261,7 @@ class TestModelTransformation:
         quant_model = transforms_utils.quantize_model(model, model_config, inplace=False)
 
         # Check that Conv2d layers were replaced
-        conv_count = sum(1 for m in quant_model.modules() if isinstance(m, QuantConv2d))
+        conv_count = sum(1 for m in quant_model.modules() if isinstance(m, IntConv2d))
         assert conv_count == 2
 
     def test_quantize_model_with_linear(self):
@@ -286,8 +286,8 @@ class TestModelTransformation:
         quant_model = transforms_utils.quantize_model(model, model_config, inplace=False)
 
         # Check replacements
-        assert isinstance(quant_model.conv, QuantConv2d)
-        assert isinstance(quant_model.fc, QuantLinear)
+        assert isinstance(quant_model.conv, IntConv2d)
+        assert isinstance(quant_model.fc, IntLinear)
 
     def test_set_quantizers_to_mode(self):
         """Test setting quantizer modes."""

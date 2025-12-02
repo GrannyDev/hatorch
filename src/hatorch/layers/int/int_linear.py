@@ -16,7 +16,7 @@ from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
 from hatorch.tensors import IntTensor, QuantizedTensor
 
 
-class QuantLinear(nn.Module):
+class IntLinear(nn.Module):
     """
     Quantized linear (fully connected) layer.
     
@@ -128,9 +128,9 @@ class QuantLinear(nn.Module):
         activation_quantizer: Optional[BaseQuantizer] = None,
         bias_quantizer: Optional[BaseQuantizer] = None,
         return_quant_tensor: bool = False,
-    ) -> 'QuantLinear':
+    ) -> 'IntLinear':
         """
-        Create a QuantLinear from an existing Linear layer.
+        Create an IntLinear from an existing Linear layer.
         
         Args:
             linear: Original Linear layer
@@ -140,7 +140,7 @@ class QuantLinear(nn.Module):
             return_quant_tensor: Whether to return a quantized tensor
             
         Returns:
-            QuantLinear layer with copied parameters
+            IntLinear layer with copied parameters
         """
         quant_linear = cls(
             in_features=linear.in_features,
