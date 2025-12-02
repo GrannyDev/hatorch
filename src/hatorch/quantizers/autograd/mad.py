@@ -27,7 +27,7 @@ class StepMAD(Function):
         return _forward_bucketize_tie(x, levels, boundaries, directions)
 
     @staticmethod
-    def backward(ctx, grad_output: Tensor):
+    def backward(ctx, grad_output: Tensor):  # type: ignore
         x, boundaries, levels = ctx.saved_tensors
 
         b0 = boundaries[0]

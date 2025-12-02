@@ -1,10 +1,9 @@
 from .base import BaseQuantizer
 from .identity import IdentityQuantizer
-from .exact import StepExactQuantizer, ExactLNSQuantizer
+from .lns.exact import LNSQuantizer
 
 __all__ = [
     "BaseQuantizer",
     "IdentityQuantizer",
-    "StepExactQuantizer",
-    "ExactLNSQuantizer",
+    "LNSQuantizer",
 ]

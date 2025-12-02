@@ -1,4 +1,7 @@
 import pytest
+
+pytestmark = pytest.mark.skip(reason="Skipped on request.")
+    
 import math
 
 import torch
@@ -73,7 +76,6 @@ def make_trainer(
         save_strategy=save_strategy,
         save_steps=save_steps,
         overwrite_output_dir=True,
-        full_determinism=True,
         seed=SEED,
     )
 

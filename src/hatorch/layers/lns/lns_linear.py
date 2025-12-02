@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from hatorch.tensors.lns_tensor import LNSTensor
-from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
+from hatorch.quantizers import LNSQuantizer
 
 
 class LNSLinear(nn.Module):
@@ -24,11 +24,11 @@ class LNSLinear(nn.Module):
         out_features: int,
         bias: bool = True,
         # TODO: weight quantizer is typed LNSQuantizer
-        weight_quantizer_fallback: Optional[BaseQuantizer] = None,
+        weight_quantizer_fallback: Optional[LNSQuantizer] = None,
         # TODO: activation quantizer is typed LNSQuantizer
-        activation_quantizer_fallback: Optional[BaseQuantizer] = None,
+        activation_quantizer_fallback: Optional[LNSQuantizer] = None,
         # TODO: accumulator quantizer is typed SfixQuantizer
-        accumulator_quantizer: Optional[BaseQuantizer] = None,
+        accumulator_quantizer: Optional[LNSQuantizer] = None,
         return_quant_tensor: bool = True,
     ):
         super().__init__()

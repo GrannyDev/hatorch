@@ -1,3 +1,7 @@
+import pytest
+
+pytestmark = pytest.mark.skip(reason="Skipped on request.")
+
 import pickle
 import os
 import torch

@@ -17,6 +17,6 @@ class StepSTE(Function):
         return _forward_bucketize_tie(x, levels, boundaries, directions)
 
     @staticmethod
-    def backward(ctx, grad_output: Tensor):
+    def backward(ctx, grad_output: Tensor):  # type: ignore
         grad_x = grad_output  # STE
         return grad_x, None, None, None
