@@ -9,6 +9,8 @@ from typing import Optional, Type, Dict, Any
 from dataclasses import dataclass, field
 import copy
 
+from torch import Tensor
+
 from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
 from hatorch.quantizers.lsq import LsqQuantizer
@@ -204,7 +206,7 @@ def uniform_8bit_config(
 
 
 def mixed_precision_config(
-    weight_bits: int = 8,
+    weight_bits: int | Tensor = 8,
     activation_bits: int = 8,
     bias_bits: int = 32,
     affine_activations: bool = True,

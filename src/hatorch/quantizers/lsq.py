@@ -14,6 +14,7 @@ from typing_extensions import override
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
 from hatorch.layers.quantized_tensor import QuantTensor
+from lsq_step_driven_quantizer import LsqStepDrivenQuantizer
 
 
 class LsqQuantizer(BaseQuantizer):
@@ -46,7 +47,7 @@ class LsqQuantizer(BaseQuantizer):
         symmetric: bool = True,
         per_channel: bool = False,
         num_channels: Optional[int] = None,
-        bit_width: int = 8,
+        bit_width: int | Tensor = 8,
         signed: bool = True,
         enabled: bool = True,
         g: Optional[float] = None,
@@ -87,12 +88,17 @@ class LsqQuantizer(BaseQuantizer):
             raise ValueError("num_channels must be specified when per_channel=True")
         
         # Calculate quantization range [qn, qp]
-        if signed:
-            self.qn = -(2 ** (bit_width - 1))
-            self.qp = 2 ** (bit_width - 1) - 1
+        self.is_non_uniform_bitwidth = isinstance(bit_width, Tensor)
+        if self.is_non_uniform_bitwidth:
+            self.qn = bit_width.min()
+            self.qp = bit_width.max()
         else:
-            self.qn = 0
-            self.qp = 2 ** bit_width - 1
+            if signed:
+                self.qn = -(2 ** (bit_width - 1))
+                self.qp = 2 ** (bit_width - 1) - 1
+            else:
+                self.qn = 0
+                self.qp = 2 ** bit_width - 1
         
         # Learnable scale parameter(s)
         if per_channel:
@@ -265,13 +271,16 @@ class LsqQuantizer(BaseQuantizer):
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
-        quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp)
+        if self.is_non_uniform_bitwidth:
+            quant_value = LsqStepDrivenQuantizer.apply(x, self.scale, self.zero_point, self.bit_width, self.qn, self.qp)
+        else:
+            quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp)
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,
             scale=self.scale,
             zero_point=self.zero_point,
-            bit_width=self.bit_width,
+            bit_width=None,
             signed=self.signed,
         )
 

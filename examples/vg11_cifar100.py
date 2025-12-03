@@ -14,11 +14,13 @@ from hatorch.train import (
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import ModelQuantConfig, mixed_precision_config
-EPOCHS = 1
+
+EPOCHS = 2
 DEVICE = "cuda"
-LR = 0.001
+LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 2
+LSQ_BITS = 4
+NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 def main():
     # Set seed BEFORE any model operations
@@ -30,10 +32,10 @@ def main():
 
     # qat config
     layer_config = mixed_precision_config(
-        weight_bits=LSQ_BITS,
+        weight_bits=NU_STEPS,
         activation_bits=LSQ_BITS,
         bias_bits=32,
-        affine_activations=True,
+        affine_activations=False,
         per_channel_weights=True
     )
     model_config = ModelQuantConfig(default_config=layer_config)
