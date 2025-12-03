@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from hatorch.layers.lns.lns_linear import LNSNeuronLinear
+from hatorch.layers.lns_neuron.lns_linear import LNSNeuronLinear
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
 from hatorch.transforms.utils import quantize_model
 

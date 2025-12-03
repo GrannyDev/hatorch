@@ -2,7 +2,8 @@ import torch
 import torch.nn.functional as F
 import torch.nn as nn
 
-from hatorch.layers.lns.lns_linear import LNSNeuronLinear
+from hatorch.layers.lns_neuron.lns_linear import LNSNeuronLinear
+from hatorch.layers.lns.lns_linear import LNSLinear
 from hatorch.quantizers.int import IntStepQuantizer
 from hatorch.quantizers.lns import LNSStepQuantizer
 from hatorch.tensors import LNSTensor, QuantizedTensor
@@ -85,6 +86,43 @@ def test_forward_applies_quantizers_chain() -> None:
 
     assert isinstance(output, LNSTensor)
     assert torch.allclose(output.value, expected_output.value)
+    assert output.log_base == activation_q.log_base
+    assert output.exponent_msb == activation_q.exponent_msb
+    assert output.exponent_lsb == activation_q.exponent_lsb
+    assert output.signed_exponent is activation_q.signed_exponent
+
+
+def test_lns_linear_pure_lns_forward() -> None:
+    activation_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    weight_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    layer = LNSLinear(
+        in_features=2,
+        out_features=1,
+        bias=True,
+        weight_quantizer=weight_q,
+        activation_quantizer=activation_q,
+        bias_quantizer=activation_q,
+        return_quant_tensor=True,
+    )
+    with torch.no_grad():
+        layer.weight.copy_(torch.tensor([[0.9, -0.6]], dtype=torch.float32))
+        layer.bias.copy_(torch.tensor([0.25], dtype=torch.float32))
+
+    x = torch.tensor([[0.6, -0.4]], dtype=torch.float32)
+
+    output = layer(x)
+
+    qx = activation_q(x)
+    qw = weight_q(layer.weight)
+    qb = activation_q(layer.bias)
+    expected = torch.nn.functional.linear(qx.value, qw.value, qb.value)
+
+    assert isinstance(output, LNSTensor)
+    assert torch.allclose(output.value, expected)
     assert output.log_base == activation_q.log_base
     assert output.exponent_msb == activation_q.exponent_msb
     assert output.exponent_lsb == activation_q.exponent_lsb

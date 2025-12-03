@@ -1,7 +1,8 @@
 import torch
 import torch.nn as nn
 
-from hatorch.layers.lns.lns_conv2d import LNSNeuronConv2d
+from hatorch.layers.lns_neuron.lns_conv2d import LNSNeuronConv2d
+from hatorch.layers.lns.lns_conv2d import LNSConv2d
 from hatorch.quantizers.int import IntStepQuantizer
 from hatorch.quantizers.lns import LNSStepQuantizer
 from hatorch.tensors import LNSTensor, QuantizedTensor
@@ -151,6 +152,48 @@ def test_from_conv2d_copies_parameters() -> None:
 
     assert isinstance(output, LNSTensor)
     assert torch.allclose(output.value, expected_output.value)
+    assert output.log_base == activation_q.log_base
+    assert output.exponent_msb == activation_q.exponent_msb
+    assert output.exponent_lsb == activation_q.exponent_lsb
+    assert output.signed_exponent is activation_q.signed_exponent
+
+
+def test_lns_conv2d_pure_lns_forward() -> None:
+    activation_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    weight_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    layer = LNSConv2d(
+        in_channels=1,
+        out_channels=1,
+        kernel_size=2,
+        stride=1,
+        padding=0,
+        bias=True,
+        weight_quantizer=weight_q,
+        activation_quantizer=activation_q,
+        bias_quantizer=activation_q,
+        return_quant_tensor=True,
+    )
+    with torch.no_grad():
+        layer.weight.copy_(torch.tensor([[[[0.9, -0.6], [0.3, 0.45]]]]))
+        layer.bias.copy_(torch.tensor([0.25]))
+
+    x = torch.tensor([[[[0.6, -0.4], [0.2, 0.7]]]])
+
+    output = layer(x)
+
+    qx = activation_q(x)
+    qw = weight_q(layer.weight)
+    qb = activation_q(layer.bias)
+    expected = torch.nn.functional.conv2d(
+        qx.value, qw.value, qb.value, stride=1, padding=0
+    )
+
+    assert isinstance(output, LNSTensor)
+    assert torch.allclose(output.value, expected)
     assert output.log_base == activation_q.log_base
     assert output.exponent_msb == activation_q.exponent_msb
     assert output.exponent_lsb == activation_q.exponent_lsb

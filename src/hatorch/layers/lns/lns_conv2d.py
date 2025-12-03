@@ -1,11 +1,10 @@
 """
-LNS-based 2D convolution layer.
+Pure LNS 2D convolution layer.
 
-Performs elementwise products in LNS space and accumulates in integer space via an
-accumulator quantizer, mirroring the LNSNeuronLinear behavior for spatial kernels.
+Quantizes inputs/weights/bias to LNS (or passes through) and applies torch.nn.functional.conv2d
+directly on the quantized values. Accumulation stays in LNS domain.
 """
 
-import math
 from typing import Optional, Tuple, Union
 
 import torch
@@ -13,13 +12,13 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.quantizers import BaseQuantizer, IdentityQuantizer, IntQuantizer
+from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
 from hatorch.tensors import LNSTensor, QuantizedTensor
 
 
-class LNSNeuronConv2d(nn.Module):
+class LNSConv2d(nn.Module):
     """
-    Convolution that multiplies activations/weights in LNS and accumulates with an Int quantizer.
+    Conv2d operating entirely in the LNS domain.
     """
 
     def __init__(
@@ -34,15 +33,10 @@ class LNSNeuronConv2d(nn.Module):
         bias: bool = True,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
-        accumulator_quantizer: Optional[IntQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         return_quant_tensor: bool = True,
     ):
         super().__init__()
-        if groups != 1:
-            raise NotImplementedError(
-                "Grouped convolution is not supported for LNSNeuronConv2d."
-            )
-
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.kernel_size = (
@@ -68,82 +62,74 @@ class LNSNeuronConv2d(nn.Module):
 
         self.reset_parameters()
 
-        self.weight_quantizer_fallback = (
+        self.weight_quantizer = (
             weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
         )
-        self.activation_quantizer_fallback = (
+        self.activation_quantizer = (
             activation_quantizer
             if activation_quantizer is not None
             else IdentityQuantizer()
         )
-        self.accumulator_quantizer = (
-            accumulator_quantizer
-            if accumulator_quantizer is not None
-            else IdentityQuantizer()
+        self.bias_quantizer = (
+            bias_quantizer if bias_quantizer is not None else IdentityQuantizer()
         )
 
     def reset_parameters(self) -> None:
-        nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
+        nn.init.kaiming_uniform_(self.weight, a=5**0.5)
         if self.bias is not None:
             fan_in, _ = nn.init._calculate_fan_in_and_fan_out(self.weight)
-            bound = 1 / math.sqrt(fan_in)
+            bound = 1 / fan_in**0.5
             nn.init.uniform_(self.bias, -bound, bound)
 
-    def _output_shape(self, h: int, w: int) -> tuple[int, int]:
-        h_out = (
-            h + 2 * self.padding[0] - self.dilation[0] * (self.kernel_size[0] - 1) - 1
-        ) // self.stride[0] + 1
-        w_out = (
-            w + 2 * self.padding[1] - self.dilation[1] * (self.kernel_size[1] - 1) - 1
-        ) // self.stride[1] + 1
-        return h_out, w_out
+    def _metadata_from(
+        self, quantized: Union[LNSTensor, QuantizedTensor]
+    ) -> tuple[float, int, int, bool]:
+        if isinstance(quantized, LNSTensor):
+            return (
+                quantized.log_base,
+                quantized.exponent_msb,
+                quantized.exponent_lsb,
+                quantized.signed_exponent,
+            )
+        return 2.0, 1, 0, False
 
-    def forward(
-        self, x: Union[Tensor, QuantizedTensor]
-    ) -> Union[Tensor, LNSTensor, QuantizedTensor]:
-        # Quantize activations and weights in LNS domain
-        quant_input = self.activation_quantizer_fallback(x)
-        quant_weight = self.weight_quantizer_fallback(self.weight)
-
-        # Unfold input to (N, C * kH * kW, L) where L = H_out * W_out
-        unfolded = F.unfold(
-            quant_input.value,
-            kernel_size=self.kernel_size,
-            dilation=self.dilation,
-            padding=self.padding,
-            stride=self.stride,
-        )
-
-        weight_flat = quant_weight.value.view(self.out_channels, -1)
-        # products shape: (N, out_channels, C*kH*kW, L)
-        products = unfolded.unsqueeze(1) * weight_flat.unsqueeze(0).unsqueeze(-1)
-
-        quant_products = self.accumulator_quantizer(products)
-        summed = quant_products.value.sum(dim=2)
+    def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, LNSTensor]:
+        q_input = self.activation_quantizer(x)
+        q_weight = self.weight_quantizer(self.weight)
 
         if self.bias is not None:
-            quant_bias = self.accumulator_quantizer(self.bias)
-            summed = summed + quant_bias.value.view(1, -1, 1)
+            q_bias = self.bias_quantizer(self.bias)
+            bias_val = q_bias.value
+        else:
+            q_bias = None
+            bias_val = None
 
-        h_out, w_out = self._output_shape(x.shape[2], x.shape[3])
-        summed = summed.view(x.shape[0], self.out_channels, h_out, w_out)
-
-        output = self.activation_quantizer_fallback(summed)
+        out = F.conv2d(
+            q_input.value,
+            q_weight.value,
+            bias=bias_val,
+            stride=self.stride,
+            padding=self.padding,
+            dilation=self.dilation,
+            groups=self.groups,
+        )
 
         if not self.return_quant_tensor:
-            return output.value
+            return out
 
-        return output
+        log_base, exp_msb, exp_lsb, signed_exp = self._metadata_from(q_input)
+        if isinstance(q_input, QuantizedTensor) and not isinstance(q_input, LNSTensor):
+            log_base, exp_msb, exp_lsb, signed_exp = self._metadata_from(q_weight)
 
-    def extra_repr(self) -> str:
-        s = f"{self.in_channels}, {self.out_channels}, kernel_size={self.kernel_size}, stride={self.stride}"
-        if self.padding != (0, 0):
-            s += f", padding={self.padding}"
-        if self.dilation != (1, 1):
-            s += f", dilation={self.dilation}"
-        if self.bias is None:
-            s += ", bias=False"
-        return s
+        return LNSTensor(
+            value=out,
+            scale=torch.tensor([1.0], device=out.device, dtype=out.dtype),
+            zero_point=None,
+            log_base=log_base,
+            exponent_msb=exp_msb,
+            exponent_lsb=exp_lsb,
+            signed_exponent=signed_exp,
+        )
 
     @classmethod
     def from_conv2d(
@@ -151,10 +137,10 @@ class LNSNeuronConv2d(nn.Module):
         conv: nn.Conv2d,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
-        accumulator_quantizer: Optional[IntQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         return_quant_tensor: bool = True,
-    ) -> "LNSNeuronConv2d":
-        quant_conv = cls(
+    ) -> "LNSConv2d":
+        layer = cls(
             in_channels=conv.in_channels,
             out_channels=conv.out_channels,
             kernel_size=conv.kernel_size,
@@ -165,13 +151,25 @@ class LNSNeuronConv2d(nn.Module):
             bias=conv.bias is not None,
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
-            accumulator_quantizer=accumulator_quantizer,
+            bias_quantizer=bias_quantizer,
             return_quant_tensor=return_quant_tensor,
         )
 
         with torch.no_grad():
-            quant_conv.weight.copy_(conv.weight)
+            layer.weight.copy_(conv.weight)
             if conv.bias is not None:
-                quant_conv.bias.copy_(conv.bias)
+                layer.bias.copy_(conv.bias)
 
-        return quant_conv
+        return layer
+
+    def extra_repr(self) -> str:
+        s = f"{self.in_channels}, {self.out_channels}, kernel_size={self.kernel_size}, stride={self.stride}"
+        if self.padding != (0, 0):
+            s += f", padding={self.padding}"
+        if self.dilation != (1, 1):
+            s += f", dilation={self.dilation}"
+        if self.groups != 1:
+            s += f", groups={self.groups}"
+        if self.bias is None:
+            s += ", bias=False"
+        return s

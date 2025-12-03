@@ -1,25 +1,26 @@
 """
-Quantized linear (fully connected) layer.
+Pure LNS linear layer.
 
-This module provides a quantized version of PyTorch's Linear layer,
-using LNSTensor wrappers for proper quantization flow and configurable quantizers.
+This layer quantizes inputs/weights/bias to LNS (or passes through) and applies
+torch.nn.functional.linear directly on the quantized values. Accumulation stays in
+the LNS domain (no integer accumulator).
 """
 
-import math
 from typing import Optional, Union
+
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch import Tensor
 
-from hatorch.tensors import IntTensor, LNSTensor, QuantizedTensor
-from hatorch.quantizers import (
-    IntQuantizer,
-    BaseQuantizer,
-    IdentityQuantizer,
-)
+from hatorch.quantizers import BaseQuantizer, IdentityQuantizer
+from hatorch.tensors import LNSTensor, QuantizedTensor
 
 
-class LNSNeuronLinear(nn.Module):
+class LNSLinear(nn.Module):
+    """
+    Linear layer operating entirely in the LNS domain.
+    """
 
     def __init__(
         self,
@@ -28,7 +29,7 @@ class LNSNeuronLinear(nn.Module):
         bias: bool = True,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
-        accumulator_quantizer: Optional[IntQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         return_quant_tensor: bool = True,
     ):
         super().__init__()
@@ -37,7 +38,6 @@ class LNSNeuronLinear(nn.Module):
         self.out_features = out_features
         self.return_quant_tensor = return_quant_tensor
 
-        # Initialize weight and bias
         self.weight = nn.Parameter(torch.empty(out_features, in_features))
         if bias:
             self.bias = nn.Parameter(torch.empty(out_features))
@@ -46,65 +46,67 @@ class LNSNeuronLinear(nn.Module):
 
         self.reset_parameters()
 
-        # Set up quantizers
-        self.weight_quantizer_fallback = (
+        self.weight_quantizer = (
             weight_quantizer if weight_quantizer is not None else IdentityQuantizer()
         )
-        self.activation_quantizer_fallback = (
+        self.activation_quantizer = (
             activation_quantizer
             if activation_quantizer is not None
             else IdentityQuantizer()
         )
-        self.accumulator_quantizer = (
-            accumulator_quantizer
-            if accumulator_quantizer is not None
-            else IdentityQuantizer()
+        self.bias_quantizer = (
+            bias_quantizer if bias_quantizer is not None else IdentityQuantizer()
         )
 
     def reset_parameters(self) -> None:
-        """Initialize parameters using Kaiming initialization."""
-        nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
+        nn.init.kaiming_uniform_(self.weight, a=5**0.5)
         if self.bias is not None:
             fan_in, _ = nn.init._calculate_fan_in_and_fan_out(self.weight)
-            bound = 1 / math.sqrt(fan_in)
+            bound = 1 / fan_in**0.5
             nn.init.uniform_(self.bias, -bound, bound)
 
+    def _metadata_from(
+        self, quantized: Union[LNSTensor, QuantizedTensor]
+    ) -> tuple[float, int, int, bool]:
+        if isinstance(quantized, LNSTensor):
+            return (
+                quantized.log_base,
+                quantized.exponent_msb,
+                quantized.exponent_lsb,
+                quantized.signed_exponent,
+            )
+        return 2.0, 1, 0, False
+
     def forward(self, x: Union[Tensor, QuantizedTensor]) -> Union[Tensor, LNSTensor]:
-        """
-        Forward pass with quantization.
-
-        Args:
-            x: Input tensor or LNSTensor
-
-        Returns:
-            Output tensor or LNSTensor
-        """
-        # Quantize inputs and weights in LNS domain
-        quant_input = self.activation_quantizer_fallback(x)
-        quant_weight = self.weight_quantizer_fallback(self.weight)
-
-        # Elementwise products in LNS space (broadcasted over batch and output dim)
-        products = quant_input.value.unsqueeze(1) * quant_weight.value.unsqueeze(0)
-
-        # Sum in Int space
-        quant_products = self.accumulator_quantizer(products)
-        summed = quant_products.value.sum(dim=-1)
+        q_input = self.activation_quantizer(x)
+        q_weight = self.weight_quantizer(self.weight)
 
         if self.bias is not None:
-            quant_bias = self.accumulator_quantizer(self.bias)
-            summed = summed + quant_bias.value
+            q_bias = self.bias_quantizer(self.bias)
+            bias_val = q_bias.value
+        else:
+            q_bias = None
+            bias_val = None
 
-        # Convert back to LNS
-        output = self.activation_quantizer_fallback(summed)
+        out = F.linear(q_input.value, q_weight.value, bias_val)
 
         if not self.return_quant_tensor:
-            return output.value
+            return out
 
-        return output
+        # Use input metadata when available; fall back to weight metadata/defaults.
+        log_base, exp_msb, exp_lsb, signed_exp = self._metadata_from(q_input)
+        if isinstance(q_input, QuantizedTensor) and not isinstance(q_input, LNSTensor):
+            log_base, exp_msb, exp_lsb, signed_exp = self._metadata_from(q_weight)
 
-    def extra_repr(self) -> str:
-        """Return string representation of layer parameters."""
-        return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
+        return LNSTensor(
+            value=out,
+            scale=torch.tensor([1.0], device=out.device, dtype=out.dtype),
+            zero_point=None,
+            log_base=log_base,
+            exponent_msb=exp_msb,
+            exponent_lsb=exp_lsb,
+            signed_exponent=signed_exp,
+        )
 
     @classmethod
     def from_linear(
@@ -112,35 +114,25 @@ class LNSNeuronLinear(nn.Module):
         linear: nn.Linear,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
-        accumulator_quantizer: Optional[IntQuantizer] = None,
+        bias_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         return_quant_tensor: bool = True,
-    ) -> "LNSNeuronLinear":
-        """
-        Create an LNSNeuronLinear from an existing Linear layer.
-
-        Args:
-            linear: Source nn.Linear layer.
-            weight_quantizer: Quantizer for weights.
-            activation_quantizer: Quantizer for activations and outputs.
-            accumulator_quantizer: Quantizer for accumulation.
-            return_quant_tensor: Whether to return an LNSTensor from forward.
-
-        Returns:
-            LNSNeuronLinear with copied parameters and provided quantizers.
-        """
-        quant_linear = cls(
+    ) -> "LNSLinear":
+        layer = cls(
             in_features=linear.in_features,
             out_features=linear.out_features,
             bias=linear.bias is not None,
             weight_quantizer=weight_quantizer,
             activation_quantizer=activation_quantizer,
-            accumulator_quantizer=accumulator_quantizer,
+            bias_quantizer=bias_quantizer,
             return_quant_tensor=return_quant_tensor,
         )
 
         with torch.no_grad():
-            quant_linear.weight.copy_(linear.weight)
+            layer.weight.copy_(linear.weight)
             if linear.bias is not None:
-                quant_linear.bias.copy_(linear.bias)
+                layer.bias.copy_(linear.bias)
 
-        return quant_linear
+        return layer
+
+    def extra_repr(self) -> str:
+        return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
