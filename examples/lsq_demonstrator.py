@@ -52,7 +52,7 @@ for i in range(2000):
     ws.append(weight.data.item())
 
     # INT4 quantization
-    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, bias_int4, Qn, Qp, g) * alpha_int4 + bias_int4
+    w_q_int4 = LsqUniformQuantizer.apply(weight, alpha_int4, bias_int4, Qn, Qp) * alpha_int4 + bias_int4
     output = w_q_int4 + bias
 
     # Backward pass
@@ -144,7 +144,6 @@ conv = QuantConv2d(
     weight_quantizer=weight_quantizer,
     activation_quantizer=activation_quantizer,
     bias_quantizer=bias_quantizer,
-    use_quant_tensor=False
 )
 
 # Forward pass

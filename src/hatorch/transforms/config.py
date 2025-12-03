@@ -206,6 +206,7 @@ def uniform_8bit_config(
 def mixed_precision_config(
     weight_bits: int = 8,
     activation_bits: int = 8,
+    bias_bits: int = 32,
     affine_activations: bool = True,
     per_channel_weights: bool = False,
 ) -> LayerQuantConfig:
@@ -244,7 +245,7 @@ def mixed_precision_config(
         }
     )
     
-    bias_quantizer = BiasQuantizer(bit_width=weight_bits, signed=True, enabled=True)
+    bias_quantizer = BiasQuantizer(bit_width=bias_bits, signed=True, enabled=True)
     
     return LayerQuantConfig(
         weight_quantizer=weight_spec,
