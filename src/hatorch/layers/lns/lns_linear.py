@@ -95,7 +95,8 @@ class LNSNeuronLinear(nn.Module):
         summed = quant_products.value.sum(dim=-1)
 
         if self.bias is not None:
-            summed = summed + self.accumulator_quantizer(self.bias)
+            quant_bias = self.accumulator_quantizer(self.bias)
+            summed = summed + quant_bias.value
 
         if not self.return_quant_tensor:
             return summed
