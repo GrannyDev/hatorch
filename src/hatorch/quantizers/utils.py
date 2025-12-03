@@ -38,7 +38,7 @@ def _forward_bucketize_tie(
     idx = torch.bucketize(x, boundaries, right=False)  # same as searchsorted
     ties = x.unsqueeze(-1) == boundaries  # [..., K-1] boolean
     # directions should be numeric 0/1, same dtype as levels for safe math
-    idx_shift = (ties * directions).sum(dim=-1)
+    idx_shift = (ties * directions).sum(dim=-1).to(dtype=idx.dtype)
     return levels[idx + idx_shift]
 
 
