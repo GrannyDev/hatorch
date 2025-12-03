@@ -49,10 +49,40 @@ def quantize_model(
     if add_quantize or add_dequantize:
         _inject_quantize_dequantize_layers(model, add_quantize, add_dequantize)
     
+    # First pass: identify all quantizable layers to determine which is last
+    quantizable_layers = _find_quantizable_layers(model)
+    
     # Recursively replace layers
-    _replace_layers_recursive(model, config, "")
+    _replace_layers_recursive(model, config, "", quantizable_layers)
     
     return model
+
+
+def _find_quantizable_layers(module: nn.Module, prefix: str = "") -> list:
+    """
+    Find all quantizable layers (Conv2d, Linear) in the model.
+    
+    Args:
+        module: Module to scan
+        prefix: Current module path
+        
+    Returns:
+        List of tuples (full_name, layer_type) for all quantizable layers
+    """
+    quantizable = []
+    children_list = list(module.named_children())
+    
+    for i, (name, child) in enumerate(children_list):
+        full_name = f"{prefix}.{name}" if prefix else name
+        
+        if isinstance(child, nn.Conv2d):
+            quantizable.append((full_name, 'Conv2d'))
+        elif isinstance(child, nn.Linear):
+            quantizable.append((full_name, 'Linear'))
+        elif hasattr(child, 'children') and len(list(child.children())) > 0:
+            quantizable.extend(_find_quantizable_layers(child, full_name))
+    
+    return quantizable
 
 
 def _inject_quantize_dequantize_layers(
@@ -132,7 +162,8 @@ def _replace_layers_recursive(
     module: nn.Module,
     config: ModelQuantConfig,
     prefix: str = "",
-    is_first_quantized_layer: bool = True,
+    quantizable_layers: list = None,
+    layer_index: list = None,
 ) -> None:
     """
     Recursively replace layers in a module with quantized versions.
@@ -148,8 +179,14 @@ def _replace_layers_recursive(
         module: Module to process
         config: Quantization configuration
         prefix: Current module path (for naming)
-        is_first_quantized_layer: Whether we haven't encountered a quantized layer yet
+        quantizable_layers: List of all quantizable layer names (for tracking first/last)
+        layer_index: Mutable list containing current index [idx]
     """
+    if quantizable_layers is None:
+        quantizable_layers = []
+    if layer_index is None:
+        layer_index = [0]
+    
     children_list = list(module.named_children())
     skip_next = set()  # Track indices to skip due to fusion
     
@@ -159,8 +196,12 @@ def _replace_layers_recursive(
             
         full_name = f"{prefix}.{name}" if prefix else name
         
+        # Determine if this is first or last layer
+        is_first_layer = (layer_index[0] == 0) if quantizable_layers else True
+        is_last_layer = (layer_index[0] == len(quantizable_layers) - 1) if quantizable_layers else False
+        
         # Get configuration for this layer
-        layer_config = config.get_config_for_layer(full_name, is_first_layer=is_first_quantized_layer)
+        layer_config = config.get_config_for_layer(full_name, is_first_layer=is_first_layer, is_last_layer=is_last_layer)
         
         # Try to detect Conv2d fusion patterns
         if isinstance(child, nn.Conv2d):
@@ -198,7 +239,7 @@ def _replace_layers_recursive(
                 delattr(module, relu_name)
                 skip_next.add(i + 1)
                 skip_next.add(i + 2)
-                is_first_quantized_layer = False
+                layer_index[0] += 1
             elif next_bn is not None:
                 # Conv + BN fusion
                 quant_layer = _create_quant_conv_bn(child, next_bn, layer_config)
@@ -206,7 +247,7 @@ def _replace_layers_recursive(
                 # Remove the BN layer
                 delattr(module, bn_name)
                 skip_next.add(i + 1)
-                is_first_quantized_layer = False
+                layer_index[0] += 1
             elif next_relu is not None:
                 # Conv + ReLU fusion
                 quant_layer = _create_quant_conv_relu(child, layer_config)
@@ -214,19 +255,18 @@ def _replace_layers_recursive(
                 # Remove the ReLU layer
                 delattr(module, relu_name)
                 skip_next.add(i + 1)
-                is_first_quantized_layer = False
+                layer_index[0] += 1
             else:
                 # Just Conv2d
                 quant_layer = _create_quant_conv2d(child, layer_config)
                 setattr(module, name, quant_layer)
-                is_first_quantized_layer = False
+                layer_index[0] += 1
         
         # Replace Linear layers
         elif isinstance(child, nn.Linear):
-            # Linear layers are never first layer (only first Conv2d is)
-            linear_config = config.get_config_for_layer(full_name, is_first_layer=False)
-            quant_layer = _create_quant_linear(child, linear_config)
+            quant_layer = _create_quant_linear(child, layer_config)
             setattr(module, name, quant_layer)
+            layer_index[0] += 1
         
         # Replace standalone ReLU layers (not fused with Conv)
         elif isinstance(child, nn.ReLU):
@@ -252,7 +292,7 @@ def _replace_layers_recursive(
         
         # Always recursively process child modules (for nested structures)
         elif hasattr(child, 'children') and len(list(child.children())) > 0:
-            _replace_layers_recursive(child, config, full_name, is_first_quantized_layer)
+            _replace_layers_recursive(child, config, full_name, quantizable_layers, layer_index)
 
 
 def _create_quant_conv2d(

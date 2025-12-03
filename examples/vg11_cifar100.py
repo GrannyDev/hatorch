@@ -13,14 +13,20 @@ from hatorch.train import (
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import ModelQuantConfig, mixed_precision_config
+from hatorch.transforms.config import ModelQuantConfig, mixed_precision_config, create_model_config_with_edge_layers
 
-EPOCHS = 2
+EPOCHS = 5
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
 LSQ_BITS = 4
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
+
+# First and last layer configuration
+FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
+FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
+LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
+LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 def main():
     # Set seed BEFORE any model operations
@@ -30,15 +36,47 @@ def main():
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
     # print(model.model)
 
-    # qat config
-    layer_config = mixed_precision_config(
-        weight_bits=NU_STEPS,
-        activation_bits=LSQ_BITS,
+    # qat config - Option 1: Using the convenience function
+    model_config = create_model_config_with_edge_layers(
+        default_weight_bits=NU_STEPS,
+        default_activation_bits=LSQ_BITS,
+        first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
+        first_layer_activation_bits=FIRST_LAYER_ACTIVATION_BITS,
+        last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
+        last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
         affine_activations=False,
         per_channel_weights=True
     )
-    model_config = ModelQuantConfig(default_config=layer_config)
+    
+    # Alternative Option 2: Manual configuration for more control
+    # layer_config = mixed_precision_config(
+    #     weight_bits=NU_STEPS,
+    #     activation_bits=LSQ_BITS,
+    #     bias_bits=32,
+    #     affine_activations=False,
+    #     per_channel_weights=True
+    # )
+    # first_layer_config = mixed_precision_config(
+    #     weight_bits=FIRST_LAYER_WEIGHT_BITS,
+    #     activation_bits=FIRST_LAYER_ACTIVATION_BITS,
+    #     bias_bits=32,
+    #     affine_activations=False,
+    #     per_channel_weights=True
+    # )
+    # last_layer_config = mixed_precision_config(
+    #     weight_bits=LAST_LAYER_WEIGHT_BITS,
+    #     activation_bits=LAST_LAYER_ACTIVATION_BITS,
+    #     bias_bits=32,
+    #     affine_activations=False,
+    #     per_channel_weights=True
+    # )
+    # model_config = ModelQuantConfig(
+    #     default_config=layer_config,
+    #     first_layer_config=first_layer_config,
+    #     last_layer_config=last_layer_config
+    # )
+    
     print(model.model)
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)

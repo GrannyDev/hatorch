@@ -99,27 +99,39 @@ class ModelQuantConfig:
     Attributes:
         default_config: Default configuration for all layers
         layer_configs: Dictionary mapping layer names to specific configurations
+        first_layer_config: Optional configuration specifically for the first quantized layer
+        last_layer_config: Optional configuration specifically for the last quantized layer
         first_layer_symmetric_activation: Whether first layer activation should be symmetric (default: True)
     """
     default_config: LayerQuantConfig
     layer_configs: Dict[str, LayerQuantConfig] = field(default_factory=dict)
+    first_layer_config: Optional[LayerQuantConfig] = None
+    last_layer_config: Optional[LayerQuantConfig] = None
     first_layer_symmetric_activation: bool = True
     
-    def get_config_for_layer(self, layer_name: str, is_first_layer: bool = False) -> LayerQuantConfig:
+    def get_config_for_layer(self, layer_name: str, is_first_layer: bool = False, is_last_layer: bool = False) -> LayerQuantConfig:
         """
         Get quantization configuration for a specific layer.
         
         Args:
             layer_name: Name/identifier of the layer
             is_first_layer: Whether this is the first quantized layer
+            is_last_layer: Whether this is the last quantized layer
             
         Returns:
             LayerQuantConfig for the specified layer (falls back to default if not specified)
         """
         import copy
         
-        # Get base config (from override or default)
-        base_config = self.layer_configs.get(layer_name, self.default_config)
+        # Priority: layer_configs > first/last_layer_config > default_config
+        if layer_name in self.layer_configs:
+            base_config = self.layer_configs[layer_name]
+        elif is_last_layer and self.last_layer_config is not None:
+            base_config = self.last_layer_config
+        elif is_first_layer and self.first_layer_config is not None:
+            base_config = self.first_layer_config
+        else:
+            base_config = self.default_config
         
         # If first layer and we need symmetric activation, modify the config
         if is_first_layer and self.first_layer_symmetric_activation and base_config.activation_quantizer is not None:
@@ -253,4 +265,83 @@ def mixed_precision_config(
         weight_quantizer=weight_spec,
         activation_quantizer=activation_spec,
         bias_quantizer=bias_quantizer,
+    )
+
+
+def create_model_config_with_edge_layers(
+    default_weight_bits: int | Tensor = 8,
+    default_activation_bits: int = 8,
+    first_layer_weight_bits: int | Tensor = None,
+    first_layer_activation_bits: int = None,
+    last_layer_weight_bits: int | Tensor = None,
+    last_layer_activation_bits: int = None,
+    bias_bits: int = 32,
+    affine_activations: bool = True,
+    per_channel_weights: bool = False,
+) -> ModelQuantConfig:
+    """
+    Create a ModelQuantConfig with separate bit widths for first and last layers.
+    
+    This is a convenience function to easily configure different quantization
+    bit widths for the first layer (typically higher precision for input features)
+    and last layer (typically higher precision for classification logits).
+    
+    Args:
+        default_weight_bits: Bit width for weights in middle layers
+        default_activation_bits: Bit width for activations in middle layers
+        first_layer_weight_bits: Bit width for first layer weights (None = use default)
+        first_layer_activation_bits: Bit width for first layer activations (None = use default)
+        last_layer_weight_bits: Bit width for last layer weights (None = use default)
+        last_layer_activation_bits: Bit width for last layer activations (None = use default)
+        bias_bits: Bit width for bias terms (typically high precision)
+        affine_activations: Whether activations are affine (affects symmetry)
+        per_channel_weights: Whether to use per-channel quantization for weights
+        
+    Returns:
+        ModelQuantConfig with separate configurations for first, middle, and last layers
+        
+    Example:
+        >>> # 8-bit for most layers, but 6-bit for first layer activations and 4-bit weights elsewhere
+        >>> config = create_model_config_with_edge_layers(
+        ...     default_weight_bits=4,
+        ...     default_activation_bits=8,
+        ...     first_layer_activation_bits=6,
+        ...     last_layer_weight_bits=8,
+        ... )
+    """
+    # Create default config for middle layers
+    default_config = mixed_precision_config(
+        weight_bits=default_weight_bits,
+        activation_bits=default_activation_bits,
+        bias_bits=bias_bits,
+        affine_activations=affine_activations,
+        per_channel_weights=per_channel_weights,
+    )
+    
+    # Create first layer config if any parameter is specified
+    first_layer_config = None
+    if first_layer_weight_bits is not None or first_layer_activation_bits is not None:
+        first_layer_config = mixed_precision_config(
+            weight_bits=first_layer_weight_bits if first_layer_weight_bits is not None else default_weight_bits,
+            activation_bits=first_layer_activation_bits if first_layer_activation_bits is not None else default_activation_bits,
+            bias_bits=bias_bits,
+            affine_activations=affine_activations,
+            per_channel_weights=per_channel_weights,
+        )
+    
+    # Create last layer config if any parameter is specified
+    last_layer_config = None
+    if last_layer_weight_bits is not None or last_layer_activation_bits is not None:
+        last_layer_config = mixed_precision_config(
+            weight_bits=last_layer_weight_bits if last_layer_weight_bits is not None else default_weight_bits,
+            activation_bits=last_layer_activation_bits if last_layer_activation_bits is not None else default_activation_bits,
+            bias_bits=bias_bits,
+            affine_activations=affine_activations,
+            per_channel_weights=per_channel_weights,
+        )
+    
+    return ModelQuantConfig(
+        default_config=default_config,
+        first_layer_config=first_layer_config,
+        last_layer_config=last_layer_config,
     )
