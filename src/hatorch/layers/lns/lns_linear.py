@@ -94,11 +94,11 @@ class LNSNeuronLinear(nn.Module):
             quant_bias = self.accumulator_quantizer(self.bias)
             summed = summed + quant_bias.value
 
-        if not self.return_quant_tensor:
-            return summed
-
         # Convert back to LNS
         output = self.activation_quantizer_fallback(summed)
+
+        if not self.return_quant_tensor:
+            return output.value
 
         return output
 

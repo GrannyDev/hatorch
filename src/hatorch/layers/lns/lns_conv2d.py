@@ -128,10 +128,12 @@ class LNSNeuronConv2d(nn.Module):
         h_out, w_out = self._output_shape(x.shape[2], x.shape[3])
         summed = summed.view(x.shape[0], self.out_channels, h_out, w_out)
 
-        if not self.return_quant_tensor:
-            return summed
+        output = self.activation_quantizer_fallback(summed)
 
-        return self.activation_quantizer_fallback(summed)
+        if not self.return_quant_tensor:
+            return output.value
+
+        return output
 
     def extra_repr(self) -> str:
         s = f"{self.in_channels}, {self.out_channels}, kernel_size={self.kernel_size}, stride={self.stride}"
