@@ -77,6 +77,7 @@ def test_forward_applies_quantizers_chain() -> None:
     assert torch.allclose(expected_activation.value, torch.tensor([[0.5, -0.5]]))
     expected_weight = weight_q(layer.weight)
     assert torch.allclose(expected_weight.value, torch.tensor([[1.0, -0.5]]))
+    # products: broadcasted elementwise multiplication over batch x out_features x in_features
     products = expected_activation.value.unsqueeze(1) * expected_weight.value.unsqueeze(
         0
     )
@@ -86,6 +87,75 @@ def test_forward_applies_quantizers_chain() -> None:
     expected_output = output_q(summed)
 
     assert isinstance(output, LNSTensor)
+    assert torch.allclose(output.value, expected_output.value)
+    assert output.log_base == output_q.log_base
+    assert output.exponent_msb == output_q.exponent_msb
+    assert output.exponent_lsb == output_q.exponent_lsb
+    assert output.signed_exponent is output_q.signed_exponent
+
+
+def test_lns_neuron_linear_two_outputs_quantized_chain() -> None:
+    activation_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    weight_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    accumulator_q = IntStepQuantizer(
+        bit_width=3, signed=True, step_size=0.5, zero_point=0.0
+    )
+    output_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+
+    layer = LNSNeuronLinear(
+        in_features=2,
+        out_features=2,
+        bias=False,
+        weight_quantizer=weight_q,
+        activation_quantizer=activation_q,
+        accumulator_quantizer=accumulator_q,
+        output_quantizer=output_q,
+    )
+    with torch.no_grad():
+        layer.weight.copy_(
+            torch.tensor([[0.9, -0.6], [0.3, 0.45]], dtype=torch.float32)
+        )
+
+    x = torch.tensor([[0.6, -0.4], [0.2, 0.7]], dtype=torch.float32)
+
+    output = layer(x)
+
+    expected_activation = activation_q(x)
+    assert torch.allclose(
+        expected_activation.value,
+        torch.tensor([[0.5, -0.5], [0.25, 0.5]], dtype=torch.float32),
+    )
+    expected_weight = weight_q(layer.weight)
+    assert torch.allclose(
+        expected_weight.value,
+        torch.tensor([[1.0, -0.5], [0.25, 0.5]], dtype=torch.float32),
+    )
+    # products: broadcasted elementwise multiplication over batch x out_features x in_features
+    products = expected_activation.value.unsqueeze(1) * expected_weight.value.unsqueeze(
+        0
+    )
+    quantized_products = accumulator_q(products)
+    assert torch.allclose(
+        quantized_products.value,
+        torch.tensor(
+            [
+                [[0.5, 0.5], [0.0, 0.0]],
+                [[0.5, 0.0], [0.0, 0.5]],
+            ],
+            dtype=torch.float32,
+        ),
+    )
+    summed = quantized_products.value.sum(dim=-1)
+    expected_output = output_q(summed)
+
+    assert isinstance(output, LNSTensor)
+    assert output.value.shape == (2, 2)
     assert torch.allclose(output.value, expected_output.value)
     assert output.log_base == output_q.log_base
     assert output.exponent_msb == output_q.exponent_msb
