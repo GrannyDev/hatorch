@@ -22,10 +22,12 @@ class Dequantize(Module):
         Returns:
             Regular PyTorch tensor (the dequantized value)
         """
+        # Reshape scale for proper broadcasting
+        # For [batch, features] output, scale should be [1, features]
         if x.value.numel() > 1:
-            # Weight: [out_channels, in_channels/groups, kH, kW]
-            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+            if x.scale.numel() == x.value.shape[-1]:
+                new_shape = [1] * (x.value.ndim - 1) + [x.scale.numel()]
+            else:
+                new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
             x.scale = x.scale.view(new_shape)
-
         return x.value * x.scale

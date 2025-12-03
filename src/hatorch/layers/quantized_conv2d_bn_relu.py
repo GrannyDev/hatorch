@@ -236,12 +236,61 @@ class QuantConvBn2d(nn.Module):
         bias_shape = [1] * len(self.weight.shape)
         bias_shape[1] = -1
 
-        # Quantize input activation and dequantize for computation
-        if x.value.numel() > 1:
-            # Weight: [out_channels, in_channels/groups, kH, kW]
-            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+        # zero-point fusing into bias ----------------------------
+        # For affine quantization: (sw*W) * (sa*A+z) + B = sw*sa*(W*A) + B + sw*W*z
+        # The term sw*W*z can be precomputed and folded into the bias
+        # This is computed by convolving W with a tensor of ones, then multiplying by the zero point
+        conv_bias = self.bias
+        if not self.activation_quantizer.symmetric:
+            # Create a tensor of ones with the same shape as the input
+            # We need to compute the contribution of the zero point through the convolution
+            # For each output channel: contribution = sw * z * Σ(W[c,i,j,k])
+            # We compute this by convolving W with ones
+            ones_like_input = torch.ones(1, self.in_channels, 1, 1, 
+                                        device=self.weight.device, dtype=self.weight.dtype)
+            
+            # Get activation zero point and clone to avoid in-place issues
+            z = self.activation_quantizer.zero_point.clone()
+            
+            # Get weight scale (could be per-channel or scalar)
+            sw = self.weight_quantizer.scale
+            # Handle per-channel weight scales
+            if sw.numel() > 1:
+                # sw has shape [out_channels], broadcast to [out_channels, 1, 1, 1]
+                sw_broadcast = sw.view(self.out_channels, 1, 1, 1)
+                scaled_weight_for_zp = sw_broadcast * self.weight
+            else:
+                scaled_weight_for_zp = sw * self.weight
+            
+            # Compute zero point contribution: convolve scaled weights with ones, multiply by z
+            # This computes sw * Σ(W[c,i,j,k]) * z for each output channel
+            weight_sum = F.conv2d(
+                ones_like_input, 
+                scaled_weight_for_zp, 
+                bias=None, 
+                stride=self.stride,
+                padding=(0, 0) if self.padding_mode != 'zeros' else self.padding,
+                dilation=self.dilation,
+                groups=self.groups
+            )
+            zero_point_contribution = weight_sum * z
+            
+            # Squeeze spatial dimensions since we used 1x1 input
+            # Result shape: [1, out_channels, 1, 1] -> [out_channels]
+            fused_zero_point_bias = zero_point_contribution.squeeze()
+            if conv_bias is None:
+                conv_bias = fused_zero_point_bias
+            else:
+                conv_bias = conv_bias + fused_zero_point_bias
+        # end zero-point fusing into bias ------------------------
+
+        # Reshape input scale to match input value dimensions for broadcasting
+        if x.scale.numel() > 1 and x.scale.ndim != x.value.ndim:
+            # Scale might be [channels] and needs to be [1, channels, 1, 1] for proper broadcasting
+            new_shape = [1, x.scale.numel()] + [1] * (x.value.ndim - 2)
             x.scale = x.scale.view(new_shape)
+        
+        # Quantize input activation and dequantize for computation
         input_quantized = self.activation_quantizer(x.value * x.scale)
 
         if self.bn.training:
@@ -251,8 +300,8 @@ class QuantConvBn2d(nn.Module):
             with torch.no_grad():
                 conv_out_bias = (
                     conv_out
-                    if self.bias is None
-                    else conv_out + self.bias.reshape(bias_shape)
+                    if conv_bias is None
+                    else conv_out + conv_bias.reshape(bias_shape)
                 )
                 self.bn(conv_out_bias)
 
@@ -293,7 +342,7 @@ class QuantConvBn2d(nn.Module):
             conv_bn = self._conv2d(input_quantized.value, scaled_weight.value, zero_bias)
 
             fused_mean = self.bn.running_mean - (
-                self.bias if self.bias is not None else 0
+                conv_bias if conv_bias is not None else 0
             )
             fused_std = running_std
 
@@ -307,10 +356,10 @@ class QuantConvBn2d(nn.Module):
 
         # HACK to let conv bias participate in loss to avoid DDP error (parameters
         #   were not used in producing loss)
-        if self.bias is not None:
-            conv_bn += (self.bias - self.bias).reshape(bias_shape)
+        if conv_bias is not None:
+            conv_bn += (conv_bias - conv_bias).reshape(bias_shape)
 
-        return QuantTensor(conv_bn, input_quantized.scale * scaled_weight.scale, None)
+        return QuantTensor(conv_bn, bias_scale, None)
 
     def extra_repr(self):
         # TODO(jerryzh): extend

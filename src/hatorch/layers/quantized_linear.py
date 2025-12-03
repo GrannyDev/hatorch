@@ -77,21 +77,47 @@ class QuantLinear(nn.Module):
         """
         # Quantize input activation (quantizers now return QuantTensor)
         if x.value.numel() > 1:
-            # Weight: [out_channels, in_channels/groups, kH, kW]
-            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
+            # element-wise scale for each channel
+            new_shape = [1] * (x.value.ndim - 1) + [x.scale.numel()]
             x.scale = x.scale.view(new_shape)
         quant_input_qt = self.activation_quantizer(x.value * x.scale)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
         
+        # zero-point fusing into bias ----------------------------
+        # For affine quantization: (sw*W) * (sa*A+z) + B = sw*sa*(W*A) + B + sw*W*z
+        # The term sw*W*z can be precomputed and folded into the bias
+        # For linear layers: sw*W*z sums to sw * sum(W, dim=1) * z per output neuron
+        linear_bias = self.bias
+        if not self.activation_quantizer.symmetric:
+            # Get activation zero point
+            z = self.activation_quantizer.zero_point
+            
+            # Get weight scale (could be per-channel or scalar)
+            sw = self.weight_quantizer.scale
+            
+            # For linear layers: sw*W*z = sw * sum(W, dim=1) * z per output neuron
+            # sum over input features dimension (dim=1)
+            if sw.numel() > 1:
+                # Per-channel weight scales: each output neuron has its own sw[i]
+                zero_point_contribution = sw * torch.sum(self.weight, dim=1) * z
+            else:
+                # Scalar weight scale
+                zero_point_contribution = sw * torch.sum(self.weight, dim=1) * z
+            
+            if linear_bias is None:
+                linear_bias = zero_point_contribution
+            else:
+                linear_bias = linear_bias + zero_point_contribution
+        # end zero-point fusing into bias ------------------------
+        
         # Quantize bias if present (returns QuantTensor)
-        if self.bias is not None:
+        if linear_bias is not None:
             # bias scale = input_scale * weight_scale
             # Handle per-channel weight scales: both should be [out_channels] or scalar
             bias_scale = quant_input_qt.scale.squeeze() * quant_weight_qt.scale.squeeze()
-            quant_bias = self.bias_quantizer(self.bias, bias_scale)
+            quant_bias = self.bias_quantizer(linear_bias, bias_scale)
         else:
             quant_bias = None
 
@@ -113,7 +139,7 @@ class QuantLinear(nn.Module):
         )
 
         # Compute output scale: weight_scale * input_scale
-        output_scale = quant_weight_qt.scale * quant_input_qt.scale
+        output_scale = quant_weight_qt.scale.squeeze() * quant_input_qt.scale.squeeze()
 
         # Handle per-channel scales (weight quantization might be per-channel)
         if output_scale.numel() > 1:

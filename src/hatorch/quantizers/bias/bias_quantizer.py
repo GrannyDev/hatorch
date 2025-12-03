@@ -49,9 +49,6 @@ class BiasQuantizer(nn.Module):
         else:
             self.qn = 0
             self.qp = 2 ** bit_width - 1
-        
-        # Zero point is always 0 for symmetric quantization
-        self.register_buffer('zero_point', torch.tensor(0.0))
     
     def forward(self, bias: Tensor, scale: Tensor) -> Tensor:
         """
@@ -70,10 +67,11 @@ class BiasQuantizer(nn.Module):
         # Ensure scale is on the same device as bias
         if scale.device != bias.device:
             scale = scale.to(bias.device)
-        
-        # Use LSQ uniform quantizer
+
+        # Create zero-point tensor (always zero for bias quantization)
+        zero_point = torch.zeros_like(scale)
         quantized_bias = LsqUniformQuantizerFunction.apply(
-            bias, scale, self.zero_point, self.qn, self.qp
+            bias, scale, zero_point, self.qn, self.qp
         )
         
         return quantized_bias
