@@ -28,7 +28,6 @@ class LNSNeuronLinear(nn.Module):
         bias: bool = True,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
-        output_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         accumulator_quantizer: Optional[IntQuantizer] = None,
         return_quant_tensor: bool = True,
     ):
@@ -60,9 +59,6 @@ class LNSNeuronLinear(nn.Module):
             accumulator_quantizer
             if accumulator_quantizer is not None
             else IdentityQuantizer()
-        )
-        self.output_quantizer = (
-            output_quantizer if output_quantizer is not None else IdentityQuantizer()
         )
 
     def reset_parameters(self) -> None:
@@ -102,7 +98,7 @@ class LNSNeuronLinear(nn.Module):
             return summed
 
         # Convert back to LNS
-        output = self.output_quantizer(summed)
+        output = self.activation_quantizer_fallback(summed)
 
         return output
 
@@ -110,42 +106,41 @@ class LNSNeuronLinear(nn.Module):
         """Return string representation of layer parameters."""
         return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
 
-    # @classmethod
-    # def from_linear(
-    #     cls,
-    #     linear: nn.Linear,
-    #     weight_quantizer: Optional[BaseQuantizer] = None,
-    #     activation_quantizer: Optional[BaseQuantizer] = None,
-    #     bias_quantizer: Optional[BaseQuantizer] = None,
-    #     return_quant_tensor: bool = False,
-    # ) -> "LNSLinear":
-    #     """
-    #     Create an IntLinear from an existing Linear layer.
+    @classmethod
+    def from_linear(
+        cls,
+        linear: nn.Linear,
+        weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
+        activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
+        accumulator_quantizer: Optional[IntQuantizer] = None,
+        return_quant_tensor: bool = True,
+    ) -> "LNSNeuronLinear":
+        """
+        Create an LNSNeuronLinear from an existing Linear layer.
 
-    #     Args:
-    #         linear: Original Linear layer
-    #         weight_quantizer: Quantizer for weights
-    #         activation_quantizer: Quantizer for activations
-    #         bias_quantizer: Quantizer for bias
-    #         return_quant_tensor: Whether to return a quantized tensor
+        Args:
+            linear: Source nn.Linear layer.
+            weight_quantizer: Quantizer for weights.
+            activation_quantizer: Quantizer for activations and outputs.
+            accumulator_quantizer: Quantizer for accumulation.
+            return_quant_tensor: Whether to return an LNSTensor from forward.
 
-    #     Returns:
-    #         IntLinear layer with copied parameters
-    #     """
-    #     quant_linear = cls(
-    #         in_features=linear.in_features,
-    #         out_features=linear.out_features,
-    #         bias=linear.bias is not None,
-    #         activation_quantizer_fallback=weight_quantizer,
-    #         activation_quantizer=activation_quantizer,
-    #         bias_quantizer=bias_quantizer,
-    #         return_quant_tensor=return_quant_tensor,
-    #     )
+        Returns:
+            LNSNeuronLinear with copied parameters and provided quantizers.
+        """
+        quant_linear = cls(
+            in_features=linear.in_features,
+            out_features=linear.out_features,
+            bias=linear.bias is not None,
+            weight_quantizer=weight_quantizer,
+            activation_quantizer=activation_quantizer,
+            accumulator_quantizer=accumulator_quantizer,
+            return_quant_tensor=return_quant_tensor,
+        )
 
-    #     # Copy weights
-    #     with torch.no_grad():
-    #         quant_linear.weight.copy_(linear.weight)
-    #         if linear.bias is not None:
-    #             quant_linear.bias.copy_(linear.bias)
+        with torch.no_grad():
+            quant_linear.weight.copy_(linear.weight)
+            if linear.bias is not None:
+                quant_linear.bias.copy_(linear.bias)
 
-    #     return quant_linear
+        return quant_linear

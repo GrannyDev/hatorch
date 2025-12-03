@@ -1,5 +1,6 @@
 import torch
 import torch.nn.functional as F
+import torch.nn as nn
 
 from hatorch.layers.lns.lns_linear import LNSNeuronLinear
 from hatorch.quantizers.int import IntStepQuantizer
@@ -53,9 +54,6 @@ def test_forward_applies_quantizers_chain() -> None:
     accumulator_q = IntStepQuantizer(
         bit_width=3, signed=True, step_size=0.5, zero_point=0.0
     )
-    output_q = LNSStepQuantizer(
-        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
-    )
 
     layer = LNSNeuronLinear(
         in_features=2,
@@ -64,7 +62,6 @@ def test_forward_applies_quantizers_chain() -> None:
         weight_quantizer=weight_q,
         activation_quantizer=activation_q,
         accumulator_quantizer=accumulator_q,
-        output_quantizer=output_q,
     )
     with torch.no_grad():
         layer.weight.copy_(torch.tensor([[0.9, -0.6]], dtype=torch.float32))
@@ -84,14 +81,14 @@ def test_forward_applies_quantizers_chain() -> None:
     quantized_products = accumulator_q(products)
     assert torch.allclose(quantized_products.value, torch.tensor([[[0.5, 0.5]]]))
     summed = quantized_products.value.sum(dim=-1)
-    expected_output = output_q(summed)
+    expected_output = activation_q(summed)
 
     assert isinstance(output, LNSTensor)
     assert torch.allclose(output.value, expected_output.value)
-    assert output.log_base == output_q.log_base
-    assert output.exponent_msb == output_q.exponent_msb
-    assert output.exponent_lsb == output_q.exponent_lsb
-    assert output.signed_exponent is output_q.signed_exponent
+    assert output.log_base == activation_q.log_base
+    assert output.exponent_msb == activation_q.exponent_msb
+    assert output.exponent_lsb == activation_q.exponent_lsb
+    assert output.signed_exponent is activation_q.signed_exponent
 
 
 def test_lns_neuron_linear_two_outputs_quantized_chain() -> None:
@@ -104,9 +101,6 @@ def test_lns_neuron_linear_two_outputs_quantized_chain() -> None:
     accumulator_q = IntStepQuantizer(
         bit_width=3, signed=True, step_size=0.5, zero_point=0.0
     )
-    output_q = LNSStepQuantizer(
-        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
-    )
 
     layer = LNSNeuronLinear(
         in_features=2,
@@ -115,7 +109,6 @@ def test_lns_neuron_linear_two_outputs_quantized_chain() -> None:
         weight_quantizer=weight_q,
         activation_quantizer=activation_q,
         accumulator_quantizer=accumulator_q,
-        output_quantizer=output_q,
     )
     with torch.no_grad():
         layer.weight.copy_(
@@ -152,12 +145,64 @@ def test_lns_neuron_linear_two_outputs_quantized_chain() -> None:
         ),
     )
     summed = quantized_products.value.sum(dim=-1)
-    expected_output = output_q(summed)
+    expected_output = activation_q(summed)
 
     assert isinstance(output, LNSTensor)
     assert output.value.shape == (2, 2)
     assert torch.allclose(output.value, expected_output.value)
-    assert output.log_base == output_q.log_base
-    assert output.exponent_msb == output_q.exponent_msb
-    assert output.exponent_lsb == output_q.exponent_lsb
-    assert output.signed_exponent is output_q.signed_exponent
+    assert output.log_base == activation_q.log_base
+    assert output.exponent_msb == activation_q.exponent_msb
+    assert output.exponent_lsb == activation_q.exponent_lsb
+    assert output.signed_exponent is activation_q.signed_exponent
+
+
+def test_from_linear_copies_params_and_quantizers() -> None:
+    linear = nn.Linear(2, 2, bias=True)
+    with torch.no_grad():
+        linear.weight.copy_(
+            torch.tensor([[0.5, -0.25], [0.1, 0.3]], dtype=torch.float32)
+        )
+        linear.bias.copy_(torch.tensor([0.05, -0.1], dtype=torch.float32))
+
+    activation_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    weight_q = LNSStepQuantizer(
+        log_base=2.0, exponent_msb=1, exponent_lsb=0, signed_exponent=False
+    )
+    accumulator_q = IntStepQuantizer(
+        bit_width=3, signed=True, step_size=0.5, zero_point=0.0
+    )
+
+    quant_layer = LNSNeuronLinear.from_linear(
+        linear,
+        weight_quantizer=weight_q,
+        activation_quantizer=activation_q,
+        accumulator_quantizer=accumulator_q,
+        return_quant_tensor=True,
+    )
+
+    assert torch.allclose(quant_layer.weight, linear.weight)
+    assert torch.allclose(quant_layer.bias, linear.bias)
+    assert quant_layer.weight_quantizer_fallback is weight_q
+    assert quant_layer.activation_quantizer_fallback is activation_q
+    assert quant_layer.accumulator_quantizer is accumulator_q
+
+    x = torch.tensor([[0.6, -0.4]], dtype=torch.float32)
+    output = quant_layer(x)
+
+    expected_activation = activation_q(x)
+    expected_weight = weight_q(quant_layer.weight)
+    products = expected_activation.value.unsqueeze(1) * expected_weight.value.unsqueeze(
+        0
+    )
+    quantized_products = accumulator_q(products)
+    summed = quantized_products.value.sum(dim=-1)
+    expected_output = activation_q(summed + accumulator_q(quant_layer.bias).value)
+
+    assert isinstance(output, LNSTensor)
+    assert torch.allclose(output.value, expected_output.value)
+    assert output.log_base == activation_q.log_base
+    assert output.exponent_msb == activation_q.exponent_msb
+    assert output.exponent_lsb == activation_q.exponent_lsb
+    assert output.signed_exponent is activation_q.signed_exponent
