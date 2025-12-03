@@ -20,11 +20,12 @@
             config.cudaSupport = true;
             config.allowUnfree = true; # Unfree cause of CUDA
           };
+          python = pkgs.python313;
         in
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
-              python3
+              python
               uv
             ];
 

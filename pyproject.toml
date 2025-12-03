@@ -26,7 +26,7 @@ cpu = ["torch>=2.9.1", "torchvision>=0.24.1", "pytorchcv>=0.0.73"]
 
 cu130 = ["torch>=2.9.1", "torchvision>=0.24.1", "pytorchcv>=0.0.73"]
 
-dev = ["pytest>=9.0.1"]
+dev = ["pytest>=9.0.1", "mypy>=1.19.0", "black>=25.11.0"]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "cu130" }]]

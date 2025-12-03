@@ -28,6 +28,7 @@ class LNSNeuronLinear(nn.Module):
         bias: bool = True,
         weight_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         activation_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
+        output_quantizer: Optional[BaseQuantizer[LNSTensor]] = None,
         accumulator_quantizer: Optional[IntQuantizer] = None,
         return_quant_tensor: bool = True,
     ):
@@ -60,6 +61,9 @@ class LNSNeuronLinear(nn.Module):
             if accumulator_quantizer is not None
             else IdentityQuantizer()
         )
+        self.output_quantizer = (
+            output_quantizer if output_quantizer is not None else IdentityQuantizer()
+        )
 
     def reset_parameters(self) -> None:
         """Initialize parameters using Kaiming initialization."""
@@ -86,7 +90,7 @@ class LNSNeuronLinear(nn.Module):
         # Elementwise products in LNS space (broadcasted over batch and output dim)
         products = quant_input.value.unsqueeze(1) * quant_weight.value.unsqueeze(0)
 
-        # Accumulator quantization before reduction
+        # Sum in Int space
         quant_products = self.accumulator_quantizer(products)
         summed = quant_products.value.sum(dim=-1)
 
@@ -96,21 +100,10 @@ class LNSNeuronLinear(nn.Module):
         if not self.return_quant_tensor:
             return summed
 
-        if isinstance(quant_products, IntTensor):
-            return IntTensor(
-                value=summed,
-                scale=quant_products.scale,
-                zero_point=quant_products.zero_point,
-                bit_width=quant_products.bit_width,
-                signed=quant_products.signed,
-            )
+        # Convert back to LNS
+        output = self.output_quantizer(summed)
 
-        # Fallback: preserve quantization metadata if accumulator uses identity or other QT
-        return QuantizedTensor(
-            value=summed,
-            scale=quant_products.scale,
-            zero_point=quant_products.zero_point,
-        )
+        return output
 
     def extra_repr(self) -> str:
         """Return string representation of layer parameters."""

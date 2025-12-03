@@ -38,3 +38,5 @@ events.out.tfevents.*
 test_trainer/
 /.~lock.baseline.ods#
 /baseline.ods
+
+AGENTS.md

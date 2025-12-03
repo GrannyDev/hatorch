@@ -13,7 +13,7 @@ import torch.nn as nn
 
 from hatorch.quantizers import IdentityQuantizer, BaseQuantizer
 from hatorch.transforms.config import QuantizerSpec, LayerQuantConfig, uniform_8bit_config, ModelQuantConfig
-from hatorch.quantizers.lsq import IntLsqQuantizer
+from hatorch.quantizers.int import IntLsqQuantizer
 from hatorch.observers.min_max_observer import MinMaxObserver
 from hatorch.layers.int.int_conv2d import IntConv2d
 from hatorch.layers.int.int_linear import IntLinear

@@ -11,7 +11,7 @@ import copy
 
 from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
-from hatorch.quantizers.lsq import IntLsqQuantizer
+from hatorch.quantizers.int import IntLsqQuantizer
 from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMaxObserver
 
 
