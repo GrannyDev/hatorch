@@ -7,6 +7,7 @@ autograd function with proper parameter management and observer-based initializa
 import math
 from bdb import effective
 from typing import Optional, Dict, Any, Union
+from enum import Enum
 import torch
 import torch.nn as nn
 from torch import Tensor
@@ -16,6 +17,13 @@ from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
 from hatorch.layers.quantized_tensor import QuantTensor
 from lsq_step_driven_quantizer import LsqStepDrivenQuantizer
+
+
+class ScaleApproximation(Enum):
+    """Scale approximation methods for hardware-efficient quantization."""
+    NONE = "none"  # No approximation, use exact floating-point scale
+    POWER_OF_TWO = "power_of_two"  # Round to nearest power of 2 (bit shift)
+    FIXED_POINT = "fixed_point"  # Fixed-point approximation (multiply + shift)
 
 
 class PowerOfTwoRound(torch.autograd.Function):
@@ -32,6 +40,27 @@ class PowerOfTwoRound(torch.autograd.Function):
     def backward(ctx, grad_output):
         # Straight-through estimator: pass gradients unchanged
         return grad_output
+
+
+class FixedPointRound(torch.autograd.Function):
+    """Fixed-point approximation: multiply by 2^n, round, divide by 2^n in forward."""
+    
+    @staticmethod
+    def forward(ctx, x: Tensor, n_bits: int) -> Tensor:
+        # Approximate scale as: round(scale * 2^n) / 2^n
+        # This allows hardware implementation as: (input * M) >> n
+        # where M = round(scale * 2^n) is a fixed integer
+        multiplier = 2.0 ** n_bits
+        # Clamp to prevent zero after rounding (which would cause division by zero)
+        rounded = torch.round(x * multiplier)
+        # Ensure at least 1 after rounding (prevents zero scales)
+        rounded = torch.clamp(rounded, min=1.0)
+        return rounded / multiplier
+    
+    @staticmethod
+    def backward(ctx, grad_output):
+        # Straight-through estimator: pass gradients unchanged
+        return grad_output, None
 
 
 class LsqQuantizer(BaseQuantizer):
@@ -69,6 +98,8 @@ class LsqQuantizer(BaseQuantizer):
         enabled: bool = True,
         g: Optional[float] = None,
         auto_compute_g: bool = True,
+        scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+        fixed_point_bits: int = 8,
     ):
         super().__init__(
             is_activation=is_activation,
@@ -85,6 +116,8 @@ class LsqQuantizer(BaseQuantizer):
         self.num_channels = num_channels
         self.auto_compute_g = auto_compute_g
         self.is_activation = is_activation
+        self.scale_approximation = scale_approximation
+        self.fixed_point_bits = fixed_point_bits
 
         if is_activation and per_channel:
             raise ValueError("Per-channel quantization is not supported for activations in LSQ.")
@@ -259,8 +292,6 @@ class LsqQuantizer(BaseQuantizer):
             if self._scale_initialized:
                 # Scale fusion: divide scales (keep 1D for proper gradient flow)
                 effective_scale = self.scale / in_scale.view(-1)
-                # Round to power of 2 for hardware efficiency (gradients flow through original scale)
-                effective_scale = PowerOfTwoRound.apply(effective_scale)
             else:
                 # Pre-scale input before quantization (reshape for broadcasting)
                 if in_scale.numel() > 1:
@@ -269,6 +300,13 @@ class LsqQuantizer(BaseQuantizer):
                     elif x.ndim == 2:  # Linear: [B, features]
                         in_scale = in_scale.view(1, -1)
                 x = x * in_scale
+        
+        # Apply scale approximation if enabled (only after scale initialization)
+        if self._scale_initialized and self.scale_approximation != ScaleApproximation.NONE:
+            if self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
+                effective_scale = PowerOfTwoRound.apply(effective_scale)
+            elif self.scale_approximation == ScaleApproximation.FIXED_POINT:
+                effective_scale = FixedPointRound.apply(effective_scale, self.fixed_point_bits)
 
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
@@ -308,6 +346,8 @@ class LsqQuantizer(BaseQuantizer):
         if self.is_non_uniform_bitwidth:
             quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, self.zero_point, self.bit_width, self.qn, self.qp)
         else:
+            # if self.is_activation:
+            #    print(effective_scale)
             quant_value = LsqUniformQuantizerFunction.apply(x, effective_scale, self.zero_point, self.qn, self.qp)
         # Return as QuantTensor with scale information
         return QuantTensor(

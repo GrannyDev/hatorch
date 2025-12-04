@@ -19,6 +19,7 @@ from hatorch.layers.quantize import Quantize
 from hatorch.layers.dequantize import Dequantize
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
 from hatorch.quantizers.base import BaseQuantizer
+from hatorch.quantizers.lsq import LsqQuantizer, ScaleApproximation
 
 
 def quantize_model(
@@ -636,3 +637,53 @@ def print_quantization_summary(model: nn.Module) -> None:
             print(f"  Bias quantizer: {type(module.bias_quantizer).__name__}")
     
     print("=" * 80)
+
+
+def set_scale_approximation(
+    model: nn.Module,
+    approximation: ScaleApproximation,
+    fixed_point_bits: Optional[int] = None,
+    weights_only: bool = False,
+    activations_only: bool = False,
+) -> None:
+    """
+    Dynamically change the scale approximation method for all LSQ quantizers in a model.
+    
+    This is useful for switching between training (no approximation) and inference
+    (power-of-two or fixed-point approximation) modes.
+    
+    Args:
+        model: Model containing LSQ quantizers
+        approximation: Scale approximation method to set
+        fixed_point_bits: Number of fractional bits (only used for FIXED_POINT)
+        weights_only: Only update weight quantizers (default: False)
+        activations_only: Only update activation quantizers (default: False)
+        
+    Example:
+        >>> # Train with exact scales
+        >>> set_scale_approximation(model, ScaleApproximation.NONE)
+        >>> trainer.train()
+        >>> 
+        >>> # Evaluate with power-of-two approximation
+        >>> set_scale_approximation(model, ScaleApproximation.POWER_OF_TWO)
+        >>> trainer.evaluate()
+        >>> 
+        >>> # Deploy with fixed-point approximation (8 fractional bits)
+        >>> set_scale_approximation(model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+    
+    for module in model.modules():
+        if isinstance(module, LsqQuantizer):
+            # Filter based on quantizer type
+            if weights_only and module.is_activation:
+                continue
+            if activations_only and not module.is_activation:
+                continue
+            
+            # Update approximation settings
+            module.scale_approximation = approximation
+            if fixed_point_bits is not None:
+                module.fixed_point_bits = fixed_point_bits
+

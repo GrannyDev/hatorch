@@ -14,8 +14,9 @@ from hatorch.train import (
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import ModelQuantConfig, mixed_precision_config, create_model_config_with_edge_layers
+from hatorch.quantizers.lsq import ScaleApproximation
 
-EPOCHS = 5
+EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
@@ -46,7 +47,13 @@ def main():
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
         affine_activations=False,
-        per_channel_weights=True
+        per_channel_weights=True,
+        # Scale approximation options:
+        # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
+        # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
+        # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
+        scale_approximation=ScaleApproximation.FIXED_POINT,
+        fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
     
     # Alternative Option 2: Manual configuration for more control
@@ -118,6 +125,20 @@ def main():
 
     # Execute training
     trainer.train()
+
+    # Optional: Compare different scale approximation methods
+    # Uncomment to see the effect of different approximations:
+    # print("\n=== Comparing Scale Approximations ===")
+    # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.NONE)
+    # acc_exact = trainer.evaluate()
+    # print(f"Exact scales: {acc_exact['accuracy']:.2f}%")
+    # 
+    # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.POWER_OF_TWO)
+    # acc_pow2 = trainer.evaluate()
+    # print(f"Power-of-two: {acc_pow2['accuracy']:.2f}%")
+    # 
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+
     trainer.evaluate()
 
     # print(model.model)

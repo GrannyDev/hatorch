@@ -13,7 +13,7 @@ from torch import Tensor
 
 from hatorch.utils.logger import logger
 from hatorch.observers.min_max_observer import MinMaxObserver
-from hatorch.quantizers.lsq import LsqQuantizer
+from hatorch.quantizers.lsq import LsqQuantizer, ScaleApproximation
 from hatorch.quantizers.bias.bias_quantizer import BiasQuantizer
 from hatorch.observers.moving_average_min_max_observer import MovingAverageMinMaxObserver
 
@@ -223,6 +223,8 @@ def mixed_precision_config(
     bias_bits: int = 32,
     affine_activations: bool = True,
     per_channel_weights: bool = False,
+    scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+    fixed_point_bits: int = 8,
 ) -> LayerQuantConfig:
     """
     Create a mixed-precision quantization configuration.
@@ -230,9 +232,11 @@ def mixed_precision_config(
     Args:
         weight_bits: Bit width for weights
         activation_bits: Bit width for activations
-        quantize_bias: Whether to quantize bias
+        bias_bits: Bit width for bias
         affine_activations: Whether activations are affine (affects symmetry)
         per_channel_weights: Whether to use per-channel quantization for weights
+        scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
+        fixed_point_bits: Number of fractional bits for fixed-point approximation
         
     Returns:
         LayerQuantConfig with specified bit widths
@@ -245,6 +249,8 @@ def mixed_precision_config(
         kwargs={
             'bit_width': weight_bits,
             'signed': True,
+            'scale_approximation': scale_approximation,
+            'fixed_point_bits': fixed_point_bits,
         }
     )
     
@@ -256,6 +262,8 @@ def mixed_precision_config(
         kwargs={
             'bit_width': activation_bits,
             'signed': False,
+            'scale_approximation': scale_approximation,
+            'fixed_point_bits': fixed_point_bits,
         }
     )
     
@@ -278,6 +286,8 @@ def create_model_config_with_edge_layers(
     bias_bits: int = 32,
     affine_activations: bool = True,
     per_channel_weights: bool = False,
+    scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+    fixed_point_bits: int = 8,
 ) -> ModelQuantConfig:
     """
     Create a ModelQuantConfig with separate bit widths for first and last layers.
@@ -316,6 +326,8 @@ def create_model_config_with_edge_layers(
         bias_bits=bias_bits,
         affine_activations=affine_activations,
         per_channel_weights=per_channel_weights,
+        scale_approximation=scale_approximation,
+        fixed_point_bits=fixed_point_bits,
     )
     
     # Create first layer config if any parameter is specified
@@ -327,6 +339,8 @@ def create_model_config_with_edge_layers(
             bias_bits=bias_bits,
             affine_activations=affine_activations,
             per_channel_weights=per_channel_weights,
+            scale_approximation=scale_approximation,
+            fixed_point_bits=fixed_point_bits,
         )
     
     # Create last layer config if any parameter is specified
@@ -338,6 +352,8 @@ def create_model_config_with_edge_layers(
             bias_bits=bias_bits,
             affine_activations=affine_activations,
             per_channel_weights=per_channel_weights,
+            scale_approximation=scale_approximation,
+            fixed_point_bits=fixed_point_bits,
         )
     
     return ModelQuantConfig(
