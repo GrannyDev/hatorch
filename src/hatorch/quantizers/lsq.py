@@ -5,6 +5,7 @@ This module provides a clean nn.Module wrapper around the LsqUniformQuantizer
 autograd function with proper parameter management and observer-based initialization.
 """
 import math
+from bdb import effective
 from typing import Optional, Dict, Any, Union
 import torch
 import torch.nn as nn
@@ -15,6 +16,22 @@ from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
 from hatorch.layers.quantized_tensor import QuantTensor
 from lsq_step_driven_quantizer import LsqStepDrivenQuantizer
+
+
+class PowerOfTwoRound(torch.autograd.Function):
+    """Round to nearest power of 2 in forward, pass through gradients in backward."""
+    
+    @staticmethod
+    def forward(ctx, x: Tensor) -> Tensor:
+        # Round to nearest power of 2: 2^round(log2(|x|))
+        # Clamp to avoid log2(0) or negative values
+        x_safe = torch.clamp(torch.abs(x), min=1e-8)
+        return torch.pow(2.0, torch.round(torch.log2(x_safe)))
+    
+    @staticmethod
+    def backward(ctx, grad_output):
+        # Straight-through estimator: pass gradients unchanged
+        return grad_output
 
 
 class LsqQuantizer(BaseQuantizer):
@@ -226,16 +243,33 @@ class LsqQuantizer(BaseQuantizer):
                 self.zero_point.register_hook(lambda grad: grad * self.g)
                 self.zero_point.requires_grad_(did_zero_point_required_grad)
 
-    def forward(self, x: Tensor) -> QuantTensor:
+    def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
         
         Args:
             x: Input tensor or QuantTensor to quantize
+            in_scale: Optional input scale for quantization
             
         Returns:
             QuantTensor with quantized value and scale information
         """
+        effective_scale = self.scale
+        if in_scale is not None:
+            if self._scale_initialized:
+                # Scale fusion: divide scales (keep 1D for proper gradient flow)
+                effective_scale = self.scale / in_scale.view(-1)
+                # Round to power of 2 for hardware efficiency (gradients flow through original scale)
+                effective_scale = PowerOfTwoRound.apply(effective_scale)
+            else:
+                # Pre-scale input before quantization (reshape for broadcasting)
+                if in_scale.numel() > 1:
+                    if x.ndim == 4:  # Conv: [B, C, H, W]
+                        in_scale = in_scale.view(1, -1, 1, 1)
+                    elif x.ndim == 2:  # Linear: [B, features]
+                        in_scale = in_scale.view(1, -1)
+                x = x * in_scale
+
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
             self.g = self._compute_g_from_tensor(x)
@@ -267,14 +301,14 @@ class LsqQuantizer(BaseQuantizer):
                 bit_width=None,
                 signed=self.signed,
             )
-        
+
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
         if self.is_non_uniform_bitwidth:
-            quant_value = LsqStepDrivenQuantizer.apply(x, self.scale, self.zero_point, self.bit_width, self.qn, self.qp)
+            quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, self.zero_point, self.bit_width, self.qn, self.qp)
         else:
-            quant_value = LsqUniformQuantizerFunction.apply(x, self.scale, self.zero_point, self.qn, self.qp)
+            quant_value = LsqUniformQuantizerFunction.apply(x, effective_scale, self.zero_point, self.qn, self.qp)
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,

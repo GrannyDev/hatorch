@@ -45,12 +45,13 @@ class BaseQuantizer(nn.Module, ABC):
         self._calibration_mode = False
     
     @abstractmethod
-    def forward(self, x: Tensor) -> QuantTensor:
+    def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
         Apply quantization to input tensor.
         
         Args:
             x: Input tensor to quantize
+            in_scale: Optional input scale for quantization
             
         Returns:
             QuantTensor with quantized value and metadata

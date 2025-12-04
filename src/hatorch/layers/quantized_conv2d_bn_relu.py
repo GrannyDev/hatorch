@@ -284,14 +284,8 @@ class QuantConvBn2d(nn.Module):
                 conv_bias = conv_bias + fused_zero_point_bias
         # end zero-point fusing into bias ------------------------
 
-        # Reshape input scale to match input value dimensions for broadcasting
-        if x.scale.numel() > 1 and x.scale.ndim != x.value.ndim:
-            # Scale might be [channels] and needs to be [1, channels, 1, 1] for proper broadcasting
-            new_shape = [1, x.scale.numel()] + [1] * (x.value.ndim - 2)
-            x.scale = x.scale.view(new_shape)
-        
         # Quantize input activation and dequantize for computation
-        input_quantized = self.activation_quantizer(x.value * x.scale)
+        input_quantized = self.activation_quantizer(x.value, x.scale)
 
         if self.bn.training:
             # needed to compute batch mean/std

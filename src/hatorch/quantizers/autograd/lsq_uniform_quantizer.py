@@ -16,17 +16,24 @@ class LsqUniformQuantizer(torch.autograd.Function):
 
         """
         # compute scaled representation, clamp & round
+        channel_dim = 0  # assume channel first
         if scale.numel() > 1:
-            # for broadcasting, assume channel first
-            new_shape = [scale.numel()] + [1] * (x.ndim - 1) 
+            if scale.numel() != zp.numel():
+                # we have a fused scale case, zp stays scalar
+                new_shape = [1] + [scale.numel()] + [1] * (x.ndim - 2)
+                channel_dim = 1
+            else:
+                # for broadcasting, assume channel first
+                new_shape = [scale.numel()] + [1] * (x.ndim - 1)
+                zp = zp.view(new_shape)
             scale = scale.view(new_shape)
-            zp = zp.view(new_shape)
         scaled = (x - zp) / scale  # scale
+        #print(x.shape, zp.shape, scale.shape)
         rounded = scaled.clamp(qn, qp).round()  # clamp
 
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
-        ctx.other = (qn, qp)
+        ctx.other = (qn, qp, channel_dim)
         return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
@@ -40,19 +47,21 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
         scaled, scale = ctx.saved_tensors
-        qn, qp = ctx.other
+        qn, qp, channel_dim = ctx.other
 
         grad_x = grad_scale = grad_zp = None
-        
+
         # Determine which dimensions to sum over for scale/zp gradients
         # If scale is per-channel and input is multi-dimensional, sum over all dims except channel dim (0)
         # If input is 1D (like bias), keep the gradient 1D by summing nothing or using keepdim
         if scale.numel() > 1:
-            # Per-channel quantization: sum over all dimensions except the first (channel dimension)
-            sum_dims = list(range(1, grad_output.ndim))
+            # Per-channel quantization: sum over all dimensions except channel dimension
+            sum_dims = list(range(grad_output.ndim))
+            sum_dims.remove(channel_dim)
         else:
             # Per-tensor quantization: sum over all dimensions
-            sum_dims = list(range(grad_output.ndim))
+            sum_dims = list(range(scale.ndim))
+        #print(grad_output.shape, sum_dims, scale.numel(), scale.shape)
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original

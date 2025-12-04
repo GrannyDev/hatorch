@@ -76,11 +76,8 @@ class QuantLinear(nn.Module):
             Output tensor or QuantTensor
         """
         # Quantize input activation (quantizers now return QuantTensor)
-        if x.value.numel() > 1:
-            # element-wise scale for each channel
-            new_shape = [1] * (x.value.ndim - 1) + [x.scale.numel()]
-            x.scale = x.scale.view(new_shape)
-        quant_input_qt = self.activation_quantizer(x.value * x.scale)
+
+        quant_input_qt = self.activation_quantizer(x.value, x.scale)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
