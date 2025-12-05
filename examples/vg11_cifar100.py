@@ -52,10 +52,10 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.NONE,
-        fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
+        scale_approximation=ScaleApproximation.FIXED_POINT,
+        fixed_point_bits=8,  # Only used if scale_approximation=FIXED_POINT
     )
-    
+
     # Alternative Option 2: Manual configuration for more control
     # layer_config = mixed_precision_config(
     #     weight_bits=NU_STEPS,
@@ -83,7 +83,7 @@ def main():
     #     first_layer_config=first_layer_config,
     #     last_layer_config=last_layer_config
     # )
-    
+
     print(model.model)
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
@@ -132,16 +132,21 @@ def main():
     # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.NONE)
     # acc_exact = trainer.evaluate()
     # print(f"Exact scales: {acc_exact['accuracy']:.2f}%")
-    # 
+    #
     # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.POWER_OF_TWO)
     # acc_pow2 = trainer.evaluate()
     # print(f"Power-of-two: {acc_pow2['accuracy']:.2f}%")
-    # 
-    # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
-
+    #
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=32)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=16)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=6)
     trainer.evaluate()
 
-    print(model.model)
+    # print(model.model)
 
 if __name__ == "__main__":
     main()

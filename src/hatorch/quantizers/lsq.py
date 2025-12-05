@@ -352,9 +352,15 @@ class LsqQuantizer(BaseQuantizer):
         if self.is_non_uniform_bitwidth:
             quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, effective_zero_point, self.bit_width, self.qn, self.qp)
         else:
-            # if self.is_activation:
-            #    print(effective_scale)
-            quant_value = LsqUniformQuantizerFunction.apply(x, effective_scale, effective_zero_point, self.qn, self.qp, fused_scales)
+            quant_value = LsqUniformQuantizerFunction.apply(
+                x,
+                effective_scale,
+                effective_zero_point,
+                self.qn,
+                self.qp,
+                fused_scales,
+                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT and fused_scales and in_scale.numel() > 1 else None
+            )
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,

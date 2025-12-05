@@ -8,7 +8,7 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int, fused_scales: bool = False) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int, fused_scales: bool = False, approx_bits: int | None = None) -> Tensor:
         r"""
         The formula used is:
 
@@ -31,7 +31,14 @@ class LsqUniformQuantizer(torch.autograd.Function):
         if fused_scales:
             # pre-scaled zero-point, just round to integer
             zp = zp.round()
-            scaled = (x / scale) - zp
+            if approx_bits is None:
+                scaled = (x / scale) - zp
+            else:
+                int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
+                prod = (int_scale * x - zp).to(torch.int64)  # convert to int64 for fixed-point arithmetic
+                round_to_nearest = 1 << (approx_bits - 1)
+                prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
+                scaled = (prod_rounded >> approx_bits).float()  # shift as integer, then convert back to float
         else:
             scaled = (x - zp) / scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
@@ -93,5 +100,5 @@ class LsqUniformQuantizer(torch.autograd.Function):
                 grad_zp = grad_output * grad_zp_contrib
 
         # other grads (qn, qp) are None (not learned)
-        return grad_x, grad_scale, grad_zp, None, None, None
+        return grad_x, grad_scale, grad_zp, None, None, None, None
 
