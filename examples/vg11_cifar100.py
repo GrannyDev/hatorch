@@ -52,7 +52,7 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.FIXED_POINT,
+        scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=8,  # Only used if scale_approximation=FIXED_POINT
     )
 
