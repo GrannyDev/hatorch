@@ -20,14 +20,14 @@ EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 4
+LSQ_BITS = 3
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 # First and last layer configuration
-FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
-FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
-LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
-LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
+FIRST_LAYER_WEIGHT_BITS = 4  # Higher precision for first layer weights
+FIRST_LAYER_ACTIVATION_BITS = 4  # Higher precision for first layer activations
+LAST_LAYER_WEIGHT_BITS = 4  # Higher precision for last layer weights
+LAST_LAYER_ACTIVATION_BITS = 4  # Higher precision for last layer activations
 
 def main():
     # Set seed BEFORE any model operations
@@ -39,20 +39,20 @@ def main():
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=NU_STEPS,
+        default_weight_bits=LSQ_BITS,
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
         first_layer_activation_bits=FIRST_LAYER_ACTIVATION_BITS,
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=False,
+        affine_activations=True,
         per_channel_weights=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.FIXED_POINT,
+        scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
     
@@ -137,11 +137,11 @@ def main():
     # acc_pow2 = trainer.evaluate()
     # print(f"Power-of-two: {acc_pow2['accuracy']:.2f}%")
     # 
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+    # transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
 
     trainer.evaluate()
 
-    # print(model.model)
+    print(model.model)
 
 if __name__ == "__main__":
     main()

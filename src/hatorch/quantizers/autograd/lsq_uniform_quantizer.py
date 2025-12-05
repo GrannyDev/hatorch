@@ -8,27 +8,32 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int, fused_scales: bool = False) -> Tensor:
         r"""
         The formula used is:
 
             q(x) = scale * round(clip((x+b)/s, min, max))
 
         """
-        # compute scaled representation, clamp & round
-        channel_dim = 0  # assume channel first
+        # Determine channel dimension and reshape scale/zp for broadcasting
+        channel_dim = 0
         if scale.numel() > 1:
-            if scale.numel() != zp.numel():
-                # we have a fused scale case, zp stays scalar
-                new_shape = [1] + [scale.numel()] + [1] * (x.ndim - 2)
+            # Fused scale case or channels at dim 1 (activations)
+            if scale.numel() != zp.numel() or (x.ndim > 1 and scale.numel() == x.shape[1]):
+                new_shape = [1, scale.numel()] + [1] * (x.ndim - 2)
                 channel_dim = 1
             else:
-                # for broadcasting, assume channel first
+                # Channels at dim 0 (weights/bias)
                 new_shape = [scale.numel()] + [1] * (x.ndim - 1)
-                zp = zp.view(new_shape)
             scale = scale.view(new_shape)
-        scaled = (x - zp) / scale  # scale
-        #print(x.shape, zp.shape, scale.shape)
+            zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
+
+        if fused_scales:
+            # pre-scaled zero-point, just round to integer
+            zp = zp.round()
+            scaled = (x / scale) - zp
+        else:
+            scaled = (x - zp) / scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
 
         # save what backward needs
@@ -88,5 +93,5 @@ class LsqUniformQuantizer(torch.autograd.Function):
                 grad_zp = grad_output * grad_zp_contrib
 
         # other grads (qn, qp) are None (not learned)
-        return grad_x, grad_scale, grad_zp, None, None
+        return grad_x, grad_scale, grad_zp, None, None, None
 

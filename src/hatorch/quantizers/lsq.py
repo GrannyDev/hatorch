@@ -16,7 +16,7 @@ from typing_extensions import override
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
 from hatorch.layers.quantized_tensor import QuantTensor
-from lsq_step_driven_quantizer import LsqStepDrivenQuantizer
+from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQuantizer
 
 
 class ScaleApproximation(Enum):
@@ -287,11 +287,27 @@ class LsqQuantizer(BaseQuantizer):
         Returns:
             QuantTensor with quantized value and scale information
         """
+        if not self.enabled:
+            # Return as QuantTensor with identity quantization
+            return QuantTensor(
+                value=x,
+                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
+                zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
+                bit_width=None,
+                signed=self.signed,
+            )
+
         effective_scale = self.scale
+        effective_zero_point = self.zero_point
+        fused_scales = False
         if in_scale is not None:
             if self._scale_initialized:
+                fused_scales = True
                 # Scale fusion: divide scales (keep 1D for proper gradient flow)
                 effective_scale = self.scale / in_scale.view(-1)
+                if not self.symmetric:
+                    # Adjust zero point accordingly to avoid wrong scale in the quantizer
+                    effective_zero_point = (self.zero_point / self.scale.view(-1)).detach()
             else:
                 # Pre-scale input before quantization (reshape for broadcasting)
                 if in_scale.numel() > 1:
@@ -330,25 +346,15 @@ class LsqQuantizer(BaseQuantizer):
                 min_v = x.min()
             self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
-        if not self.enabled:
-            # Return as QuantTensor with identity quantization
-            return QuantTensor(
-                value=x,
-                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-                zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
-                bit_width=None,
-                signed=self.signed,
-            )
-
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
         if self.is_non_uniform_bitwidth:
-            quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, self.zero_point, self.bit_width, self.qn, self.qp)
+            quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, effective_zero_point, self.bit_width, self.qn, self.qp)
         else:
             # if self.is_activation:
             #    print(effective_scale)
-            quant_value = LsqUniformQuantizerFunction.apply(x, effective_scale, self.zero_point, self.qn, self.qp)
+            quant_value = LsqUniformQuantizerFunction.apply(x, effective_scale, effective_zero_point, self.qn, self.qp, fused_scales)
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,

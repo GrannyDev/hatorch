@@ -278,7 +278,7 @@ def mixed_precision_config(
 
 def create_model_config_with_edge_layers(
     default_weight_bits: int | Tensor = 8,
-    default_activation_bits: int = 8,
+    default_activation_bits: int | Tensor = 8,
     first_layer_weight_bits: int | Tensor = None,
     first_layer_activation_bits: int = None,
     last_layer_weight_bits: int | Tensor = None,

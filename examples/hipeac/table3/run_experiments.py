@@ -17,10 +17,7 @@ import shutil
 
 # Experiment configurations
 EXPERIMENTS = [
-    "vgg11_cifar100_w2a2.py",
-    "vgg11_cifar100_w3a3.py",
-    "vgg11_cifar100_w4a4.py",
-    "vgg11_cifar100_wrscm4a4.py",
+    "vgg11_cifar100_wlns4alns3.py",
 ]
 
 NUM_RUNS = 3
