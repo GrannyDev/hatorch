@@ -14,6 +14,7 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
+from models import ResNet20
 
 EPOCHS = 1
 DEVICE = "cuda"
@@ -32,9 +33,9 @@ def main():
     # Set seed BEFORE any model operations
     enable_full_determinism(42)
 
-    model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+    model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+    print(model.model)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
-    # print(model.model)
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
@@ -52,13 +53,11 @@ def main():
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
         scale_approximation=ScaleApproximation.NONE,
-        fixed_point_bits=8,  # Only used if scale_approximation=FIXED_POINT
+        fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
 
-    print(model.model)
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
-    print(model.model)
 
     # Move model to device before calibration
     model.to_device(DEVICE)
@@ -91,11 +90,27 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
     trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()
+
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=32)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=16)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=7)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=6)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=5)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=4)
+    trainer.evaluate()
+
 
 if __name__ == "__main__":
     main()

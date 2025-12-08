@@ -50,26 +50,6 @@ uv sync --extra cu130 --extra dev
 
 ## Getting Started
 
-See `examples/`
-
-## Todo list (in order) mardi + mercredi
-
-- [x] Solve quantizer detached gradients computation
-- [x] Create a QTensor class
-- [ ] Rewrite QTensor compatible layers
-- [x] Update interface
-- [ ] Add universal quantizer
-- [x] Add per channel qat to universal quantizer
-- [x] Add zero point to universal quantizer
-- [ ] Add custom fixed-point scaling support
-- [x] Handle batch-norm folding
-- [ ] Handle bias quantization and fusion ??
-- [ ] Add actual LUTs
-- [x] Add calibration via observers
-- [ ] Handle resnets
-- [ ] Handle mobilenets
+See `examples/vg11_cifar100.py`
 
 ## Experiences
-
-- ? jeudi + vendredi
-- which ones ?

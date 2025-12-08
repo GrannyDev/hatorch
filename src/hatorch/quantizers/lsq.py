@@ -22,7 +22,6 @@ from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQ
 class ScaleApproximation(Enum):
     """Scale approximation methods for hardware-efficient quantization."""
     NONE = "none"  # No approximation, use exact floating-point scale
-    POWER_OF_TWO = "power_of_two"  # Round to nearest power of 2 (bit shift)
     FIXED_POINT = "fixed_point"  # Fixed-point approximation (multiply + shift)
 
 
@@ -40,28 +39,6 @@ class PowerOfTwoRound(torch.autograd.Function):
     def backward(ctx, grad_output):
         # Straight-through estimator: pass gradients unchanged
         return grad_output
-
-
-class FixedPointRound(torch.autograd.Function):
-    """Fixed-point approximation: multiply by 2^n, round, divide by 2^n in forward."""
-    
-    @staticmethod
-    def forward(ctx, x: Tensor, n_bits: int) -> Tensor:
-        # Approximate scale as: round(scale * 2^n) / 2^n
-        # This allows hardware implementation as: (input * M) >> n
-        # where M = round(scale * 2^n) is a fixed integer
-        multiplier = 2.0 ** n_bits
-        # Clamp to prevent zero after rounding (which would cause division by zero)
-        rounded = torch.round(x * multiplier)
-        # Ensure at least 1 after rounding (prevents zero scales)
-        rounded = torch.clamp(rounded, min=1.0)
-        return rounded / multiplier
-    
-    @staticmethod
-    def backward(ctx, grad_output):
-        # Straight-through estimator: pass gradients unchanged
-        return grad_output, None
-
 
 class LsqQuantizer(BaseQuantizer):
     """
@@ -316,13 +293,6 @@ class LsqQuantizer(BaseQuantizer):
                     elif x.ndim == 2:  # Linear: [B, features]
                         in_scale = in_scale.view(1, -1)
                 x = x * in_scale
-        
-        # Apply scale approximation if enabled (only after scale initialization)
-        if self._scale_initialized and self.scale_approximation != ScaleApproximation.NONE:
-            if self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
-                effective_scale = PowerOfTwoRound.apply(effective_scale)
-            elif self.scale_approximation == ScaleApproximation.FIXED_POINT:
-                effective_scale = FixedPointRound.apply(effective_scale, self.fixed_point_bits)
 
         # Auto-compute g on first forward pass if needed
         if not self._g_computed and self.auto_compute_g:
