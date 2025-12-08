@@ -35,10 +35,10 @@ class LsqUniformQuantizer(torch.autograd.Function):
                 scaled = (x / scale) - zp
             else:
                 int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
-                prod = (int_scale * x - zp).to(torch.int64)  # convert to int64 for fixed-point arithmetic
+                prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
                 round_to_nearest = 1 << (approx_bits - 1)
                 prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
-                scaled = (prod_rounded >> approx_bits).float()  # shift as integer, then convert back to float
+                scaled = ((prod_rounded >> approx_bits) - zp).float()  # shift as integer, then convert back to float
         else:
             scaled = (x - zp) / scale
         rounded = scaled.clamp(qn, qp).round()  # clamp
