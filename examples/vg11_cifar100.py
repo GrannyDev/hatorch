@@ -14,27 +14,26 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
-from models import ResNet20
+from models import ResNet20, ResNet50, ResNet56
 
 EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 8
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 # First and last layer configuration
-FIRST_LAYER_WEIGHT_BITS = 4  # Higher precision for first layer weights
-FIRST_LAYER_ACTIVATION_BITS = 4  # Higher precision for first layer activations
-LAST_LAYER_WEIGHT_BITS = 4  # Higher precision for last layer weights
-LAST_LAYER_ACTIVATION_BITS = 4  # Higher precision for last layer activations
+FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
+FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
+LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
+LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 def main():
     # Set seed BEFORE any model operations
     enable_full_determinism(42)
 
     model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
-    print(model.model)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # qat config - Option 1: Using the convenience function
@@ -58,6 +57,7 @@ def main():
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
+    print(model.model)
 
     # Move model to device before calibration
     model.to_device(DEVICE)
@@ -90,8 +90,8 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    #optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
+    #trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()

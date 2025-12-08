@@ -22,12 +22,37 @@ class Dequantize(Module):
         Returns:
             Regular PyTorch tensor (the dequantized value)
         """
-        # Reshape scale for proper broadcasting
-        # For [batch, features] output, scale should be [1, features]
-        if x.value.numel() > 1:
-            if x.scale.numel() == x.value.shape[-1]:
-                new_shape = [1] * (x.value.ndim - 1) + [x.scale.numel()]
-            else:
-                new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
-            x.scale = x.scale.view(new_shape)
-        return x.value * x.scale
+        # Get the scale and value
+        scale = x.scale
+        value = x.value
+        
+        # Handle scale broadcasting for different tensor shapes
+        if isinstance(scale, Tensor) and scale.numel() > 1:
+            # Per-channel quantization - scale needs proper shape for broadcasting
+            if value.dim() == 4:
+                # Conv output: [B, C, H, W], scale should be [1, C, 1, 1]
+                if scale.numel() == value.shape[1]:  # C channels
+                    scale = scale.view(1, -1, 1, 1)
+                else:
+                    # Fallback: try to match first dimension
+                    scale = scale.view(-1, 1, 1, 1)
+            elif value.dim() == 2:
+                # Linear output: [B, Features], scale should be [1, Features]
+                if scale.numel() == value.shape[1]:  # Features dimension
+                    scale = scale.view(1, -1)
+                elif scale.numel() == value.shape[0]:  # Batch dimension (shouldn't happen but handle it)
+                    scale = scale.view(-1, 1)
+                else:
+                    # Try to broadcast - reshape to match the larger dimension
+                    if scale.numel() < value.shape[0]:
+                        scale = scale.view(1, -1)
+                    else:
+                        scale = scale.view(-1, 1)
+            elif value.dim() == 1:
+                # 1D tensor: [Features], scale should be [Features]
+                # Already correct shape, but ensure it matches
+                if scale.numel() != value.numel():
+                    # Try to make it work - unsqueeze if needed
+                    scale = scale.view(-1)
+        
+        return value * scale

@@ -14,7 +14,9 @@ from hatorch.layers.quantized_conv2d_bn_relu import QuantConvBn2d, QuantConvBnRe
 from hatorch.layers.quantized_linear import QuantLinear
 from hatorch.layers.quantized_relu import QuantReLU
 from hatorch.layers.quantized_maxpool2d import QuantMaxPool2d
+from hatorch.layers.quantized_averagepool2d import QuantAveragePool2d
 from hatorch.layers.quantized_dropout import QuantDropout
+from hatorch.layers.quantized_resunit import QuantResUnit
 from hatorch.layers.quantize import Quantize
 from hatorch.layers.dequantize import Dequantize
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
@@ -94,69 +96,66 @@ def _inject_quantize_dequantize_layers(
     """
     Inject Quantize and Dequantize layers into the model structure.
     
-    This function finds the first Sequential container for Quantize (beginning)
-    and the last Sequential container for Dequantize (end) to ensure proper placement.
+    Quantize goes at the start of the first Sequential.
+    For models with intermediate operations (like view/flatten), we need:
+    - Dequantize at the END of the first Sequential (so view() works)
+    - Quantize at the start of subsequent layers if needed
+    - Final Dequantize after the last layer
     
     Args:
         module: Module to modify
         add_quantize: Whether to add Quantize layer at the beginning
         add_dequantize: Whether to add Dequantize layer at the end
     """
-    # Find the first Sequential or similar container to inject layers
     children = list(module.named_children())
     
     if not children:
         return
     
-    # Find first and last Sequential containers
-    first_sequential_name = None
-    first_sequential = None
-    last_sequential_name = None
-    last_sequential = None
-    
+    # Find all Sequential containers
+    sequential_containers = []
     for name, child in children:
         if isinstance(child, nn.Sequential):
-            if first_sequential is None:
-                first_sequential_name = name
-                first_sequential = child
-            last_sequential_name = name
-            last_sequential = child
+            sequential_containers.append((name, child))
     
-    # Add Quantize to the first Sequential
-    if add_quantize and first_sequential is not None:
-        layers = [Quantize()]
-        for name, layer in first_sequential.named_children():
-            layers.append(layer)
-        setattr(module, first_sequential_name, nn.Sequential(*layers))
-    
-    # Add Dequantize to the last Sequential
-    if add_dequantize and last_sequential is not None:
-        layers = []
-        for name, layer in last_sequential.named_children():
-            layers.append(layer)
-        layers.append(Dequantize())
-        setattr(module, last_sequential_name, nn.Sequential(*layers))
-    
-    # If no Sequential found, wrap all children
-    if first_sequential is None:
-        layers = []
+    if sequential_containers:
+        # Add Quantize to the beginning of the FIRST Sequential
         if add_quantize:
-            layers.append(Quantize())
-        
-        children_to_wrap = []
-        for name, child in children:
-            children_to_wrap.append((name, child))
-        
-        for name, child in children_to_wrap:
-            layers.append(child)
-        
-        if add_dequantize:
+            first_name, first_seq = sequential_containers[0]
+            layers = [Quantize()]
+            for layer in first_seq.children():
+                layers.append(layer)
+            # Add Dequantize at the end of first Sequential to handle intermediate operations
             layers.append(Dequantize())
+            setattr(module, first_name, nn.Sequential(*layers))
         
-        for name, _ in children_to_wrap:
-            delattr(module, name)
-        
-        module.add_module('_quantized_sequential', nn.Sequential(*layers))
+        # Wrap the LAST child (output layer) with Quantize and Dequantize
+        if add_dequantize:
+            last_name, last_child = children[-1]
+            # If last child is not a Sequential, wrap it
+            if not isinstance(last_child, nn.Sequential):
+                setattr(module, last_name, nn.Sequential(Quantize(), last_child, Dequantize()))
+    else:
+        # No Sequential found - wrap all children
+        if add_quantize or add_dequantize:
+            layers = []
+            if add_quantize:
+                layers.append(Quantize())
+            
+            children_to_wrap = []
+            for name, child in children:
+                children_to_wrap.append((name, child))
+            
+            for name, child in children_to_wrap:
+                layers.append(child)
+            
+            if add_dequantize:
+                layers.append(Dequantize())
+            
+            for name, _ in children_to_wrap:
+                delattr(module, name)
+            
+            module.add_module('_quantized_sequential', nn.Sequential(*layers))
 
 
 def _replace_layers_recursive(
@@ -203,6 +202,43 @@ def _replace_layers_recursive(
         
         # Get configuration for this layer
         layer_config = config.get_config_for_layer(full_name, is_first_layer=is_first_layer, is_last_layer=is_last_layer)
+        
+        # Try to detect ConvBlock pattern (from pytorchcv models)
+        # ConvBlock structure: conv (Conv2d) + bn (BatchNorm2d) + [optional] activ (ReLU)
+        if _is_convblock(child):
+            # Replace ConvBlock with fused quantized layer
+            quant_layer = _create_quant_from_convblock(child, layer_config)
+            setattr(module, name, quant_layer)
+            layer_index[0] += 1
+            continue
+        
+        # Try to detect ResUnit pattern (from pytorchcv ResNet models)
+        # ResUnit can be BasicBlock (2 convs) or Bottleneck (3 convs)
+        if _is_resunit(child):
+            # Get configs for conv layers in the ResUnit
+            conv1_config = config.get_config_for_layer(f"{full_name}.body.conv1", 
+                                                        is_first_layer=is_first_layer, 
+                                                        is_last_layer=False)
+            conv2_config = config.get_config_for_layer(f"{full_name}.body.conv2", 
+                                                        is_first_layer=False, 
+                                                        is_last_layer=False)
+            
+            # Check if it's a bottleneck (3 convs)
+            conv3_config = None
+            num_convs = 2
+            if hasattr(child.body, 'conv3'):
+                conv3_config = config.get_config_for_layer(f"{full_name}.body.conv3", 
+                                                            is_first_layer=False, 
+                                                            is_last_layer=is_last_layer)
+                num_convs = 3
+            
+            # Create quantized ResUnit (or return unchanged if bottleneck)
+            quant_resunit = _create_quant_resunit(child, conv1_config, conv2_config, conv3_config)
+            setattr(module, name, quant_resunit)
+            # Count the number of conv layers
+            layer_index[0] += num_convs
+            # Don't recurse into the ResUnit - it's already been handled
+            continue
         
         # Try to detect Conv2d fusion patterns
         if isinstance(child, nn.Conv2d):
@@ -285,7 +321,18 @@ def _replace_layers_recursive(
                 ceil_mode=child.ceil_mode
             )
             setattr(module, name, quant_layer)
-        
+
+        elif isinstance(child, nn.AvgPool2d):
+            quant_layer = QuantAveragePool2d(
+                kernel_size= child.kernel_size,
+                stride= child.stride,
+                padding= child.padding,
+                ceil_mode= child.ceil_mode,
+                count_include_pad= child.count_include_pad,
+                divisor_override= child.divisor_override,
+            )
+            setattr(module, name, quant_layer)
+
         # Replace Dropout layers
         elif isinstance(child, nn.Dropout):
             quant_layer = QuantDropout(p=child.p, inplace=child.inplace)
@@ -448,6 +495,226 @@ def _create_quant_conv_relu(
     )
 
 
+def _is_convblock(module: nn.Module) -> bool:
+    """
+    Check if a module is a ConvBlock from pytorchcv.
+    
+    ConvBlock structure:
+        - conv: Conv2d
+        - bn: BatchNorm2d
+        - [optional] activ: ReLU
+    
+    Args:
+        module: Module to check
+        
+    Returns:
+        True if module is a ConvBlock
+    """
+    # Check for the characteristic structure
+    if not (hasattr(module, 'conv') and hasattr(module, 'bn')):
+        return False
+    
+    # Check types
+    if not isinstance(module.conv, nn.Conv2d) or not isinstance(module.bn, nn.BatchNorm2d):
+        return False
+    
+    return True
+
+
+def _create_quant_from_convblock(
+    convblock: nn.Module,
+    config: LayerQuantConfig,
+) -> nn.Module:
+    """
+    Create a quantized layer from a ConvBlock module.
+    
+    Args:
+        convblock: Original ConvBlock module
+        config: Layer quantization configuration
+        
+    Returns:
+        Quantized layer (QuantConvBnReLU2d or QuantConvBn2d)
+    """
+    conv = convblock.conv
+    bn = convblock.bn
+    has_activ = hasattr(convblock, 'activ') and isinstance(convblock.activ, nn.ReLU)
+    
+    # Create quantizers from config
+    weight_quantizer = None
+    if config.weight_quantizer is not None:
+        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    
+    activation_quantizer = None
+    if config.activation_quantizer is not None:
+        activation_quantizer = config.activation_quantizer.create_quantizer()
+    
+    bias_quantizer = None
+    if config.bias_quantizer is not None:
+        bias_quantizer = config.bias_quantizer
+    
+    # Create appropriate fused quantized layer
+    if has_activ:
+        return QuantConvBnReLU2d.from_conv_bn(
+            conv,
+            bn,
+            weight_quantizer=weight_quantizer,
+            activation_quantizer=activation_quantizer,
+            bias_quantizer=bias_quantizer,
+            freeze_bn=False,
+        )
+    else:
+        return QuantConvBn2d.from_conv_bn(
+            conv,
+            bn,
+            weight_quantizer=weight_quantizer,
+            activation_quantizer=activation_quantizer,
+            bias_quantizer=bias_quantizer,
+            freeze_bn=False,
+        )
+
+
+def _is_resunit(module: nn.Module) -> bool:
+    """
+    Check if a module is a ResUnit from pytorchcv.
+    
+    ResUnit can have two structures:
+    1. BasicBlock (2 convs):
+        - body: ResBlock
+            - conv1: ConvBlock (Conv2d + BatchNorm2d + ReLU)
+            - conv2: ConvBlock (Conv2d + BatchNorm2d)
+        - activ: ReLU
+        
+    2. Bottleneck (3 convs):
+        - body: ResBottleneck
+            - conv1: ConvBlock (1x1 Conv2d + BatchNorm2d + ReLU)
+            - conv2: ConvBlock (3x3 Conv2d + BatchNorm2d + ReLU)
+            - conv3: ConvBlock (1x1 Conv2d + BatchNorm2d)
+        - activ: ReLU
+        - [often has] identity_conv: for dimension matching
+    
+    Args:
+        module: Module to check
+        
+    Returns:
+        True if module is a ResUnit (either BasicBlock or Bottleneck)
+    """
+    # Check for the characteristic structure
+    if not hasattr(module, 'body') or not hasattr(module, 'activ'):
+        return False
+    
+    body = module.body
+    # Must have at least conv1 and conv2
+    if not hasattr(body, 'conv1') or not hasattr(body, 'conv2'):
+        return False
+    
+    # Check conv1 has conv, bn, activ
+    conv1 = body.conv1
+    if not (hasattr(conv1, 'conv') and hasattr(conv1, 'bn') and hasattr(conv1, 'activ')):
+        return False
+    
+    # Check conv2 - it should have conv, bn, and may or may not have activ
+    conv2 = body.conv2
+    if not (hasattr(conv2, 'conv') and hasattr(conv2, 'bn')):
+        return False
+    
+    # Check types for conv1 and conv2
+    if not isinstance(conv1.conv, nn.Conv2d) or not isinstance(conv1.bn, nn.BatchNorm2d):
+        return False
+    if not isinstance(conv2.conv, nn.Conv2d) or not isinstance(conv2.bn, nn.BatchNorm2d):
+        return False
+    
+    # If conv3 exists (bottleneck), validate it too
+    if hasattr(body, 'conv3'):
+        conv3 = body.conv3
+        if not (hasattr(conv3, 'conv') and hasattr(conv3, 'bn')):
+            return False
+        if not isinstance(conv3.conv, nn.Conv2d) or not isinstance(conv3.bn, nn.BatchNorm2d):
+            return False
+    
+    if not isinstance(module.activ, nn.ReLU):
+        return False
+    
+    return True
+
+
+def _create_quant_resunit(
+    resunit: nn.Module,
+    conv1_config: LayerQuantConfig,
+    conv2_config: LayerQuantConfig,
+    conv3_config: Optional[LayerQuantConfig] = None,
+) -> QuantResUnit:
+    """
+    Create a QuantResUnit from a ResUnit module.
+    
+    Handles both BasicBlock (2 convs) and Bottleneck (3 convs) structures.
+    
+    Args:
+        resunit: Original ResUnit module
+        conv1_config: Configuration for first conv layer
+        conv2_config: Configuration for second conv layer
+        conv3_config: Configuration for third conv layer (bottleneck only)
+        
+    Returns:
+        QuantResUnit with quantized convolutions
+    """
+    # Note: Current QuantResUnit only supports 2-conv BasicBlock structure
+    # For bottleneck (3 convs), we fall back to leaving it unquantized for now
+    # TODO: Implement QuantResUnitBottleneck for 3-conv case
+    
+    body = resunit.body
+    has_conv3 = hasattr(body, 'conv3')
+    
+    if has_conv3:
+        # Bottleneck structure (3 convs) - not yet supported
+        # Return the original resunit unchanged
+        # User can implement QuantResUnitBottleneck separately
+        return resunit
+    
+    # BasicBlock structure (2 convs) - proceed with quantization
+    # Create quantizers for conv1
+    conv1_weight_quantizer = None
+    if conv1_config.weight_quantizer is not None:
+        # Get out_channels from conv1
+        out_channels = resunit.body.conv1.conv.out_channels
+        conv1_weight_quantizer = conv1_config.weight_quantizer.create_quantizer(out_channels)
+    
+    conv1_activation_quantizer = None
+    if conv1_config.activation_quantizer is not None:
+        conv1_activation_quantizer = conv1_config.activation_quantizer.create_quantizer()
+    
+    conv1_bias_quantizer = None
+    if conv1_config.bias_quantizer is not None:
+        conv1_bias_quantizer = conv1_config.bias_quantizer
+    
+    # Create quantizers for conv2
+    conv2_weight_quantizer = None
+    if conv2_config.weight_quantizer is not None:
+        # Get out_channels from conv2
+        out_channels = resunit.body.conv2.conv.out_channels
+        conv2_weight_quantizer = conv2_config.weight_quantizer.create_quantizer(out_channels)
+    
+    conv2_activation_quantizer = None
+    if conv2_config.activation_quantizer is not None:
+        conv2_activation_quantizer = conv2_config.activation_quantizer.create_quantizer()
+    
+    conv2_bias_quantizer = None
+    if conv2_config.bias_quantizer is not None:
+        conv2_bias_quantizer = conv2_config.bias_quantizer
+    
+    # Create QuantResUnit using factory method, pass conv2_config for identity
+    return QuantResUnit.from_resunit(
+        resunit,
+        conv1_weight_quantizer=conv1_weight_quantizer,
+        conv1_activation_quantizer=conv1_activation_quantizer,
+        conv1_bias_quantizer=conv1_bias_quantizer,
+        conv2_weight_quantizer=conv2_weight_quantizer,
+        conv2_activation_quantizer=conv2_activation_quantizer,
+        conv2_bias_quantizer=conv2_bias_quantizer,
+        freeze_bn=False,
+        identity_config=conv2_config,  # Use conv2_config for identity path
+    )
+
+
 def _create_quant_linear(
     linear: nn.Linear,
     config: LayerQuantConfig,
@@ -577,6 +844,7 @@ def count_quantized_layers(model: nn.Module) -> Dict[str, int]:
         'QuantLinear': 0,
         'QuantReLU': 0,
         'QuantMaxPool2d': 0,
+        'QuantAveragePool2d': 0,
         'QuantDropout': 0,
         'Quantize': 0,
         'Dequantize': 0,
@@ -598,6 +866,8 @@ def count_quantized_layers(model: nn.Module) -> Dict[str, int]:
             counts['QuantReLU'] += 1
         elif isinstance(module, QuantMaxPool2d):
             counts['QuantMaxPool2d'] += 1
+        elif isinstance(module, QuantAveragePool2d):
+            counts['QuantAveragePool2d'] += 1
         elif isinstance(module, QuantDropout):
             counts['QuantDropout'] += 1
         elif isinstance(module, Quantize):
