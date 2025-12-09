@@ -5,8 +5,7 @@ This module provides a clean nn.Module wrapper around the LsqUniformQuantizer
 autograd function with proper parameter management and observer-based initialization.
 """
 import math
-from bdb import effective
-from typing import Optional, Dict, Any, Union
+from typing import Optional, Dict, Any
 from enum import Enum
 import torch
 import torch.nn as nn
@@ -14,7 +13,7 @@ from torch import Tensor
 from typing_extensions import override
 
 from hatorch.quantizers.base import BaseQuantizer
-from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer as LsqUniformQuantizerFunction
+from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQuantizer
 
@@ -23,22 +22,6 @@ class ScaleApproximation(Enum):
     """Scale approximation methods for hardware-efficient quantization."""
     NONE = "none"  # No approximation, use exact floating-point scale
     FIXED_POINT = "fixed_point"  # Fixed-point approximation (multiply + shift)
-
-
-class PowerOfTwoRound(torch.autograd.Function):
-    """Round to nearest power of 2 in forward, pass through gradients in backward."""
-    
-    @staticmethod
-    def forward(ctx, x: Tensor) -> Tensor:
-        # Round to nearest power of 2: 2^round(log2(|x|))
-        # Clamp to avoid log2(0) or negative values
-        x_safe = torch.clamp(torch.abs(x), min=1e-8)
-        return torch.pow(2.0, torch.round(torch.log2(x_safe)))
-    
-    @staticmethod
-    def backward(ctx, grad_output):
-        # Straight-through estimator: pass gradients unchanged
-        return grad_output
 
 class LsqQuantizer(BaseQuantizer):
     """
@@ -322,7 +305,7 @@ class LsqQuantizer(BaseQuantizer):
         if self.is_non_uniform_bitwidth:
             quant_value = LsqStepDrivenQuantizer.apply(x, effective_scale, effective_zero_point, self.bit_width, self.qn, self.qp)
         else:
-            quant_value = LsqUniformQuantizerFunction.apply(
+            quant_value = LsqUniformQuantizer.apply(
                 x,
                 effective_scale,
                 effective_zero_point,

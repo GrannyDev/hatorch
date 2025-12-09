@@ -14,7 +14,6 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
-from models import ResNet20
 
 EPOCHS = 1
 DEVICE = "cuda"
@@ -33,7 +32,7 @@ def main():
     # Set seed BEFORE any model operations
     enable_full_determinism(42)
 
-    model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+    model = VGG(True, 11, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     print(model.model)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
@@ -52,8 +51,8 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.NONE,
-        fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
+        scale_approximation=ScaleApproximation.FIXED_POINT,
+        fixed_point_bits=6,  # Only used if scale_approximation=FIXED_POINT
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
@@ -90,7 +89,7 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
     trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training

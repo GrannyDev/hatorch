@@ -33,18 +33,21 @@ class LsqUniformQuantizer(torch.autograd.Function):
             zp = zp.round()
             if approx_bits is None:
                 scaled = (x / scale) - zp
+                real_scaled = scaled
             else:
                 int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
                 prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
                 round_to_nearest = 1 << (approx_bits - 1)
                 prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
                 scaled = ((prod_rounded >> approx_bits) - zp).float()  # shift as integer, then convert back to float
+                real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
         else:
             scaled = (x - zp) / scale
+            real_scaled = scaled
         rounded = scaled.clamp(qn, qp).round()  # clamp
 
         # save what backward needs
-        ctx.save_for_backward(scaled, scale)
+        ctx.save_for_backward(real_scaled, scale)
         ctx.other = (qn, qp, channel_dim)
         return rounded
 
