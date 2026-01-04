@@ -2,9 +2,12 @@
 # https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py
 
 import os
-from typing import Optional, Callable, List, Union
+import random
+from dataclasses import asdict
+from typing import Optional, Callable, List
 import shutil
 
+import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
@@ -192,12 +195,10 @@ class Trainer:
                 shutil.rmtree(args.output_dir)
                 os.makedirs(args.output_dir, exist_ok=False)
             else:
-                error_msg = (
-                    f"Output directory '{args.output_dir}' already exists and "
-                    f"`overwrite_output_dir` is False."
+                logger.info(
+                    "Keeping existing output directory '%s' (overwrite disabled).",
+                    args.output_dir,
                 )
-                logger.error(error_msg)
-                raise FileExistsError(error_msg)
         else:
             logger.info("Creating output directory '%s'.", args.output_dir)
             os.makedirs(args.output_dir, exist_ok=False)
@@ -222,7 +223,6 @@ class Trainer:
             "on_log", last_metrics=last_metrics, summary_writer=self.summary_writer
         )
 
-    # TODO: resume_from_checkpoint is not used
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -233,17 +233,32 @@ class Trainer:
         # Reset TrainerControl
         self.control.new_training()
 
-        # Reset TrainerState
-        self.state.epoch = 0
-        self.state.global_step = 0
-
-        # Reset metrics
-        epoch_metrics = {}
-
         # AMP Initialization
         if args.amp:
             logger.info("Using Automatic Mixed Precision (AMP)")
-        scaler = torch.GradScaler(device=self.device, enabled=args.amp)
+        self.scaler = torch.GradScaler(device=self.device, enabled=args.amp)
+
+        # Reset TrainerState unless resuming
+        if resume_from_checkpoint:
+            checkpoint_path = self._resolve_checkpoint_path(resume_from_checkpoint)
+            self._load_checkpoint(checkpoint_path)
+            start_epoch = self.state.epoch + 1
+            logger.info(
+                "Resuming training from '%s' (epoch %d, global_step %d).",
+                checkpoint_path,
+                self.state.epoch,
+                self.state.global_step,
+            )
+        else:
+            self.state.epoch = 0
+            self.state.global_step = 0
+            self.state.best_metric = None
+            self.state.best_global_step = None
+            self.state.log_history = []
+            start_epoch = 1
+
+        # Reset metrics
+        epoch_metrics = {}
 
         self._call_callbacks("on_train_begin")
 
@@ -254,7 +269,14 @@ class Trainer:
             self._update_best_metric(avg_vloss)
 
         # TODO: no early-stopping mechanism
-        for epoch in range(1, args.num_epochs + 1):
+        if start_epoch > args.num_epochs:
+            logger.info(
+                "Checkpoint already reached target num_epochs=%d. Nothing to train.",
+                args.num_epochs,
+            )
+            return
+
+        for epoch in range(start_epoch, args.num_epochs + 1):
             # Reset metrics
             epoch_metrics = {}
 
@@ -263,7 +285,7 @@ class Trainer:
 
             self.state.epoch = epoch
 
-            avg_epoch_loss = self._train_one_epoch(scaler)
+            avg_epoch_loss = self._train_one_epoch(self.scaler)
 
             # TrainerControl flags : Epoch logic
             ## evaluation
@@ -438,7 +460,23 @@ class Trainer:
         ckpt_name = f"checkpoint-{step}.pt"
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
         logger.info("Saving checkpoint to '%s'.", ckpt_path)
-        torch.save(self.model.model.state_dict(), ckpt_path)
+        checkpoint = {
+            "model_state_dict": self.model.model.state_dict(),
+            "optimizer_state_dict": self.optimizer.state_dict(),
+            "trainer_state": asdict(self.state),
+            "random_state": random.getstate(),
+            "numpy_random_state": np.random.get_state(),
+            "torch_random_state": torch.get_rng_state(),
+            "training_args": self.args.to_dict(),
+        }
+        if torch.cuda.is_available():
+            checkpoint["torch_cuda_random_state_all"] = torch.cuda.get_rng_state_all()
+        if self.lr_scheduler is not None:
+            checkpoint["lr_scheduler_state_dict"] = self.lr_scheduler.state_dict()
+        scaler = getattr(self, "scaler", None)
+        if scaler is not None:
+            checkpoint["scaler_state_dict"] = scaler.state_dict()
+        torch.save(checkpoint, ckpt_path)
 
     def _update_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
         # Save evaluation metrics for current step
@@ -461,3 +499,91 @@ class Trainer:
     def _log_training_metrics(self, step, metrics):
         key = "Training/Loss"
         self.summary_writer.add_scalar(key, metrics[key], step)
+
+    def get_last_checkpoint(self, directory: Optional[str] = None) -> Optional[str]:
+        """Return the latest checkpoint path in `directory` (or output_dir if None)."""
+        ckpt_dir = directory or self.args.output_dir
+        if not os.path.isdir(ckpt_dir):
+            return None
+
+        checkpoints = [
+            os.path.join(ckpt_dir, name)
+            for name in os.listdir(ckpt_dir)
+            if name.startswith("checkpoint-") and name.endswith(".pt")
+        ]
+        if not checkpoints:
+            return None
+
+        checkpoints.sort(key=self._checkpoint_sort_key)
+        return checkpoints[-1]
+
+    def _checkpoint_sort_key(self, path: str):
+        filename = os.path.basename(path)
+        step_str = filename.replace("checkpoint-", "").replace(".pt", "")
+        try:
+            return int(step_str)
+        except ValueError:
+            return filename
+
+    def _resolve_checkpoint_path(self, resume_from_checkpoint: str) -> str:
+        if os.path.isdir(resume_from_checkpoint):
+            last_checkpoint = self.get_last_checkpoint(resume_from_checkpoint)
+            if last_checkpoint is None:
+                raise FileNotFoundError(
+                    f"No checkpoint found in directory '{resume_from_checkpoint}'."
+                )
+            return last_checkpoint
+
+        if not os.path.isfile(resume_from_checkpoint):
+            raise FileNotFoundError(
+                f"Checkpoint file '{resume_from_checkpoint}' does not exist."
+            )
+        return resume_from_checkpoint
+
+    def _load_checkpoint(self, checkpoint_path: str):
+        logger.info("Loading checkpoint from '%s'.", checkpoint_path)
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+
+        self.model.model.load_state_dict(checkpoint["model_state_dict"])
+        self.model.model.to(self.device)
+
+        optimizer_state = checkpoint.get("optimizer_state_dict")
+        if optimizer_state is not None:
+            self.optimizer.load_state_dict(optimizer_state)
+            for state in self.optimizer.state.values():
+                for key, value in state.items():
+                    if isinstance(value, torch.Tensor):
+                        state[key] = value.to(self.device)
+
+        lr_scheduler_state = checkpoint.get("lr_scheduler_state_dict")
+        if self.lr_scheduler is not None and lr_scheduler_state is not None:
+            self.lr_scheduler.load_state_dict(lr_scheduler_state)
+
+        scaler_state = checkpoint.get("scaler_state_dict")
+        if getattr(self, "scaler", None) is not None and scaler_state is not None:
+            self.scaler.load_state_dict(scaler_state)
+
+        trainer_state = checkpoint.get("trainer_state")
+        if trainer_state is not None:
+            self.state = TrainerState(**trainer_state)
+        else:
+            # Backward compatibility: minimum state information
+            self.state.epoch = checkpoint.get("epoch", 0)
+            self.state.global_step = checkpoint.get("global_step", 0)
+
+        random_state = checkpoint.get("random_state")
+        if random_state is not None:
+            random.setstate(random_state)
+
+        numpy_state = checkpoint.get("numpy_random_state")
+        if numpy_state is not None:
+            np.random.set_state(numpy_state)
+
+        torch_state = checkpoint.get("torch_random_state")
+        if torch_state is not None:
+            torch.set_rng_state(torch_state.cpu())
+
+        torch_cuda_state = checkpoint.get("torch_cuda_random_state_all")
+        if torch_cuda_state is not None and torch.cuda.is_available():
+            torch_cuda_state = [state.cpu() for state in torch_cuda_state]
+            torch.cuda.set_rng_state_all(torch_cuda_state)

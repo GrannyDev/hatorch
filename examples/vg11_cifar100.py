@@ -15,7 +15,7 @@ from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 
-EPOCHS = 1
+EPOCHS = 5
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
@@ -27,6 +27,9 @@ FIRST_LAYER_WEIGHT_BITS = 4  # Higher precision for first layer weights
 FIRST_LAYER_ACTIVATION_BITS = 4  # Higher precision for first layer activations
 LAST_LAYER_WEIGHT_BITS = 4  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 4  # Higher precision for last layer activations
+OUTPUT_DIR = "examples_log/VGG/11BNQATTEST"
+# Set to a checkpoint path or directory to resume training; keep as None to start fresh.
+RESUME_FROM = "/home/smith/PycharmProjects/hatorch/examples_log/VGG/11BNQAT/checkpoint-2.pt"
 
 def main():
     # Set seed BEFORE any model operations
@@ -51,8 +54,8 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.FIXED_POINT,
-        fixed_point_bits=6,  # Only used if scale_approximation=FIXED_POINT
+        scale_approximation=ScaleApproximation.NONE,
+        fixed_point_bits=42,  # Only used if scale_approximation=FIXED_POINT
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
@@ -67,10 +70,10 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/11BNQAT",
+        output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.NO,
-        overwrite_output_dir=True,
+        save_strategy=SaveStrategy.EPOCH,
+        overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
     )
@@ -86,29 +89,18 @@ def main():
         args=args,
     )
 
-    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-    # The calibration is ultra sensitive to learning rate at very low bit-widths
-    # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    resume_from_checkpoint = RESUME_FROM
+    if resume_from_checkpoint:
+        print(f"Resuming training from {resume_from_checkpoint}")
+    else:
+        # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
+        # The calibration is ultra sensitive to learning rate at very low bit-widths
+        # Prefer a very low LR for very low bit-width calibration if training diverges
+        optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
+        trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
-    # Execute training
-    trainer.train()
-
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=32)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=16)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=7)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=6)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=5)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=4)
-    trainer.evaluate()
+    # Execute training (creates epoch checkpoints in OUTPUT_DIR)
+    trainer.train(resume_from_checkpoint=resume_from_checkpoint)
 
 
 if __name__ == "__main__":

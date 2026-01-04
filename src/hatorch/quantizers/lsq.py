@@ -84,14 +84,16 @@ class LsqQuantizer(BaseQuantizer):
 
         # g will be computed automatically if auto_compute_g=True and g=None
         if g is not None:
-            self.g = g
-            self._g_computed = True
+            g_value = float(g)
+            g_computed = True
         elif not auto_compute_g:
-            self.g = 1.0
-            self._g_computed = True
+            g_value = 1.0
+            g_computed = True
         else:
-            self.g = 1.0  # Temporary, will be computed on first forward
-            self._g_computed = False
+            g_value = 1.0  # Temporary, will be computed on first forward
+            g_computed = False
+        self.register_buffer("g", torch.tensor(g_value, dtype=torch.float32))
+        self.register_buffer("_g_computed", torch.tensor(g_computed, dtype=torch.bool))
         
         # Validate per-channel configuration
         if per_channel and num_channels is None:
@@ -224,17 +226,7 @@ class LsqQuantizer(BaseQuantizer):
             self._scale_initialized.fill_(True)
 
             # add back hooks for gradients normalization
-            # only useful is the dequantization is not done in the quantizer
-            # a bit hacky but works
-            did_scale_required_grad = self.scale.requires_grad
-            self.scale.requires_grad_(True)
-            self.scale.register_hook(lambda grad: grad * self.g)
-            self.scale.requires_grad_(did_scale_required_grad)
-            if not self.symmetric and self.is_activation:
-                did_zero_point_required_grad = self.zero_point.requires_grad
-                self.zero_point.requires_grad_(True)
-                self.zero_point.register_hook(lambda grad: grad * self.g)
-                self.zero_point.requires_grad_(did_zero_point_required_grad)
+            self._ensure_gradient_hooks()
 
     def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
@@ -278,9 +270,14 @@ class LsqQuantizer(BaseQuantizer):
                 x = x * in_scale
 
         # Auto-compute g on first forward pass if needed
-        if not self._g_computed and self.auto_compute_g:
-            self.g = self._compute_g_from_tensor(x)
-            self._g_computed = True
+        if not bool(self._g_computed) and self.auto_compute_g:
+            g_value = torch.tensor(
+                self._compute_g_from_tensor(x),
+                device=self.scale.device,
+                dtype=torch.float32,
+            )
+            self.g.copy_(g_value)
+            self._g_computed.fill_(True)
             # Log the computed g value
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
         
@@ -337,6 +334,57 @@ class LsqQuantizer(BaseQuantizer):
         """
         return NotImplementedError("LSQ+ doesn't use observer-based initialization.")
 
+    def _register_grad_hook(self, param: nn.Parameter):
+        if param is None:
+            return
+        existing_hooks = getattr(param, "_backward_hooks", None)
+        if existing_hooks:
+            return
+        requires_grad = param.requires_grad
+        param.requires_grad_(True)
+        param.register_hook(lambda grad: grad * self.g)
+        param.requires_grad_(requires_grad)
+
+    def _ensure_gradient_hooks(self):
+        self._register_grad_hook(self.scale)
+        if not self.symmetric and self.is_activation and isinstance(self.zero_point, nn.Parameter):
+            self._register_grad_hook(self.zero_point)
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ):
+        g_key = prefix + "g"
+        g_computed_key = prefix + "_g_computed"
+        g_missing = g_key not in state_dict
+        g_computed_missing = g_computed_key not in state_dict
+
+        if g_missing:
+            # Old checkpoints: recompute g on next forward
+            state_dict[g_key] = torch.tensor(1.0, dtype=torch.float32)
+        if g_computed_missing:
+            state_dict[g_computed_key] = torch.tensor(not self.auto_compute_g, dtype=torch.bool)
+
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
+
+        if g_missing and self.auto_compute_g:
+            self._g_computed.fill_(False)
+        self._ensure_gradient_hooks()
+
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""
         s = (f"bit_width={self.bit_width}, signed={self.signed}, "
@@ -368,4 +416,3 @@ class LsqQuantizer(BaseQuantizer):
         s += f", g={self.g}, learnable_zp={not self.symmetric}, enabled={self.enabled}"
         
         return s
-
