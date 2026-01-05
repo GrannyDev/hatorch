@@ -129,12 +129,19 @@ def _inject_quantize_dequantize_layers(
             layers.append(Dequantize())
             setattr(module, first_name, nn.Sequential(*layers))
         
-        # Wrap the LAST child (output layer) with Quantize and Dequantize
+        # Ensure final output is dequantized
         if add_dequantize:
-            last_name, last_child = children[-1]
-            # If last child is not a Sequential, wrap it
-            if not isinstance(last_child, nn.Sequential):
-                setattr(module, last_name, nn.Sequential(Quantize(), last_child, Dequantize()))
+            # Refresh last child in case we modified earlier children
+            last_name, _ = children[-1]
+            last_child_current = getattr(module, last_name)
+            if isinstance(last_child_current, nn.Sequential):
+                last_layers = list(last_child_current.children())
+                if not last_layers or not isinstance(last_layers[-1], Dequantize):
+                    last_layers.append(Dequantize())
+                    setattr(module, last_name, nn.Sequential(*last_layers))
+            else:
+                # Last child is not Sequential: wrap it
+                setattr(module, last_name, nn.Sequential(Quantize(), last_child_current, Dequantize()))
     else:
         # No Sequential found - wrap all children
         if add_quantize or add_dequantize:
@@ -215,13 +222,22 @@ def _replace_layers_recursive(
         # Try to detect ResUnit pattern (from pytorchcv ResNet models)
         # ResUnit can be BasicBlock (2 convs) or Bottleneck (3 convs)
         if _is_resunit(child):
+            total_layers = len(quantizable_layers) if quantizable_layers is not None else 0
+            current_idx = layer_index[0]
+            # Detect identity conv presence to keep layer indexing aligned
+            has_identity_conv = hasattr(child, "identity_conv") and hasattr(child.identity_conv, "conv")
+
             # Get configs for conv layers in the ResUnit
-            conv1_config = config.get_config_for_layer(f"{full_name}.body.conv1", 
-                                                        is_first_layer=is_first_layer, 
-                                                        is_last_layer=False)
-            conv2_config = config.get_config_for_layer(f"{full_name}.body.conv2", 
-                                                        is_first_layer=False, 
-                                                        is_last_layer=False)
+            conv1_config = config.get_config_for_layer(
+                f"{full_name}.body.conv1",
+                is_first_layer=is_first_layer,
+                is_last_layer=(current_idx == total_layers - 1),
+            )
+            conv2_config = config.get_config_for_layer(
+                f"{full_name}.body.conv2",
+                is_first_layer=False,
+                is_last_layer=(current_idx + 1 == total_layers - 1),
+            )
             
             # Check if it's a bottleneck (3 convs)
             conv3_config = None
@@ -229,14 +245,16 @@ def _replace_layers_recursive(
             if hasattr(child.body, 'conv3'):
                 conv3_config = config.get_config_for_layer(f"{full_name}.body.conv3", 
                                                             is_first_layer=False, 
-                                                            is_last_layer=is_last_layer)
+                                                            is_last_layer=(current_idx + 2 == total_layers - 1))
                 num_convs = 3
+            # Include identity conv in index accounting
+            conv_count = num_convs + (1 if has_identity_conv else 0)
             
             # Create quantized ResUnit (or return unchanged if bottleneck)
             quant_resunit = _create_quant_resunit(child, conv1_config, conv2_config, conv3_config)
             setattr(module, name, quant_resunit)
             # Count the number of conv layers
-            layer_index[0] += num_convs
+            layer_index[0] += conv_count
             # Don't recurse into the ResUnit - it's already been handled
             continue
         
@@ -956,4 +974,3 @@ def set_scale_approximation(
             module.scale_approximation = approximation
             if fixed_point_bits is not None:
                 module.fixed_point_bits = fixed_point_bits
-

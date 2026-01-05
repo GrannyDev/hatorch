@@ -192,7 +192,7 @@ class QuantConvBn2d(nn.Module):
         
         return quant_conv_bn
 
-    def forward(self, x: QuantTensor) -> QuantTensor:
+    def forward(self, x: Union[QuantTensor, Tensor]) -> QuantTensor:
         """
         A more accurate but slow method to compute conv bn fusion, following https://arxiv.org/pdf/1806.08342.pdf
         It requires two forward passes but handles the case bn.weight == 0
@@ -285,7 +285,10 @@ class QuantConvBn2d(nn.Module):
         # end zero-point fusing into bias ------------------------
 
         # Quantize input activation and dequantize for computation
-        input_quantized = self.activation_quantizer(x.value, x.scale)
+        if isinstance(x, QuantTensor):
+            input_quantized = self.activation_quantizer(x.value, x.scale)
+        else:
+            input_quantized = self.activation_quantizer(x)
 
         if self.bn.training:
             # needed to compute batch mean/std

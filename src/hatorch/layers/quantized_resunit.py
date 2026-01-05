@@ -262,9 +262,9 @@ class QuantResUnit(nn.Module):
         
         # Rescale the skip connection to the main path before addition
         # TODO: will need a fixed point approximation here
-        
-        # Compute scale ratio
-        scale_ratio = x.scale / identity.scale
+
+        # Compute scale ratio (convert identity to main-path scale)
+        scale_ratio = identity.scale / x.scale
         
         # Reshape scale_ratio for proper broadcasting with activation tensors
         # Activations are [B, C, H, W], scales are typically [C] for per-channel or scalar
@@ -288,7 +288,6 @@ class QuantResUnit(nn.Module):
         # Rescale identity to match x's scale and add
         identity_rescaled = identity.value * scale_ratio
         result = QuantTensor(x.value + identity_rescaled, x.scale, None)
-        
         # Apply final ReLU
         return self.activ(result)
     

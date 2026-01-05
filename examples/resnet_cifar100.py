@@ -14,13 +14,13 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
-from models import ResNet20, ResNet50, ResNet56
+from models import ResNet20, ResNet56, ResNet34
 
-EPOCHS = 1
+EPOCHS = 90
 DEVICE = "cuda"
-LR = 0.005
+LR = 0.01
 BATCH_SIZE = 128
-LSQ_BITS = 8
+LSQ_BITS = 4
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 # First and last layer configuration
@@ -90,26 +90,11 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    #optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
-    #trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    # optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
+    # trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()
-
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=32)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=16)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=7)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=6)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=5)
-    trainer.evaluate()
-    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=4)
-    trainer.evaluate()
 
 
 if __name__ == "__main__":

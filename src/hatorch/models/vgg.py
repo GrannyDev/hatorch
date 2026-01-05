@@ -54,7 +54,8 @@ class _VGG(nn.Module):
 
     def forward(self, x):
         x = self.features(x)
-        x.value = x.value.view(x.value.size(0), -1) # HACK
+        # Flatten to (batch, features) before the classifier
+        x = torch.flatten(x, 1)
         x = self.classifier(x)
         return x
 
