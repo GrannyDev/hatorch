@@ -65,7 +65,7 @@ class QuantLinear(nn.Module):
             bound = 1 / math.sqrt(fan_in)
             nn.init.uniform_(self.bias, -bound, bound)
     
-    def forward(self, x: QuantTensor) -> QuantTensor:
+    def forward(self, x: Union[QuantTensor, Tensor]) -> QuantTensor:
         """
         Forward pass with quantization.
         
@@ -75,9 +75,11 @@ class QuantLinear(nn.Module):
         Returns:
             Output tensor or QuantTensor
         """
-        # Quantize input activation (quantizers now return QuantTensor)
-
-        quant_input_qt = self.activation_quantizer(x.value, x.scale)
+        # Accept plain Tensor by wrapping with identity quantization
+        if isinstance(x, QuantTensor):
+            quant_input_qt = self.activation_quantizer(x.value, x.scale)
+        else:
+            quant_input_qt = self.activation_quantizer(x)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
@@ -122,7 +124,7 @@ class QuantLinear(nn.Module):
         if quant_weight_qt.value.numel() > 1:
             # Weight: [out_channels, in_channels/groups, kH, kW]
             # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [quant_weight_qt.scale.numel()] + [1] * (x.value.ndim - 1)
+            new_shape = [quant_weight_qt.scale.numel()] + [1] * (quant_input_qt.value.ndim - 1)
             quant_weight_qt.scale = quant_weight_qt.scale.view(new_shape)
             if quant_weight_qt.zero_point is not None:
                 quant_weight_qt.zero_point = quant_weight_qt.zero_point.view(new_shape)

@@ -1,4 +1,4 @@
-import torchvision.models
+from pytorchcv.model_provider import get_model as ptcv_get_model
 
 from hatorch.datasets import DatasetName
 from .model import Model
@@ -10,6 +10,4 @@ class ResNet152(Model):
     default_dataset = DatasetName.IMAGENET1K
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:
-        if pretrained:
-            return torch.hub.load('pytorch/vision:v0.10.0', 'resnet152', weights=torchvision.models.ResNet152_Weights.DEFAULT)
-        return torchvision.models.resnet152()
+        return ptcv_get_model("resnet152", pretrained=pretrained)

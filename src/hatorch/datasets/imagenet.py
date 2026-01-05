@@ -32,25 +32,32 @@ class ImageNet(DataLoader):
         if crop_size is None:
             self._crop_size = (224, 224)
         else:
-            self._crop_size = crop_size
+            # Accept int or tuple; ensure both dimensions > 0
+            if isinstance(crop_size, int):
+                self._crop_size = (crop_size, crop_size)
+            else:
+                self._crop_size = tuple(crop_size)
+            if self._crop_size[0] <= 0 or self._crop_size[1] <= 0:
+                raise ValueError(f"crop_size must be > 0, got {self._crop_size}")
 
     def get_transforms(self):
         normalize = transforms.Normalize(
             mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
         )
+        target_size = self._crop_size if isinstance(self._crop_size, tuple) else (self._crop_size, self._crop_size)
         train_transform = transforms.Compose(
             [
-                transforms.RandomResizedCrop(size=self._crop_size, antialias=True),
+                transforms.RandomResizedCrop(size=target_size, antialias=True),
                 transforms.RandomHorizontalFlip(),
                 transforms.ToTensor(),
                 normalize,
-                transforms.CenterCrop(self._crop_size),
+                transforms.CenterCrop(target_size),
             ]
         )
         valid_transform = transforms.Compose(
             [
                 transforms.Resize(256),
-                transforms.CenterCrop(self._crop_size),
+                transforms.CenterCrop(target_size),
                 transforms.ToTensor(),
                 normalize,
             ]
