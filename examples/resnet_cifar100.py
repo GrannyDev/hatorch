@@ -14,7 +14,7 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
-from models import ResNet20, ResNet56, ResNet34
+from hatorch.models import ResNet20, ResNet56, ResNet34
 
 EPOCHS = 90
 DEVICE = "cuda"

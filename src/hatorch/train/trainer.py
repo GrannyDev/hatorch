@@ -477,6 +477,36 @@ class Trainer:
         if scaler is not None:
             checkpoint["scaler_state_dict"] = scaler.state_dict()
         torch.save(checkpoint, ckpt_path)
+        self.save_network(step=step)
+
+    def save_network(self, path: Optional[str] = None, step: Optional[int] = None) -> str:
+        """Save model weights for reuse in other trainings."""
+        if path is None:
+            if step is None:
+                step = self.state.global_step
+            path = os.path.join(self.args.output_dir, f"model-{step}.pt")
+        logger.info("Saving model weights to '%s'.", path)
+        torch.save(self.model.model.state_dict(), path)
+        return path
+
+    def load_network(self, path: str, strict: bool = True):
+        """Load model weights without restoring optimizer/scheduler states."""
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Model weights file '{path}' does not exist.")
+        logger.info("Loading model weights from '%s'.", path)
+        checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+        if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
+            state_dict = checkpoint["model_state_dict"]
+        else:
+            state_dict = checkpoint
+        incompatible = self.model.model.load_state_dict(state_dict, strict=strict)
+        self.model.model.to(self.device)
+        if not strict:
+            logger.info(
+                "Loaded weights with missing keys: %s; unexpected keys: %s",
+                incompatible.missing_keys,
+                incompatible.unexpected_keys,
+            )
 
     def _update_metrics(self, metrics, avg_vloss, top1_acc, top5_acc):
         # Save evaluation metrics for current step

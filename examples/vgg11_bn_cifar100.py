@@ -15,7 +15,7 @@ from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 
-EPOCHS = 5
+EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
@@ -29,7 +29,7 @@ LAST_LAYER_WEIGHT_BITS = 4  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 4  # Higher precision for last layer activations
 OUTPUT_DIR = "examples_log/VGG/11BNQATTEST"
 # Set to a checkpoint path or directory to resume training; keep as None to start fresh.
-RESUME_FROM = "/home/smith/PycharmProjects/hatorch/examples_log/VGG/11BNQAT/checkpoint-2.pt"
+RESUME_FROM = None
 
 def main():
     # Set seed BEFORE any model operations
@@ -62,7 +62,7 @@ def main():
     # transforms_utils.print_quantization_summary(model.model)
 
     # Move model to device before calibration
-    model.to_device(DEVICE)
+    # model.to_device(DEVICE)
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
@@ -89,18 +89,21 @@ def main():
         args=args,
     )
 
+    trainer.load_network("/home/smith/PycharmProjects/hatorch/examples/examples_log/VGG/11BNQATTEST/model-2.pt")
+
     resume_from_checkpoint = RESUME_FROM
-    if resume_from_checkpoint:
-        print(f"Resuming training from {resume_from_checkpoint}")
-    else:
-        # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-        # The calibration is ultra sensitive to learning rate at very low bit-widths
-        # Prefer a very low LR for very low bit-width calibration if training diverges
-        optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
-        trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    # if resume_from_checkpoint:
+    #     print(f"Resuming training from {resume_from_checkpoint}")
+    # else:
+    #     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
+    #     # The calibration is ultra sensitive to learning rate at very low bit-widths
+    #     # Prefer a very low LR for very low bit-width calibration if training diverges
+    #     #optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
+    #     #trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training (creates epoch checkpoints in OUTPUT_DIR)
     trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+    trainer.evaluate()
 
 
 if __name__ == "__main__":
