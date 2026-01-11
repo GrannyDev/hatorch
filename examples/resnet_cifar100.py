@@ -16,11 +16,11 @@ from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56, ResNet34
 
-EPOCHS = 90
+EPOCHS = 150
 DEVICE = "cuda"
-LR = 0.01
+LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 4
+LSQ_BITS = 3
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 # First and last layer configuration
@@ -31,7 +31,7 @@ LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 def main():
     # Set seed BEFORE any model operations
-    enable_full_determinism(42)
+    # enable_full_determinism(42)
 
     model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
@@ -51,7 +51,7 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.NONE,
+        scale_approximation=ScaleApproximation.FIXED_POINT,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
 
@@ -64,13 +64,13 @@ def main():
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4, nesterov=True)
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/VGG/11BNQAT",
+        output_dir="examples_log/RESNET20/INT3_RUN1",
         num_epochs=EPOCHS,
-        save_strategy=SaveStrategy.NO,
+        save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
@@ -90,8 +90,8 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    # optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
-    # trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
+    trainer.calibrate(optimizer_calib, num_epochs=3, tqdm_steps=50)
 
     # Execute training
     trainer.train()

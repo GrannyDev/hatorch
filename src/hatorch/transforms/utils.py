@@ -251,7 +251,14 @@ def _replace_layers_recursive(
             conv_count = num_convs + (1 if has_identity_conv else 0)
             
             # Create quantized ResUnit (or return unchanged if bottleneck)
-            quant_resunit = _create_quant_resunit(child, conv1_config, conv2_config, conv3_config)
+            quant_resunit = _create_quant_resunit(
+                child,
+                conv1_config,
+                conv2_config,
+                conv3_config,
+                scale_approximation=config.scale_approximation,
+                fixed_point_bits=config.fixed_point_bits,
+            )
             setattr(module, name, quant_resunit)
             # Count the number of conv layers
             layer_index[0] += conv_count
@@ -660,6 +667,8 @@ def _create_quant_resunit(
     conv1_config: LayerQuantConfig,
     conv2_config: LayerQuantConfig,
     conv3_config: Optional[LayerQuantConfig] = None,
+    scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+    fixed_point_bits: int = 8,
 ) -> QuantResUnit:
     """
     Create a QuantResUnit from a ResUnit module.
@@ -730,6 +739,8 @@ def _create_quant_resunit(
         conv2_bias_quantizer=conv2_bias_quantizer,
         freeze_bn=False,
         identity_config=conv2_config,  # Use conv2_config for identity path
+        scale_approximation=scale_approximation,
+        fixed_point_bits=fixed_point_bits,
     )
 
 

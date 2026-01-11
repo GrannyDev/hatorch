@@ -13,6 +13,7 @@ from hatorch.layers.quantized_conv2d_bn_relu import QuantConvBn2d, QuantConvBnRe
 from hatorch.layers.quantized_relu import QuantReLU
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.base import BaseQuantizer
+from hatorch.quantizers.lsq import ScaleApproximation
 
 
 __all__ = ["QuantResUnit"]
@@ -81,6 +82,9 @@ class QuantResUnit(nn.Module):
         bn_eps: float = 1e-05,
         bn_momentum: float = 0.1,
         freeze_bn: bool = False,
+        # Skip rescale approximation
+        scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+        fixed_point_bits: int = 8,
     ):
         super().__init__()
         
@@ -125,6 +129,8 @@ class QuantResUnit(nn.Module):
         # Skip connection handling
         self.resize_identity = resize_identity
         self.identity_conv = identity_conv
+        self.scale_approximation = scale_approximation
+        self.fixed_point_bits = fixed_point_bits
     
     @classmethod
     def from_resunit(
@@ -138,6 +144,8 @@ class QuantResUnit(nn.Module):
         conv2_bias_quantizer: Optional[BaseQuantizer] = None,
         freeze_bn: bool = False,
         identity_config: Optional[object] = None,  # LayerQuantConfig for identity_conv
+        scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
+        fixed_point_bits: int = 8,
     ) -> 'QuantResUnit':
         """
         Create a QuantResUnit from a standard ResUnit.
@@ -197,6 +205,8 @@ class QuantResUnit(nn.Module):
         # Handle identity/skip connection
         instance.resize_identity = hasattr(resunit, 'resize_identity') and resunit.resize_identity
         instance.identity_conv = None
+        instance.scale_approximation = scale_approximation
+        instance.fixed_point_bits = fixed_point_bits
         
         if instance.resize_identity and hasattr(resunit, 'identity_conv'):
             # Quantize identity_conv if it exists
@@ -261,7 +271,6 @@ class QuantResUnit(nn.Module):
         x = self.conv2(x)
         
         # Rescale the skip connection to the main path before addition
-        # TODO: will need a fixed point approximation here
 
         # Compute scale ratio (convert identity to main-path scale)
         scale_ratio = identity.scale / x.scale
@@ -284,9 +293,19 @@ class QuantResUnit(nn.Module):
                 f"Main path shape: {x.value.shape}, Identity path shape: {identity.value.shape}. "
                 f"resize_identity={self.resize_identity}, has_identity_conv={self.identity_conv is not None}"
             )
-        
-        # Rescale identity to match x's scale and add
-        identity_rescaled = identity.value * scale_ratio
+
+        if self.scale_approximation == ScaleApproximation.FIXED_POINT and self.fixed_point_bits is not None:
+            exact_rescaled = identity.value * scale_ratio
+            # Fixed-point approximation like LsqUniformQuantizer
+            scale_factor = float(1 << self.fixed_point_bits)
+            int_scale = torch.round(scale_ratio * scale_factor).to(torch.int64)
+            prod = (int_scale * identity.value).to(torch.int64)
+            round_to_nearest = 1 << (self.fixed_point_bits - 1)
+            prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
+            approx_rescaled = (prod_rounded >> self.fixed_point_bits).to(identity.value.dtype)
+            identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
+        else:
+            identity_rescaled = identity.value * scale_ratio
         result = QuantTensor(x.value + identity_rescaled, x.scale, None)
         # Apply final ReLU
         return self.activ(result)
