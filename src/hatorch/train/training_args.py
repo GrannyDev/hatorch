@@ -66,6 +66,9 @@ class TrainingArguments:
         tqdm_steps (int):
             Number of steps between tqdm progress bar updates.
             Default: 300.
+        freeze_bn_stats_epoch (int, optional):
+            Freeze BatchNorm running statistics starting at this epoch (1-based).
+            Default: None (do not freeze).
     """
 
     output_dir: Optional[str] = None
@@ -82,6 +85,7 @@ class TrainingArguments:
     logging_strategy: LoggingStrategy = LoggingStrategy.EPOCH
     logging_steps: int = 100
     tqdm_steps: int = 300
+    freeze_bn_stats_epoch: Optional[int] = None
 
     def __post_init__(self):
         if self.output_dir is None:

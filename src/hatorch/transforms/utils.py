@@ -47,6 +47,7 @@ def quantize_model(
     if not inplace:
         import copy
         model = copy.deepcopy(model)
+
     
     # Add Quantize and Dequantize layers directly into the model structure
     if add_quantize or add_dequantize:
@@ -214,7 +215,11 @@ def _replace_layers_recursive(
         # ConvBlock structure: conv (Conv2d) + bn (BatchNorm2d) + [optional] activ (ReLU)
         if _is_convblock(child):
             # Replace ConvBlock with fused quantized layer
-            quant_layer = _create_quant_from_convblock(child, layer_config)
+            quant_layer = _create_quant_from_convblock(
+                child,
+                layer_config,
+                fold_batch_norm=config.fold_batch_norm,
+            )
             setattr(module, name, quant_layer)
             layer_index[0] += 1
             continue
@@ -258,6 +263,7 @@ def _replace_layers_recursive(
                 conv3_config,
                 scale_approximation=config.scale_approximation,
                 fixed_point_bits=config.fixed_point_bits,
+                fold_batch_norm=config.fold_batch_norm,
             )
             setattr(module, name, quant_resunit)
             # Count the number of conv layers
@@ -294,7 +300,12 @@ def _replace_layers_recursive(
             # Create the appropriate fused layer
             if next_bn is not None and next_relu is not None:
                 # Conv + BN + ReLU fusion
-                quant_layer = _create_quant_conv_bn_relu(child, next_bn, layer_config)
+                quant_layer = _create_quant_conv_bn_relu(
+                    child,
+                    next_bn,
+                    layer_config,
+                    fold_batch_norm=config.fold_batch_norm,
+                )
                 setattr(module, name, quant_layer)
                 # Remove the BN and ReLU layers
                 delattr(module, bn_name)
@@ -304,7 +315,12 @@ def _replace_layers_recursive(
                 layer_index[0] += 1
             elif next_bn is not None:
                 # Conv + BN fusion
-                quant_layer = _create_quant_conv_bn(child, next_bn, layer_config)
+                quant_layer = _create_quant_conv_bn(
+                    child,
+                    next_bn,
+                    layer_config,
+                    fold_batch_norm=config.fold_batch_norm,
+                )
                 setattr(module, name, quant_layer)
                 # Remove the BN layer
                 delattr(module, bn_name)
@@ -408,6 +424,7 @@ def _create_quant_conv_bn(
     conv: nn.Conv2d,
     bn: nn.BatchNorm2d,
     config: LayerQuantConfig,
+    fold_batch_norm: bool = True,
 ) -> QuantConvBn2d:
     """
     Create a QuantConvBn2d from Conv2d and BatchNorm2d layers.
@@ -441,6 +458,7 @@ def _create_quant_conv_bn(
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
         freeze_bn=False,
+        fold_batch_norm=fold_batch_norm,
     )
 
 
@@ -448,6 +466,7 @@ def _create_quant_conv_bn_relu(
     conv: nn.Conv2d,
     bn: nn.BatchNorm2d,
     config: LayerQuantConfig,
+    fold_batch_norm: bool = True,
 ) -> QuantConvBnReLU2d:
     """
     Create a QuantConvBnReLU2d from Conv2d, BatchNorm2d, and ReLU layers.
@@ -481,6 +500,7 @@ def _create_quant_conv_bn_relu(
         activation_quantizer=activation_quantizer,
         bias_quantizer=bias_quantizer,
         freeze_bn=False,
+        fold_batch_norm=fold_batch_norm,
     )
 
 
@@ -549,6 +569,7 @@ def _is_convblock(module: nn.Module) -> bool:
 def _create_quant_from_convblock(
     convblock: nn.Module,
     config: LayerQuantConfig,
+    fold_batch_norm: bool = True,
 ) -> nn.Module:
     """
     Create a quantized layer from a ConvBlock module.
@@ -586,6 +607,7 @@ def _create_quant_from_convblock(
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
             freeze_bn=False,
+            fold_batch_norm=fold_batch_norm,
         )
     else:
         return QuantConvBn2d.from_conv_bn(
@@ -595,6 +617,7 @@ def _create_quant_from_convblock(
             activation_quantizer=activation_quantizer,
             bias_quantizer=bias_quantizer,
             freeze_bn=False,
+            fold_batch_norm=fold_batch_norm,
         )
 
 
@@ -669,6 +692,7 @@ def _create_quant_resunit(
     conv3_config: Optional[LayerQuantConfig] = None,
     scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
     fixed_point_bits: int = 8,
+    fold_batch_norm: bool = True,
 ) -> QuantResUnit:
     """
     Create a QuantResUnit from a ResUnit module.
@@ -741,6 +765,7 @@ def _create_quant_resunit(
         identity_config=conv2_config,  # Use conv2_config for identity path
         scale_approximation=scale_approximation,
         fixed_point_bits=fixed_point_bits,
+        fold_batch_norm=fold_batch_norm,
     )
 
 

@@ -309,7 +309,7 @@ class LsqQuantizer(BaseQuantizer):
                 self.qn,
                 self.qp,
                 fused_scales,
-                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT and fused_scales and in_scale.numel() > 1 else None
+                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT and fused_scales else None
             )
         # Return as QuantTensor with scale information
         return QuantTensor(

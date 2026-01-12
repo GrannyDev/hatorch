@@ -14,14 +14,15 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
-from hatorch.models import ResNet20, ResNet56, ResNet34
+from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 150
+EPOCHS = 50
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 4
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
+OUTPUT_DIR = "examples_log/RESNET20/INT4_RUN1"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -47,6 +48,7 @@ def main():
         bias_bits=32,
         affine_activations=True,
         per_channel_weights=True,
+        fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
@@ -68,12 +70,13 @@ def main():
     scheduler = CosineAnnealingLR(optimizer, EPOCHS)
 
     args = TrainingArguments(
-        output_dir="examples_log/RESNET20/INT3_RUN1",
+        output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS,
         save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
+        freeze_bn_stats_epoch=25,
     )
 
     trainer = Trainer(
@@ -91,10 +94,11 @@ def main():
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
     optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=3, tqdm_steps=50)
+    trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()
+    trainer.evaluate()
 
 
 if __name__ == "__main__":

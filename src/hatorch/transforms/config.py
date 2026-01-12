@@ -104,6 +104,7 @@ class ModelQuantConfig:
         first_layer_symmetric_activation: Whether first layer activation should be symmetric (default: True)
         scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
         fixed_point_bits: Number of fractional bits for fixed-point approximation
+        fold_batch_norm: Whether to fold BN into conv during QAT (default: True)
     """
     default_config: LayerQuantConfig
     layer_configs: Dict[str, LayerQuantConfig] = field(default_factory=dict)
@@ -112,6 +113,7 @@ class ModelQuantConfig:
     first_layer_symmetric_activation: bool = True
     scale_approximation: ScaleApproximation = ScaleApproximation.NONE
     fixed_point_bits: int = 32
+    fold_batch_norm: bool = True
     
     def get_config_for_layer(self, layer_name: str, is_first_layer: bool = False, is_last_layer: bool = False) -> LayerQuantConfig:
         """
@@ -292,6 +294,7 @@ def create_model_config_with_edge_layers(
     per_channel_weights: bool = False,
     scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
     fixed_point_bits: int = 8,
+    fold_batch_norm: bool = True,
 ) -> ModelQuantConfig:
     """
     Create a ModelQuantConfig with separate bit widths for first and last layers.
@@ -312,6 +315,7 @@ def create_model_config_with_edge_layers(
         per_channel_weights: Whether to use per-channel quantization for weights
         scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
         fixed_point_bits: Number of fractional bits for fixed-point approximation
+        fold_batch_norm: Whether to fold BN into conv during QAT
         
     Returns:
         ModelQuantConfig with separate configurations for first, middle, and last layers
@@ -368,4 +372,5 @@ def create_model_config_with_edge_layers(
         last_layer_config=last_layer_config,
         scale_approximation=scale_approximation,
         fixed_point_bits=fixed_point_bits,
+        fold_batch_norm=fold_batch_norm,
     )

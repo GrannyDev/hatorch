@@ -85,6 +85,7 @@ class QuantResUnit(nn.Module):
         # Skip rescale approximation
         scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
         fixed_point_bits: int = 8,
+        fold_batch_norm: bool = True,
     ):
         super().__init__()
         
@@ -105,6 +106,7 @@ class QuantResUnit(nn.Module):
             activation_quantizer=conv1_activation_quantizer,
             bias_quantizer=conv1_bias_quantizer,
             freeze_bn=freeze_bn,
+            fold_batch_norm=fold_batch_norm,
         )
         
         # Second conv block: Conv + BN (no ReLU)
@@ -121,6 +123,7 @@ class QuantResUnit(nn.Module):
             activation_quantizer=conv2_activation_quantizer,
             bias_quantizer=conv2_bias_quantizer,
             freeze_bn=freeze_bn,
+            fold_batch_norm=fold_batch_norm,
         )
         
         # Final ReLU activation (applied after skip connection)
@@ -146,6 +149,7 @@ class QuantResUnit(nn.Module):
         identity_config: Optional[object] = None,  # LayerQuantConfig for identity_conv
         scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
         fixed_point_bits: int = 8,
+        fold_batch_norm: bool = True,
     ) -> 'QuantResUnit':
         """
         Create a QuantResUnit from a standard ResUnit.
@@ -182,6 +186,7 @@ class QuantResUnit(nn.Module):
             activation_quantizer=conv1_activation_quantizer,
             bias_quantizer=conv1_bias_quantizer,
             freeze_bn=freeze_bn,
+            fold_batch_norm=fold_batch_norm,
         )
         
         quant_conv2 = QuantConvBn2d.from_conv_bn(
@@ -191,6 +196,7 @@ class QuantResUnit(nn.Module):
             activation_quantizer=conv2_activation_quantizer,
             bias_quantizer=conv2_bias_quantizer,
             freeze_bn=freeze_bn,
+            fold_batch_norm=fold_batch_norm,
         )
         
         # Create instance without calling __init__
@@ -242,6 +248,7 @@ class QuantResUnit(nn.Module):
                     activation_quantizer=identity_activation_quantizer,
                     bias_quantizer=identity_bias_quantizer,
                     freeze_bn=freeze_bn,
+                    fold_batch_norm=fold_batch_norm,
                 )
             else:
                 # Not a ConvBlock - keep as-is (fallback)

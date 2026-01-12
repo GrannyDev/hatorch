@@ -9,6 +9,7 @@ import shutil
 
 import numpy as np
 import torch
+import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 from tqdm import tqdm
@@ -77,6 +78,7 @@ class Trainer:
 
         self.state = TrainerState()
         self.control = TrainerControl()
+        self._bn_stats_frozen = False
 
         # Create output directory before `SummaryWriter` init
         self._create_output_dir()
@@ -223,6 +225,16 @@ class Trainer:
             "on_log", last_metrics=last_metrics, summary_writer=self.summary_writer
         )
 
+    def _freeze_batch_norm_stats(self):
+        for module in self.model.model.modules():
+            if hasattr(module, "freeze_bn_stats") and callable(module.freeze_bn_stats):
+                module.freeze_bn_stats()
+            elif isinstance(
+                module,
+                (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d, nn.SyncBatchNorm),
+            ):
+                module.eval()
+
     def train(
         self,
         resume_from_checkpoint: Optional[str] = None,
@@ -261,6 +273,7 @@ class Trainer:
         epoch_metrics = {}
 
         self._call_callbacks("on_train_begin")
+        self._bn_stats_frozen = False
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
@@ -326,6 +339,17 @@ class Trainer:
         progress_bar.set_postfix(step=self.state.global_step, loss=f"{0:.4f}")
 
         self.model.model.train(True)
+        if (
+            args.freeze_bn_stats_epoch is not None
+            and self.state.epoch >= args.freeze_bn_stats_epoch
+        ):
+            if not self._bn_stats_frozen:
+                logger.info(
+                    "Freezing BatchNorm stats starting at epoch %d.",
+                    self.state.epoch,
+                )
+                self._bn_stats_frozen = True
+            self._freeze_batch_norm_stats()
 
         for input, target in progress_bar:
             # metrics for current step

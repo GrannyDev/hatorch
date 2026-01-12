@@ -6,7 +6,17 @@ from torch import Tensor
 
 class LsqStepDrivenQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, targets: Tensor, qn: int, qp: int) -> Tensor:
+    def forward(
+        ctx: Any,
+        x: Tensor,
+        scale: Tensor,
+        zp: Tensor,
+        targets: Tensor,
+        qn: int,
+        qp: int,
+        fused_scales: bool = False,
+        approx_bits: int | None = None,
+    ) -> Tensor:
         r"""
         The formula used is:
 
@@ -32,7 +42,6 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
         extended_weights = torch.clamp(scaled, qn, qp).unsqueeze(-1)
         differences = torch.abs(extended_weights - extended_targets)
         rounded = targets[torch.argmin(differences, dim=-1)]
-
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
         ctx.other = (qn, qp, channel_dim)
@@ -89,5 +98,4 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
                 grad_zp = grad_output * grad_zp_contrib
 
         # other grads (qn, qp) are None (not learned)
-        return grad_x, grad_scale, grad_zp, None, None, None
-
+        return grad_x, grad_scale, grad_zp, None, None, None, None, None
