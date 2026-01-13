@@ -286,6 +286,34 @@ class QuantConvBn2d(nn.Module):
         else:
             input_quantized = self.activation_quantizer(x)
 
+        if not self.fold_batch_norm:
+            quant_weight = self.weight_quantizer(self.weight)
+            bias_scale = input_quantized.scale.squeeze() * quant_weight.scale.squeeze()
+            if conv_bias is not None:
+                quant_bias = self.bias_quantizer(conv_bias, bias_scale)
+            else:
+                quant_bias = None
+
+            conv_out = self._conv2d(input_quantized.value, quant_weight.value, quant_bias)
+
+            output_scale = bias_scale
+            if output_scale.numel() > 1:
+                output_scale_broadcast = output_scale.view(bias_shape)
+            else:
+                output_scale_broadcast = output_scale
+
+            conv_out = conv_out * output_scale_broadcast
+            if self.training and self.freeze_bn:
+                with torch.no_grad():
+                    prev_bn_training = self.bn.training
+                    self.bn.train(True)
+                    self.bn(conv_out)
+                    self.bn.train(prev_bn_training)
+            bn_out = self.bn(conv_out)
+            bn_out = bn_out / output_scale_broadcast
+
+            return QuantTensor(bn_out, output_scale, None)
+
         conv_out = None # set by if self.training block below if needed
         if self.training:
             # needed to compute batch mean/std

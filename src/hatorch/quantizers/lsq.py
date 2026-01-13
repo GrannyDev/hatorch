@@ -205,11 +205,15 @@ class LsqQuantizer(BaseQuantizer):
         g = 1.0 / math.sqrt(n * self.qp)
         return g
 
+    def _effective_level_count(self) -> int:
+        if self.is_non_uniform_bitwidth:
+            return max(abs(self.qp), abs(self.qn))
+        return 2 ** (self.bit_width - 1)
+
     def scale_zp_initializer(self, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
         with torch.no_grad():
             if not self.is_activation:
-                init_scale = torch.max(abs(mean_v - 3 * std_v), abs(mean_v + 3 * std_v)) / (
-                        2 ** ((math.floor(math.log2(self.qp - self.qn + 1))) - 1))
+                init_scale = torch.max(abs(mean_v - 3 * std_v), abs(mean_v + 3 * std_v)) / self._effective_level_count()
                 init_scale = torch.max(init_scale, torch.tensor(1e-8))  # Ensure not too small
             else:
                 if self.per_channel:

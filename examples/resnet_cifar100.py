@@ -16,7 +16,7 @@ from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 50
+EPOCHS = 2
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
@@ -29,6 +29,11 @@ FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
 FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
 LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
+
+def set_fold_batch_norm(model: torch.nn.Module, fold_batch_norm: bool) -> None:
+    for module in model.modules():
+        if hasattr(module, "fold_batch_norm"):
+            module.fold_batch_norm = fold_batch_norm
 
 def main():
     # Set seed BEFORE any model operations
@@ -76,7 +81,7 @@ def main():
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
-        freeze_bn_stats_epoch=25,
+        freeze_bn_stats_epoch=4,
     )
 
     trainer = Trainer(
@@ -93,11 +98,13 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
     trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
 
     # Execute training
     trainer.train()
+    trainer.evaluate()
+    set_fold_batch_norm(model.model, True)
     trainer.evaluate()
 
 

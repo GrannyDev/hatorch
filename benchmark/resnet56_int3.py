@@ -16,13 +16,15 @@ from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 150
+EPOCHS = 40
+EXTRA_EPOCHS = 10
 DEVICE = "cuda"
-LR = 0.005
+LR = 0.001
+ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 3
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
-OUTPUT_DIR = "results/RESNET56/INT3_RUN1"
+OUTPUT_DIR = "results/RESNET56/INT3"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -66,17 +68,28 @@ def main():
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4, nesterov=True)
-    scheduler = CosineAnnealingLR(optimizer, EPOCHS)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
+    cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
+    constant_scheduler = torch.optim.lr_scheduler.LinearLR(
+        optimizer,
+        start_factor=0.00001 / LR if LR != 0 else 0.0,
+        end_factor=0.000001 / LR if LR != 0 else 0.0,
+        total_iters=EXTRA_EPOCHS,
+    )
+    scheduler = torch.optim.lr_scheduler.SequentialLR(
+        optimizer,
+        schedulers=[cosine_scheduler, constant_scheduler],
+        milestones=[EPOCHS],
+    )
 
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
-        num_epochs=EPOCHS,
+        num_epochs=EPOCHS + EXTRA_EPOCHS,
         save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
-        freeze_bn_stats_epoch=20,
+        freeze_bn_stats_epoch=5,
     )
 
     trainer = Trainer(
@@ -93,7 +106,7 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.00001, momentum=0.9)
     trainer.calibrate(optimizer_calib, num_epochs=2, tqdm_steps=50)
 
     # Execute training

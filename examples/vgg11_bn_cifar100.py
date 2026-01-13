@@ -19,7 +19,7 @@ EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.005
 BATCH_SIZE = 128
-LSQ_BITS = 3
+LSQ_BITS = 2
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
 
 # First and last layer configuration

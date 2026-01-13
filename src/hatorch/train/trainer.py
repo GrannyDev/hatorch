@@ -297,6 +297,12 @@ class Trainer:
             self.control.new_epoch()
 
             self.state.epoch = epoch
+            if self.optimizer.param_groups:
+                logger.info(
+                    "Epoch %d learning rate: %.6f",
+                    self.state.epoch,
+                    self.optimizer.param_groups[0]["lr"],
+                )
 
             avg_epoch_loss = self._train_one_epoch(self.scaler)
 
