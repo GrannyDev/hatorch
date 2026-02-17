@@ -16,24 +16,28 @@ from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 2
+EPOCHS = 40
+EXTRA_EPOCHS = 10
 DEVICE = "cuda"
 LR = 0.005
+ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 4
-NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
-OUTPUT_DIR = "examples_log/RESNET20/INT4_RUN1"
+W_STEPS = torch.tensor([-1.0000000000000000, -0.5773502588272095, -0.3333333432674408,
+        -0.1924500912427902, -0.1111111119389534, -0.0641500279307365,
+        -0.0370370373129845,  0.0000000000000000,  0.0370370373129845,
+         0.0641500279307365,  0.1111111119389534,  0.1924500912427902,
+         0.3333333432674408,  0.5773502588272095,  1.0000000000000000], dtype=torch.float).to(DEVICE)
+A_STEPS = torch.tensor([0.0000000000000000, 0.0370370373129845, 0.0641500279307365,
+        0.1111111119389534, 0.1924500912427902, 0.3333333432674408,
+        0.5773502588272095, 1.0000000000000000], dtype=torch.float).to(DEVICE)
+OUTPUT_DIR = "../benchmark/results/RESNET20/LNS32"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
 FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
 LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
-
-def set_fold_batch_norm(model: torch.nn.Module, fold_batch_norm: bool) -> None:
-    for module in model.modules():
-        if hasattr(module, "fold_batch_norm"):
-            module.fold_batch_norm = fold_batch_norm
 
 def main():
     # Set seed BEFORE any model operations
@@ -44,8 +48,8 @@ def main():
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=LSQ_BITS,
-        default_activation_bits=LSQ_BITS,
+        default_weight_bits=W_STEPS,
+        default_activation_bits=A_STEPS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
         first_layer_activation_bits=FIRST_LAYER_ACTIVATION_BITS,
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
@@ -58,7 +62,7 @@ def main():
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.FIXED_POINT,
+        scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
 
@@ -71,17 +75,28 @@ def main():
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4, nesterov=True)
-    scheduler = CosineAnnealingLR(optimizer, EPOCHS)
+    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
+    cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
+    constant_scheduler = torch.optim.lr_scheduler.LinearLR(
+        optimizer,
+        start_factor=0.00001 / LR if LR != 0 else 0.0,
+        end_factor=0.000001 / LR if LR != 0 else 0.0,
+        total_iters=EXTRA_EPOCHS,
+    )
+    scheduler = torch.optim.lr_scheduler.SequentialLR(
+        optimizer,
+        schedulers=[cosine_scheduler, constant_scheduler],
+        milestones=[EPOCHS],
+    )
 
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
-        num_epochs=EPOCHS,
+        num_epochs=EPOCHS + EXTRA_EPOCHS,
         save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
-        freeze_bn_stats_epoch=4,
+        freeze_bn_stats_epoch=5,
     )
 
     trainer = Trainer(
@@ -98,13 +113,11 @@ def main():
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.01, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=1, tqdm_steps=50)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.00001, momentum=0.9)
+    trainer.calibrate(optimizer_calib, num_epochs=2, tqdm_steps=50)
 
     # Execute training
     trainer.train()
-    trainer.evaluate()
-    set_fold_batch_norm(model.model, True)
     trainer.evaluate()
 
 

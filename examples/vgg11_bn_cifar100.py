@@ -58,6 +58,9 @@ def main():
         fixed_point_bits=42,  # Only used if scale_approximation=FIXED_POINT
     )
 
+    print(sum(p.numel() for p in model.model.parameters()))
+
+
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
 
