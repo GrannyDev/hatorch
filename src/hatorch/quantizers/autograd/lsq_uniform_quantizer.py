@@ -8,26 +8,48 @@ from torch import Tensor
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, qn: int, qp: int, g: int, is_init: Tensor) -> Tensor:
+    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int, fused_scales: bool = False, approx_bits: int | None = None) -> Tensor:
         r"""
         The formula used is:
 
-            q(x) = scale * round(clip(x/s, min, max))
+            q(x) = scale * round(clip((x+b)/s, min, max))
 
         """
-        # Initialize the scale
-        if not is_init:
-            scale.data.copy_(2 * x.abs().mean() / math.sqrt(qp))
-            is_init.fill_(True)
+        # Determine channel dimension and reshape scale/zp for broadcasting
+        channel_dim = 0
+        if scale.numel() > 1:
+            # Fused scale case or channels at dim 1 (activations)
+            if scale.numel() != zp.numel() or (x.ndim > 1 and scale.numel() == x.shape[1]):
+                new_shape = [1, scale.numel()] + [1] * (x.ndim - 2)
+                channel_dim = 1
+            else:
+                # Channels at dim 0 (weights/bias)
+                new_shape = [scale.numel()] + [1] * (x.ndim - 1)
+            scale = scale.view(new_shape)
+            zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
 
-        #F = 31  # fractional bits
-        #scale_fp = quantize_scale_qformat(scale, F=F)
-        #effective_scale = scale_fp.detach() + (scale - scale.detach())
-        effective_scale = scale
+        if fused_scales:
+            # pre-scaled zero-point, just round to integer
+            zp = zp.round()
+            if approx_bits is None:
+                scaled = (x / scale) - zp
+                real_scaled = scaled
+            else:
+                int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
+                prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
+                round_to_nearest = 1 << (approx_bits - 1)
+                prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
+                scaled = ((prod_rounded >> approx_bits) - zp).float()  # shift as integer, then convert back to float
+                real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
+        else:
+            scaled = (x - zp) / scale
+            real_scaled = scaled
+        rounded = scaled.clamp(qn, qp).round()  # clamp
 
-        ctx.save_for_backward(x, scale)
-        ctx.other = qn, qp, g
-        return (x / effective_scale).clip(qn, qp).round() * effective_scale
+        # save what backward needs
+        ctx.save_for_backward(real_scaled, scale)
+        ctx.other = (qn, qp, channel_dim)
+        return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
     @staticmethod
@@ -39,31 +61,47 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial scale) = LSQ
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
-        grad_x = grad_scale = None
-        x, scale = ctx.saved_tensors
-        qn, qp, g = ctx.other
-        if ctx.needs_input_grad[0]:  # input
-            scaled_weights = x / scale
-            mask = (scaled_weights > qn) & (scaled_weights < qp)
-            grad_x = grad_output * mask  # STE
-        if ctx.needs_input_grad[1]:  # scale
-            scaled_input = x / scale
-            grad_scale = torch.sum(
-                grad_output
-                * g
-                * torch.where(
-                    scaled_input < qn,
-                    qn,
-                    torch.where(
-                        scaled_input > qp, qp, -scaled_input + scaled_input.round()
-                    ),
-                )
-            ).unsqueeze(dim=0)
-        return grad_x, grad_scale, None, None, None, None
-    
+        scaled, scale = ctx.saved_tensors
+        qn, qp, channel_dim = ctx.other
 
-def quantize_scale_qformat(scale: torch.Tensor, F: int = 31) -> torch.Tensor:
-    POW = 2 ** F
-    quant_int = torch.round(scale * float(POW))
-    scale_fp = quant_int / float(POW)
-    return scale_fp
+        grad_x = grad_scale = grad_zp = None
+
+        # Determine which dimensions to sum over for scale/zp gradients
+        # If scale is per-channel and input is multi-dimensional, sum over all dims except channel dim (0)
+        # If input is 1D (like bias), keep the gradient 1D by summing nothing or using keepdim
+        if scale.numel() > 1:
+            # Per-channel quantization: sum over all dimensions except channel dimension
+            sum_dims = list(range(grad_output.ndim))
+            sum_dims.remove(channel_dim)
+        else:
+            # Per-tensor quantization: sum over all dimensions
+            sum_dims = list(range(scale.ndim))
+        #print(grad_output.shape, sum_dims, scale.numel(), scale.shape)
+
+        if ctx.needs_input_grad[0]:
+            mask_x = (scaled > qn) & (scaled < qp)  # strict as original
+            grad_x = grad_output * mask_x / scale
+        if ctx.needs_input_grad[1]:
+            delta = -scaled / scale
+            contrib = delta.clone()
+            mask_saturated = (scaled < qn) | (scaled > qp)
+            if mask_saturated.any():
+                contrib[mask_saturated] = 0
+            if sum_dims:
+                grad_scale = (grad_output * contrib).sum(dim=sum_dims)
+            else:
+                grad_scale = grad_output * contrib
+        if ctx.needs_input_grad[2]:
+            grad_zp_contrib = -1.0 / scale
+            # Zero out gradients if saturated (zp shouldn't move if we are clamped)
+            mask_active = (scaled > qn) & (scaled < qp)
+            grad_zp_contrib = grad_zp_contrib * mask_active.float()
+            # Sum unscaled gradients
+            if sum_dims:
+                grad_zp = (grad_output * grad_zp_contrib).sum(dim=sum_dims)
+            else:
+                grad_zp = grad_output * grad_zp_contrib
+
+        # other grads (qn, qp) are None (not learned)
+        return grad_x, grad_scale, grad_zp, None, None, None, None
+

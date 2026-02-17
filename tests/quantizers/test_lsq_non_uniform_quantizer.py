@@ -2,7 +2,7 @@ import pickle
 import os
 import torch
 from torch.autograd import Variable
-from hatorch.quantizers.autograd.lsq_non_uniform_quantizer import LsqNonUniformQuantizer
+from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQuantizer
 
 test_device = "cpu"
 
@@ -23,7 +23,7 @@ def test_rscmlsq_non_uniform_forwards():
         inputs = Variable(torch.Tensor([(i * 0.01) - 5]))
         scale = torch.ones(1, requires_grad=True)
         is_init = torch.Tensor([True])
-        w_q = LsqNonUniformQuantizer.apply(inputs, scale, targets, Qn, Qp, g, is_init)
+        w_q = LsqStepDrivenQuantizer.apply(inputs, scale, targets, Qn, Qp, g, is_init)
         wqs.append(w_q.data[0])
 
     assert precomputed == wqs
@@ -45,7 +45,7 @@ def test_rscmlsq_uniform_backward():
         inputs = Variable(torch.Tensor([(i * 0.01) - 5]), requires_grad=True)
         scale = torch.ones(1, requires_grad=True)
         is_init = torch.Tensor([True])
-        w_q = LsqNonUniformQuantizer.apply(inputs, scale, targets, Qn, Qp, g, is_init)
+        w_q = LsqStepDrivenQuantizer.apply(inputs, scale, targets, Qn, Qp, g, is_init)
         w_q.backward(retain_graph=True)
         scale_grads.append(scale.grad)
 

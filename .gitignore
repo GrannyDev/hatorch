@@ -36,3 +36,6 @@ events.out.tfevents.*
 
 # Test trainer
 test_trainer/
+/.~lock.baseline.ods#
+/baseline.ods
+/benchmark

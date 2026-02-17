@@ -32,6 +32,12 @@ def get_dataset_from_name(
     elif dataset_name == DatasetName.MNIST:
         return MNIST(batch_size, padding, train_transform, valid_transform)
     elif dataset_name == DatasetName.IMAGENET1K:
-        return ImageNet(batch_size, padding, train_transform, valid_transform)
+        return ImageNet(
+            batch_size=batch_size,
+            crop_size=None,
+            padding=padding,
+            train_transform=train_transform,
+            valid_transform=valid_transform,
+        )
     else:
         raise ValueError(f"Dataset {dataset_name} is not supported.")
