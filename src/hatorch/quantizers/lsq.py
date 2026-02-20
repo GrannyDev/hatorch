@@ -6,7 +6,6 @@ autograd function with proper parameter management and observer-based initializa
 """
 import math
 from typing import Optional, Dict, Any
-from enum import Enum
 import torch
 import torch.nn as nn
 from torch import Tensor
@@ -14,14 +13,9 @@ from typing_extensions import override
 
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantizer
+from hatorch.quantizers.scale_approximation import ScaleApproximation
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQuantizer
-
-
-class ScaleApproximation(Enum):
-    """Scale approximation methods for hardware-efficient quantization."""
-    NONE = "none"  # No approximation, use exact floating-point scale
-    FIXED_POINT = "fixed_point"  # Fixed-point approximation (multiply + shift)
 
 class LsqQuantizer(BaseQuantizer):
     """
@@ -313,7 +307,8 @@ class LsqQuantizer(BaseQuantizer):
                 self.qn,
                 self.qp,
                 fused_scales,
-                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT and fused_scales else None
+                self.scale_approximation,
+                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT else None
             )
         # Return as QuantTensor with scale information
         return QuantTensor(

@@ -5,10 +5,21 @@ from typing import Any, Tuple
 import torch
 from torch import Tensor
 
+from hatorch.quantizers.scale_approximation import ScaleApproximation
 
 class LsqUniformQuantizer(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, x: Tensor, scale: Tensor, zp: Tensor, qn: int, qp: int, fused_scales: bool = False, approx_bits: int | None = None) -> Tensor:
+    def forward(
+        ctx: Any,
+        x: Tensor,
+        scale: Tensor,
+        zp: Tensor,
+        qn: int,
+        qp: int,
+        fused_scales: bool = False,
+        scale_approx_type: ScaleApproximation = ScaleApproximation.NONE,
+        approx_bits: int | None = None
+    ) -> Tensor:
         r"""
         The formula used is:
 
@@ -29,18 +40,28 @@ class LsqUniformQuantizer(torch.autograd.Function):
             zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
 
         if fused_scales:
-            # pre-scaled zero-point, just round to integer
+            # then this is an activation quantizer where scale is m=s1*s2/s3
+            # pre-scaled zero-point in lsq class, just round to integer
             zp = zp.round()
-            if approx_bits is None:
+            if scale_approx_type == ScaleApproximation.NONE:
                 scaled = (x / scale) - zp
                 real_scaled = scaled
-            else:
+            elif scale_approx_type == ScaleApproximation.FIXED_POINT:
                 int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
                 prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
                 round_to_nearest = 1 << (approx_bits - 1)
                 prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
                 scaled = ((prod_rounded >> approx_bits) - zp).float()  # shift as integer, then convert back to float
                 real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
+            elif scale_approx_type == ScaleApproximation.POWER_OF_TWO:
+                # Approximate each scale value to the nearest positive power of two.
+                tiny = torch.finfo(scale.dtype).tiny
+                scale_abs = scale.abs().clamp_min(tiny)
+                nearest_exp = torch.round(torch.log2(scale_abs))
+                scaled = (x * torch.pow(2, -nearest_exp)) - zp
+                real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
+            else:
+                raise ValueError(f"Unsupported scale approximation type: {scale_approx_type}")
         else:
             scaled = (x - zp) / scale
             real_scaled = scaled
@@ -103,5 +124,4 @@ class LsqUniformQuantizer(torch.autograd.Function):
                 grad_zp = grad_output * grad_zp_contrib
 
         # other grads (qn, qp) are None (not learned)
-        return grad_x, grad_scale, grad_zp, None, None, None, None
-
+        return grad_x, grad_scale, grad_zp, None, None, None, None, None

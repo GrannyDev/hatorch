@@ -1,5 +1,6 @@
 """untrained VGG11-CIFAR100 QAT with int weights & activations"""
 
+from functools import partial
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
@@ -23,8 +24,10 @@ LR = 0.001
 ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 4
-NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to(DEVICE)
-OUTPUT_DIR = "../benchmark/results/RESNET20/RSCM4"
+FREEZE_SCALE_EPOCH = 1
+FREEZE_BN_EPOCH = 5
+NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
+OUTPUT_DIR = "results/RESNET20/"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -48,14 +51,14 @@ def main():
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=True,
-        per_channel_weights=True,
+        affine_activations=False,
+        per_channel_weights=False,
         fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
         # - ScaleApproximation.POWER_OF_TWO: Round to power of 2 (hardware-friendly)
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
-        scale_approximation=ScaleApproximation.FIXED_POINT,
+        scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
 
@@ -86,10 +89,19 @@ def main():
         output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS + EXTRA_EPOCHS,
         save_strategy=SaveStrategy.NO,
-        overwrite_output_dir=True,
+        overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
-        freeze_bn_stats_epoch=5,
+        epoch_calls={
+            FREEZE_BN_EPOCH: partial(
+                transforms_utils.freeze_batch_norm_stats,
+                model.model,
+            ),
+            FREEZE_SCALE_EPOCH: partial(
+                transforms_utils.freeze_lsq_scales_and_set_power_of_two,
+                model.model,
+            )
+        },
     )
 
     trainer = Trainer(
@@ -112,6 +124,8 @@ def main():
     # Execute training
     trainer.train()
     trainer.evaluate()
+
+    print(model.model)
 
 
 if __name__ == "__main__":

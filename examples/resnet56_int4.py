@@ -39,7 +39,7 @@ def main():
     model = ResNet56(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
-    # qat config - Option 1: Using the convenience function
+    # qat config
     model_config = create_model_config_with_edge_layers(
         default_weight_bits=LSQ_BITS,
         default_activation_bits=LSQ_BITS,

@@ -1010,3 +1010,45 @@ def set_scale_approximation(
             module.scale_approximation = approximation
             if fixed_point_bits is not None:
                 module.fixed_point_bits = fixed_point_bits
+
+
+def freeze_lsq_scales_and_set_power_of_two(
+    model: nn.Module,
+    weights_only: bool = False,
+    activations_only: bool = False,
+) -> None:
+    """
+    Freeze LSQ scale parameters and switch scale approximation to power-of-two.
+
+    Args:
+        model: Model containing LSQ quantizers.
+        weights_only: Only update weight quantizers (default: False).
+        activations_only: Only update activation quantizers (default: False).
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+
+    for module in model.modules():
+        if not isinstance(module, LsqQuantizer):
+            continue
+        if weights_only and module.is_activation:
+            continue
+        if activations_only and not module.is_activation:
+            continue
+
+        module.scale.requires_grad_(False)
+        module.scale_approximation = ScaleApproximation.POWER_OF_TWO
+
+
+def freeze_batch_norm_stats(model: nn.Module) -> None:
+    """
+    Freeze BatchNorm running statistics for modules in a model.
+    """
+    for module in model.modules():
+        if hasattr(module, "freeze_bn_stats") and callable(module.freeze_bn_stats):
+            module.freeze_bn_stats()
+        elif isinstance(
+            module,
+            (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d, nn.SyncBatchNorm),
+        ):
+            module.eval()

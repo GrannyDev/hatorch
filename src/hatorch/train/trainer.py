@@ -4,12 +4,12 @@
 import os
 import random
 from dataclasses import asdict
+from functools import partial
 from typing import Optional, Callable, List
 import shutil
 
 import numpy as np
 import torch
-import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 from tqdm import tqdm
@@ -78,7 +78,8 @@ class Trainer:
 
         self.state = TrainerState()
         self.control = TrainerControl()
-        self._bn_stats_frozen = False
+        self._bn_stats_freeze_active = False
+        self._executed_epoch_calls: set[int] = set()
 
         # Create output directory before `SummaryWriter` init
         self._create_output_dir()
@@ -226,14 +227,7 @@ class Trainer:
         )
 
     def _freeze_batch_norm_stats(self):
-        for module in self.model.model.modules():
-            if hasattr(module, "freeze_bn_stats") and callable(module.freeze_bn_stats):
-                module.freeze_bn_stats()
-            elif isinstance(
-                module,
-                (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d, nn.SyncBatchNorm),
-            ):
-                module.eval()
+        transforms_utils.freeze_batch_norm_stats(self.model.model)
 
     def train(
         self,
@@ -273,7 +267,26 @@ class Trainer:
         epoch_metrics = {}
 
         self._call_callbacks("on_train_begin")
-        self._bn_stats_frozen = False
+        self._bn_stats_freeze_active = False
+        self._executed_epoch_calls = set()
+
+        merged_epoch_calls: dict[int, list[Callable[[], None]]] = {}
+        if self.args.epoch_calls:
+            for epoch, callbacks in self.args.epoch_calls.items():
+                merged_epoch_calls.setdefault(epoch, []).extend(callbacks)
+
+        # Backward compatibility: map legacy freeze_bn_stats_epoch to epoch_calls.
+        if args.freeze_bn_stats_epoch is not None:
+            merged_epoch_calls.setdefault(args.freeze_bn_stats_epoch, []).append(
+                self.enable_batch_norm_stats_freeze
+            )
+
+        self._epoch_calls = merged_epoch_calls
+
+        if self._epoch_calls:
+            for epoch in self._epoch_calls:
+                if epoch < start_epoch:
+                    self._executed_epoch_calls.add(epoch)
 
         if args.eval_on_start:
             avg_vloss, top1_acc, top5_acc = self.evaluate()
@@ -303,6 +316,7 @@ class Trainer:
                     self.state.epoch,
                     self.optimizer.param_groups[0]["lr"],
                 )
+            self._run_epoch_calls(self.state.epoch)
 
             avg_epoch_loss = self._train_one_epoch(self.scaler)
 
@@ -332,6 +346,32 @@ class Trainer:
 
         # TODO: Final evaluation
 
+    def _run_epoch_calls(self, epoch: int) -> None:
+        epoch_calls = self._epoch_calls
+        if not epoch_calls or epoch in self._executed_epoch_calls:
+            return
+
+        callbacks = epoch_calls.get(epoch, [])
+        for callback in callbacks:
+            callback_name = self._callback_name(callback)
+            logger.info(
+                "Applying %s at epoch %d.",
+                callback_name,
+                epoch,
+            )
+            callback()
+        self._executed_epoch_calls.add(epoch)
+
+    @staticmethod
+    def _callback_name(callback: Callable) -> str:
+        if isinstance(callback, partial):
+            return Trainer._callback_name(callback.func)
+        return getattr(callback, "__name__", callback.__class__.__name__)
+
+    def enable_batch_norm_stats_freeze(self) -> None:
+        """Enable BN stats freezing for this and following epochs."""
+        self._bn_stats_freeze_active = True
+
     def _train_one_epoch(self, scaler: torch.GradScaler):
         args = self.args
         epoch_loss = 0.0
@@ -345,16 +385,7 @@ class Trainer:
         progress_bar.set_postfix(step=self.state.global_step, loss=f"{0:.4f}")
 
         self.model.model.train(True)
-        if (
-            args.freeze_bn_stats_epoch is not None
-            and self.state.epoch >= args.freeze_bn_stats_epoch
-        ):
-            if not self._bn_stats_frozen:
-                logger.info(
-                    "Freezing BatchNorm stats starting at epoch %d.",
-                    self.state.epoch,
-                )
-                self._bn_stats_frozen = True
+        if self._bn_stats_freeze_active:
             self._freeze_batch_norm_stats()
 
         for input, target in progress_bar:

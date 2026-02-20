@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, fields
 from enum import Enum
-from typing import Optional
+from typing import Optional, Any, Callable
 
 from .utils import SaveStrategy, EvaluationStrategy, LoggingStrategy
 
@@ -69,6 +69,10 @@ class TrainingArguments:
         freeze_bn_stats_epoch (int, optional):
             Freeze BatchNorm running statistics starting at this epoch (1-based).
             Default: None (do not freeze).
+        epoch_calls (dict[int, callable | list[callable]], optional):
+            One-time callbacks triggered at the start of the given epoch (1-based).
+            This field is runtime-only and is intentionally excluded from JSON
+            serialization.
     """
 
     output_dir: Optional[str] = None
@@ -86,6 +90,7 @@ class TrainingArguments:
     logging_steps: int = 100
     tqdm_steps: int = 300
     freeze_bn_stats_epoch: Optional[int] = None
+    epoch_calls: Optional[dict[int, Callable[[], None] | list[Callable[[], None]]]] = None
 
     def __post_init__(self):
         if self.output_dir is None:
@@ -94,6 +99,35 @@ class TrainingArguments:
                 "No output directory specified, defaulting to 'trainer_output'. "
                 "To change this behavior, specify --output_dir when creating TrainingArguments."
             )
+        if self.epoch_calls is not None:
+            normalized: dict[int, list[Callable[[], None]]] = {}
+            for epoch, callbacks in self.epoch_calls.items():
+                if not isinstance(epoch, int) or epoch < 1:
+                    raise ValueError("epoch_calls keys must be positive integers (1-based epochs).")
+                if callable(callbacks):
+                    normalized[epoch] = [callbacks]
+                    continue
+                if isinstance(callbacks, list) and all(callable(cb) for cb in callbacks):
+                    normalized[epoch] = callbacks
+                    continue
+                raise TypeError(
+                    "Each epoch_calls value must be a callable or a list of callables."
+                )
+            self.epoch_calls = normalized
+
+    def _serialize(self, value: Any) -> Any:
+        if isinstance(value, Enum):
+            return value.value
+        if isinstance(value, list):
+            return [self._serialize(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._serialize(v) for k, v in value.items()}
+        if hasattr(value, "__dataclass_fields__"):
+            return {
+                field.name: self._serialize(getattr(value, field.name))
+                for field in fields(value)
+            }
+        return value
 
     def to_dict(self):
         """
@@ -105,12 +139,10 @@ class TrainingArguments:
             for field in fields(self)
             if field.init
         }
+        # Runtime-only callbacks are intentionally not serialized.
+        d.pop("epoch_calls", None)
 
-        for k, v in d.items():
-            if isinstance(v, Enum):
-                d[k] = v.value
-
-        return d
+        return {k: self._serialize(v) for k, v in d.items()}
 
     def to_json_string(self):
         """

@@ -311,6 +311,13 @@ class QuantResUnit(nn.Module):
             prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
             approx_rescaled = (prod_rounded >> self.fixed_point_bits).to(identity.value.dtype)
             identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
+        elif self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
+            # Approximate scale ratio to nearest power of two
+            tiny = torch.finfo(scale_ratio.dtype).tiny
+            scale_abs = scale_ratio.abs().clamp_min(tiny)
+            nearest_exp = torch.round(torch.log2(scale_abs))
+            power_of_two_scale = torch.pow(2, nearest_exp)
+            identity_rescaled = identity.value * power_of_two_scale
         else:
             identity_rescaled = identity.value * scale_ratio
         result = QuantTensor(x.value + identity_rescaled, x.scale, None)
