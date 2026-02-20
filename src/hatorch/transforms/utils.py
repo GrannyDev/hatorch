@@ -19,7 +19,7 @@ from hatorch.layers.quantized_dropout import QuantDropout
 from hatorch.layers.quantized_resunit import QuantResUnit
 from hatorch.layers.quantize import Quantize
 from hatorch.layers.dequantize import Dequantize
-from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig
+from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig, QuantizerSpec
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.lsq import LsqQuantizer, ScaleApproximation
 
@@ -384,6 +384,13 @@ def _replace_layers_recursive(
             _replace_layers_recursive(child, config, full_name, quantizable_layers, layer_index)
 
 
+def _create_weight_quantizer(_weight: torch.Tensor, spec: Optional[QuantizerSpec], num_channels: int):
+    """Create weight quantizer from specification."""
+    if spec is None:
+        return None
+    return spec.create_quantizer(num_channels)
+
+
 def _create_quant_conv2d(
     conv: nn.Conv2d,
     config: LayerQuantConfig,
@@ -399,9 +406,7 @@ def _create_quant_conv2d(
         QuantConv2d layer
     """
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    weight_quantizer = _create_weight_quantizer(conv.weight, config.weight_quantizer, conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
@@ -438,9 +443,7 @@ def _create_quant_conv_bn(
         QuantConvBn2d layer
     """
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    weight_quantizer = _create_weight_quantizer(conv.weight, config.weight_quantizer, conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
@@ -480,9 +483,7 @@ def _create_quant_conv_bn_relu(
         QuantConvBnReLU2d layer
     """
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    weight_quantizer = _create_weight_quantizer(conv.weight, config.weight_quantizer, conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
@@ -519,9 +520,7 @@ def _create_quant_conv_relu(
         QuantConvReLU2d layer
     """
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    weight_quantizer = _create_weight_quantizer(conv.weight, config.weight_quantizer, conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
@@ -586,9 +585,7 @@ def _create_quant_from_convblock(
     has_activ = hasattr(convblock, 'activ') and isinstance(convblock.activ, nn.ReLU)
     
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(conv.out_channels)
+    weight_quantizer = _create_weight_quantizer(conv.weight, config.weight_quantizer, conv.out_channels)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:
@@ -727,7 +724,11 @@ def _create_quant_resunit(
     if conv1_config.weight_quantizer is not None:
         # Get out_channels from conv1
         out_channels = resunit.body.conv1.conv.out_channels
-        conv1_weight_quantizer = conv1_config.weight_quantizer.create_quantizer(out_channels)
+        conv1_weight_quantizer = _create_weight_quantizer(
+            resunit.body.conv1.conv.weight,
+            conv1_config.weight_quantizer,
+            out_channels,
+        )
     
     conv1_activation_quantizer = None
     if conv1_config.activation_quantizer is not None:
@@ -742,7 +743,11 @@ def _create_quant_resunit(
     if conv2_config.weight_quantizer is not None:
         # Get out_channels from conv2
         out_channels = resunit.body.conv2.conv.out_channels
-        conv2_weight_quantizer = conv2_config.weight_quantizer.create_quantizer(out_channels)
+        conv2_weight_quantizer = _create_weight_quantizer(
+            resunit.body.conv2.conv.weight,
+            conv2_config.weight_quantizer,
+            out_channels,
+        )
     
     conv2_activation_quantizer = None
     if conv2_config.activation_quantizer is not None:
@@ -751,7 +756,7 @@ def _create_quant_resunit(
     conv2_bias_quantizer = None
     if conv2_config.bias_quantizer is not None:
         conv2_bias_quantizer = conv2_config.bias_quantizer
-    
+
     # Create QuantResUnit using factory method, pass conv2_config for identity
     return QuantResUnit.from_resunit(
         resunit,
@@ -784,9 +789,7 @@ def _create_quant_linear(
         QuantLinear layer
     """
     # Create quantizers from config
-    weight_quantizer = None
-    if config.weight_quantizer is not None:
-        weight_quantizer = config.weight_quantizer.create_quantizer(linear.out_features)
+    weight_quantizer = _create_weight_quantizer(linear.weight, config.weight_quantizer, linear.out_features)
     
     activation_quantizer = None
     if config.activation_quantizer is not None:

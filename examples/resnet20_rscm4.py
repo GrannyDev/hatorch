@@ -24,6 +24,9 @@ LR = 0.001
 ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 4
+AUTO_WEIGHT_CODEBOOK_BITS = 4
+AUTO_WEIGHT_TARGET_MIN = -16
+AUTO_WEIGHT_TARGET_MAX = 15
 FREEZE_SCALE_EPOCH = 1
 FREEZE_BN_EPOCH = 5
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
@@ -97,10 +100,10 @@ def main():
                 transforms_utils.freeze_batch_norm_stats,
                 model.model,
             ),
-            FREEZE_SCALE_EPOCH: partial(
-                transforms_utils.freeze_lsq_scales_and_set_power_of_two,
-                model.model,
-            )
+            # FREEZE_SCALE_EPOCH: partial(
+            #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
+            #     model.model,
+            # )
         },
     )
 

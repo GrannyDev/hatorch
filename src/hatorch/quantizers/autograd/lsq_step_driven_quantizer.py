@@ -37,11 +37,36 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
             scale = scale.view(new_shape)
         scaled = (x - zp) / scale  # scale
 
-        # Find the nearest target constant for each element
-        extended_targets = targets.unsqueeze(0).unsqueeze(0)
-        extended_weights = torch.clamp(scaled, qn, qp).unsqueeze(-1)
-        differences = torch.abs(extended_weights - extended_targets)
-        rounded = targets[torch.argmin(differences, dim=-1)]
+        # Find the nearest target constant for each element.
+        # targets:
+        # - 1D: shared targets for all channels
+        # - 2D: per-channel targets [channels, num_levels]
+        clamped_c_first = torch.movedim(torch.clamp(scaled, qn, qp), channel_dim, 0)
+        channels = clamped_c_first.shape[0]
+
+        if targets.ndim == 1:
+            targets_per_channel = targets.unsqueeze(0).expand(channels, -1)
+        elif targets.ndim == 2:
+            if channels != targets.shape[0]:
+                raise ValueError(
+                    "Per-channel targets first dimension must match channel count "
+                    f"(got targets={targets.shape}, channel_dim={channel_dim}, x={scaled.shape})."
+                )
+            targets_per_channel = targets
+        else:
+            raise ValueError("targets must be 1D or 2D")
+
+        num_levels = targets_per_channel.shape[1]
+        target_shape = [channels] + [1] * (clamped_c_first.ndim - 1) + [num_levels]
+        targets_expanded = targets_per_channel.view(*target_shape)
+        differences = torch.abs(clamped_c_first.unsqueeze(-1) - targets_expanded)
+        indices = torch.argmin(differences, dim=-1, keepdim=True)
+        rounded_c_first = torch.gather(
+            targets_expanded.expand(*clamped_c_first.shape, num_levels),
+            dim=-1,
+            index=indices,
+        ).squeeze(-1)
+        rounded = torch.movedim(rounded_c_first, 0, channel_dim)
         # save what backward needs
         ctx.save_for_backward(scaled, scale)
         ctx.other = (qn, qp, channel_dim)

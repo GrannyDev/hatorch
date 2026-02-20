@@ -231,6 +231,9 @@ def mixed_precision_config(
     per_channel_weights: bool = False,
     scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
     fixed_point_bits: int = 8,
+    auto_determine_weights: Optional[int] = None,
+    auto_determine_weights_min: Optional[int] = None,
+    auto_determine_weights_max: Optional[int] = None,
 ) -> LayerQuantConfig:
     """
     Create a mixed-precision quantization configuration.
@@ -243,21 +246,47 @@ def mixed_precision_config(
         per_channel_weights: Whether to use per-channel quantization for weights
         scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
         fixed_point_bits: Number of fractional bits for fixed-point approximation
+        auto_determine_weights: If provided, automatically determine non-uniform
+            weight targets from floating-point weights using 2**N levels, where
+            N is this value.
+        auto_determine_weights_min: Minimum integer target value for
+            auto-determined non-uniform weights (optional).
+        auto_determine_weights_max: Maximum integer target value for
+            auto-determined non-uniform weights (optional).
         
     Returns:
         LayerQuantConfig with specified bit widths
     """
+    if auto_determine_weights is not None and auto_determine_weights < 1:
+        raise ValueError("auto_determine_weights must be >= 1")
+    if (auto_determine_weights_min is None) != (auto_determine_weights_max is None):
+        raise ValueError(
+            "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
+        )
+    if (
+        auto_determine_weights_min is not None
+        and auto_determine_weights_max is not None
+        and auto_determine_weights_min >= auto_determine_weights_max
+    ):
+        raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+
+    weight_kwargs = {
+        'bit_width': auto_determine_weights if auto_determine_weights is not None else weight_bits,
+        'signed': True,
+        'scale_approximation': scale_approximation,
+        'fixed_point_bits': fixed_point_bits,
+    }
+    if auto_determine_weights is not None:
+        weight_kwargs['auto_determine_weights'] = auto_determine_weights
+        weight_kwargs['auto_determine_weights_min'] = auto_determine_weights_min
+        weight_kwargs['auto_determine_weights_max'] = auto_determine_weights_max
+
     weight_spec = QuantizerSpec(
         quantizer_class=LsqQuantizer,
         is_activation=False,
         symmetric=True,
         per_channel=per_channel_weights,
-        kwargs={
-            'bit_width': weight_bits,
-            'signed': True,
-            'scale_approximation': scale_approximation,
-            'fixed_point_bits': fixed_point_bits,
-        }
+        kwargs=weight_kwargs
     )
     
     activation_spec = QuantizerSpec(
@@ -295,6 +324,9 @@ def create_model_config_with_edge_layers(
     scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
     fixed_point_bits: int = 8,
     fold_batch_norm: bool = True,
+    auto_determine_weights: Optional[int] = None,
+    auto_determine_weights_min: Optional[int] = None,
+    auto_determine_weights_max: Optional[int] = None,
 ) -> ModelQuantConfig:
     """
     Create a ModelQuantConfig with separate bit widths for first and last layers.
@@ -316,6 +348,14 @@ def create_model_config_with_edge_layers(
         scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
         fixed_point_bits: Number of fractional bits for fixed-point approximation
         fold_batch_norm: Whether to fold BN into conv during QAT
+        auto_determine_weights: If provided, auto-determines non-uniform weight
+            targets using 2**N levels from floating-point weights. This overrides
+            default_weight_bits. If first/last weight bits are explicitly set,
+            those explicit values take precedence for those edge layers.
+        auto_determine_weights_min: Minimum integer target value for
+            auto-determined non-uniform weights (optional).
+        auto_determine_weights_max: Maximum integer target value for
+            auto-determined non-uniform weights (optional).
         
     Returns:
         ModelQuantConfig with separate configurations for first, middle, and last layers
@@ -329,41 +369,73 @@ def create_model_config_with_edge_layers(
         ...     last_layer_weight_bits=8,
         ... )
     """
+    if auto_determine_weights is not None and auto_determine_weights < 1:
+        raise ValueError("auto_determine_weights must be >= 1")
+    if (auto_determine_weights_min is None) != (auto_determine_weights_max is None):
+        raise ValueError(
+            "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
+        )
+    if (
+        auto_determine_weights_min is not None
+        and auto_determine_weights_max is not None
+        and auto_determine_weights_min >= auto_determine_weights_max
+    ):
+        raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+
+    default_weight_setting = (
+        auto_determine_weights if auto_determine_weights is not None else default_weight_bits
+    )
+
     # Create default config for middle layers
     default_config = mixed_precision_config(
-        weight_bits=default_weight_bits,
+        weight_bits=default_weight_setting,
         activation_bits=default_activation_bits,
         bias_bits=bias_bits,
         affine_activations=affine_activations,
         per_channel_weights=per_channel_weights,
         scale_approximation=scale_approximation,
         fixed_point_bits=fixed_point_bits,
+        auto_determine_weights=auto_determine_weights,
+        auto_determine_weights_min=auto_determine_weights_min,
+        auto_determine_weights_max=auto_determine_weights_max,
     )
     
     # Create first layer config if any parameter is specified
     first_layer_config = None
     if first_layer_weight_bits is not None or first_layer_activation_bits is not None:
+        first_weight_bits = (
+            first_layer_weight_bits if first_layer_weight_bits is not None else default_weight_setting
+        )
         first_layer_config = mixed_precision_config(
-            weight_bits=first_layer_weight_bits if first_layer_weight_bits is not None else default_weight_bits,
+            weight_bits=first_weight_bits,
             activation_bits=first_layer_activation_bits if first_layer_activation_bits is not None else default_activation_bits,
             bias_bits=bias_bits,
             affine_activations=affine_activations,
             per_channel_weights=per_channel_weights,
             scale_approximation=scale_approximation,
             fixed_point_bits=fixed_point_bits,
+            auto_determine_weights=auto_determine_weights if first_layer_weight_bits is None else None,
+            auto_determine_weights_min=auto_determine_weights_min if first_layer_weight_bits is None else None,
+            auto_determine_weights_max=auto_determine_weights_max if first_layer_weight_bits is None else None,
         )
     
     # Create last layer config if any parameter is specified
     last_layer_config = None
     if last_layer_weight_bits is not None or last_layer_activation_bits is not None:
+        last_weight_bits = (
+            last_layer_weight_bits if last_layer_weight_bits is not None else default_weight_setting
+        )
         last_layer_config = mixed_precision_config(
-            weight_bits=last_layer_weight_bits if last_layer_weight_bits is not None else default_weight_bits,
+            weight_bits=last_weight_bits,
             activation_bits=last_layer_activation_bits if last_layer_activation_bits is not None else default_activation_bits,
             bias_bits=bias_bits,
             affine_activations=affine_activations,
             per_channel_weights=per_channel_weights,
             scale_approximation=scale_approximation,
             fixed_point_bits=fixed_point_bits,
+            auto_determine_weights=auto_determine_weights if last_layer_weight_bits is None else None,
+            auto_determine_weights_min=auto_determine_weights_min if last_layer_weight_bits is None else None,
+            auto_determine_weights_max=auto_determine_weights_max if last_layer_weight_bits is None else None,
         )
     
     return ModelQuantConfig(
