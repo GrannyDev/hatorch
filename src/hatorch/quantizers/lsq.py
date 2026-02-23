@@ -117,21 +117,12 @@ class LsqQuantizer(BaseQuantizer):
         # Calculate quantization range [qn, qp]
         self.is_non_uniform_bitwidth = isinstance(bit_width, Tensor)
         if self.is_non_uniform_bitwidth:
-            if self.auto_determine_weights is not None:
-                raise ValueError("Cannot use tensor bit_width together with auto_determine_weights.")
-            self.qn = float(bit_width.min().item())
-            self.qp = float(bit_width.max().item())
+            self.qn = bit_width.min().item()
+            self.qp = bit_width.max().item()
         else:
             if self.auto_determine_weights is not None:
-                if self.auto_determine_weights_min is not None and self.auto_determine_weights_max is not None:
-                    self.qn = float(self.auto_determine_weights_min)
-                    self.qp = float(self.auto_determine_weights_max)
-                elif signed:
-                    self.qn = float(-(2 ** (self.auto_determine_weights - 1)))
-                    self.qp = float(2 ** (self.auto_determine_weights - 1) - 1)
-                else:
-                    self.qn = 0.0
-                    self.qp = float(2 ** self.auto_determine_weights - 1)
+                self.qn = self.auto_determine_weights_min
+                self.qp = self.auto_determine_weights_max
             elif signed:
                 self.qn = -(2 ** (bit_width - 1))
                 self.qp = 2 ** (bit_width - 1) - 1
@@ -163,7 +154,7 @@ class LsqQuantizer(BaseQuantizer):
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
 
     @staticmethod
-    def _fit_kmeans_1d(values: Tensor, num_levels: int, max_iters: int = 25) -> Tensor:
+    def _fit_kmeans_1d(values: Tensor, num_levels: int, max_iters: int = 100) -> Tensor:
         flat = values.reshape(-1)
         flat = flat[torch.isfinite(flat)]
         if flat.numel() == 0:
@@ -195,17 +186,6 @@ class LsqQuantizer(BaseQuantizer):
                 break
             centers = new_centers
         return centers
-
-    def _auto_target_bounds(self) -> tuple[int, int]:
-        if self.auto_determine_weights_min is not None and self.auto_determine_weights_max is not None:
-            qn, qp = int(self.auto_determine_weights_min), int(self.auto_determine_weights_max)
-        elif self.signed:
-            qn, qp = -(2 ** (self.auto_determine_weights - 1)), 2 ** (self.auto_determine_weights - 1) - 1
-        else:
-            qn, qp = 0, 2 ** self.auto_determine_weights - 1
-        if not (qn <= 0 <= qp):
-            raise ValueError("Auto target range must include 0.")
-        return qn, qp
 
     @staticmethod
     def _rescale_centroids_to_range(centers: Tensor, qn: int, qp: int) -> Tensor:
@@ -249,41 +229,51 @@ class LsqQuantizer(BaseQuantizer):
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
 
-    def _determine_auto_weight_targets(self, x: Tensor, init_scale: Tensor) -> Tensor:
+    def _determine_auto_weight_targets(self, x: Tensor) -> Tensor:
         num_levels = 1 << self.auto_determine_weights
-        qn_base, qp_base = self._auto_target_bounds()
-
         if self.per_channel:
-            scale = init_scale.view(-1, *([1] * (x.ndim - 1)))
-            scaled = (x / scale).view(x.shape[0], -1)
+            scale = self.scale.view(-1, *([1] * (x.ndim - 1)))
+            zero_point = self.zero_point.view(-1, *([1] * (x.ndim - 1)))
+            flat = x.view(x.shape[0], -1)
             targets = []
-            for channel_idx in range(scaled.shape[0]):
-                centers = self._fit_kmeans_1d(scaled[channel_idx], num_levels)
-                centers = self._rescale_centroids_to_range(centers, qn_base, qp_base)
-                centers = self._round_to_unique_integer_centroids(centers, qn_base, qp_base)
+            for channel_idx in range(flat.shape[0]):
+                centers = self._fit_kmeans_1d(flat[channel_idx], num_levels)
+                centers = (centers - zero_point[channel_idx].view(-1)) / scale[channel_idx].view(-1)
+                centers = centers.clamp(
+                    min=self.auto_determine_weights_min,
+                    max=self.auto_determine_weights_max,
+                )
+                centers = self._round_to_unique_integer_centroids(
+                    centers,
+                    self.auto_determine_weights_min,
+                    self.auto_determine_weights_max,
+                )
                 targets.append(torch.sort(centers).values)
             return torch.stack(targets, dim=0)
 
-        scaled = x / init_scale
-        centers = self._fit_kmeans_1d(scaled, num_levels)
-        centers = self._rescale_centroids_to_range(centers, qn_base, qp_base)
-        centers = self._round_to_unique_integer_centroids(centers, qn_base, qp_base)
+        centers = self._fit_kmeans_1d(x, num_levels)
+        centers = (centers - self.zero_point) / self.scale
+        centers = centers.clamp(
+            min=self.auto_determine_weights_min,
+            max=self.auto_determine_weights_max,
+        )
+        centers = self._round_to_unique_integer_centroids(
+            centers,
+            self.auto_determine_weights_min,
+            self.auto_determine_weights_max,
+        )
         return torch.sort(centers).values
 
     def _initialize_auto_weight_targets(self, x: Tensor, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
-        with torch.no_grad():
-            base_level_count = max(abs(self.qp), abs(self.qn))
-            init_scale = torch.max(abs(mean_v - 3 * std_v), abs(mean_v + 3 * std_v)) / base_level_count
-            init_scale = init_scale.clamp_min(1e-8)
-
-            targets = self._determine_auto_weight_targets(x, init_scale).to(self.scale.device).detach()
-            self.bit_width = targets
-            self.is_non_uniform_bitwidth = True
-            self.qn = float(targets.min().item())
-            self.qp = float(targets.max().item())
-
-            # Re-initialize LSQ scale with updated effective levels from learned targets.
+        # reuse LSQ+ scale initialization to avoid mismatched scales between auto-determined targets and quantizer scale
+        for _ in range(2):  # Try twice to handle potential outliers affecting scale initialization
             self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+
+            with torch.no_grad():
+                targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
+                self.bit_width = targets
+                self.qn = float(targets.min().item())
+                self.qp = float(targets.max().item())
 
     @override
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
@@ -351,19 +341,12 @@ class LsqQuantizer(BaseQuantizer):
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
-        
-        g = 1.0 / math.sqrt(n * self.qp)
+        g = 1.0 / math.sqrt(n * max(abs(self.qn), abs(self.qp)))
         return g
 
     def _effective_level_count(self) -> Tensor | int:
-        if self.is_non_uniform_bitwidth:
-            # Shared non-uniform targets.
-            if self.bit_width.ndim <= 1:
-                return max(abs(self.qp), abs(self.qn))
-            # Per-channel non-uniform targets: [channels, levels].
-            qn_c = self.bit_width.min(dim=1).values
-            qp_c = self.bit_width.max(dim=1).values
-            return torch.maximum(qn_c.abs(), qp_c.abs())
+        if self.is_non_uniform_bitwidth or self.auto_determine_weights is not None:
+            return max(abs(self.qp), abs(self.qn))
         return 2 ** (self.bit_width - 1)
 
     def scale_zp_initializer(self, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
@@ -428,18 +411,6 @@ class LsqQuantizer(BaseQuantizer):
                     elif x.ndim == 2:  # Linear: [B, features]
                         in_scale = in_scale.view(1, -1)
                 x = x * in_scale
-
-        # Auto-compute g on first forward pass if needed
-        if not bool(self._g_computed) and self.auto_compute_g:
-            g_value = torch.tensor(
-                self._compute_g_from_tensor(x),
-                device=self.scale.device,
-                dtype=torch.float32,
-            )
-            self.g.copy_(g_value)
-            self._g_computed.fill_(True)
-            # Log the computed g value
-            # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
         
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized:
@@ -454,15 +425,28 @@ class LsqQuantizer(BaseQuantizer):
                 std_v = x.std()
                 max_v = x.max()
                 min_v = x.min()
-            if self.auto_determine_weights is not None and not self.is_non_uniform_bitwidth:
+            if self.auto_determine_weights is not None and not self.is_activation:
                 self._initialize_auto_weight_targets(x, mean_v, std_v, max_v, min_v)
             else:
                 self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
+        # Auto-compute g on first forward pass if needed
+        if not bool(self._g_computed) and self.auto_compute_g:
+            print(self.qp, self.is_activation)
+            g_value = torch.tensor(
+                self._compute_g_from_tensor(x),
+                device=self.scale.device,
+                dtype=torch.float32,
+            )
+            self.g.copy_(g_value)
+            self._g_computed.fill_(True)
+            # Log the computed g value
+            # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
+
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
-        if self.is_non_uniform_bitwidth:
+        if self.is_non_uniform_bitwidth or self.auto_determine_weights is not None:
             targets = self.bit_width.to(x.device) if isinstance(self.bit_width, Tensor) else self.bit_width
             quant_value = LsqStepDrivenQuantizer.apply(
                 x,

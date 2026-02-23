@@ -17,18 +17,19 @@ from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 40
-EXTRA_EPOCHS = 10
+EPOCHS = 20
+EXTRA_EPOCHS = 0
+CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.001
 ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -16
-AUTO_WEIGHT_TARGET_MAX = 15
+AUTO_WEIGHT_TARGET_MIN = -10
+AUTO_WEIGHT_TARGET_MAX = 11
 FREEZE_SCALE_EPOCH = 1
-FREEZE_BN_EPOCH = 5
+FREEZE_BN_EPOCH = 3
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
 OUTPUT_DIR = "results/RESNET20/"
 
@@ -40,7 +41,7 @@ LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 def main():
     # Set seed BEFORE any model operations
-    # enable_full_determinism(42)
+    enable_full_determinism(42)
 
     model = ResNet20(DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
@@ -63,6 +64,9 @@ def main():
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
         scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
+        auto_determine_weights=AUTO_WEIGHT_CODEBOOK_BITS,
+        auto_determine_weights_min=AUTO_WEIGHT_TARGET_MIN,
+        auto_determine_weights_max=AUTO_WEIGHT_TARGET_MAX,
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
@@ -114,7 +118,7 @@ def main():
         valid_loader,
         optimizer,
         loss_fn,
-        lr_scheduler=scheduler,
+        lr_scheduler=cosine_scheduler,
         args=args,
     )
 
@@ -122,7 +126,7 @@ def main():
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
     optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=2, tqdm_steps=50)
+    trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
     # Execute training
     trainer.train()

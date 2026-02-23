@@ -46,15 +46,8 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
 
         if targets.ndim == 1:
             targets_per_channel = targets.unsqueeze(0).expand(channels, -1)
-        elif targets.ndim == 2:
-            if channels != targets.shape[0]:
-                raise ValueError(
-                    "Per-channel targets first dimension must match channel count "
-                    f"(got targets={targets.shape}, channel_dim={channel_dim}, x={scaled.shape})."
-                )
-            targets_per_channel = targets
         else:
-            raise ValueError("targets must be 1D or 2D")
+            targets_per_channel = targets
 
         num_levels = targets_per_channel.shape[1]
         target_shape = [channels] + [1] * (clamped_c_first.ndim - 1) + [num_levels]
