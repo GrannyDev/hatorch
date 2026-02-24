@@ -312,7 +312,7 @@ class LsqQuantizer(BaseQuantizer):
                     self.zero_point.requires_grad_(False)
         return self
     
-    def _compute_g_from_tensor(self, x: Tensor) -> float:
+    def _compute_g_from_tensor(self, x: Tensor) -> float | Tensor:
         """
         Compute gradient scale factor g according to LSQ paper.
         
@@ -326,7 +326,12 @@ class LsqQuantizer(BaseQuantizer):
             Computed g value
         """
         import math
-        
+
+        if not self.is_activation and self.per_channel and self.auto_determine_weights is not None:
+            qmax = self.bit_width.to(x.device).abs().amax(dim=1)
+            n = x.numel()
+            return 1.0 / torch.sqrt(n * qmax)
+
         if self.is_activation:
             # Activation quantization - use number of channels
             # For activations with shape [B, C, H, W], use C
@@ -432,13 +437,16 @@ class LsqQuantizer(BaseQuantizer):
 
         # Auto-compute g on first forward pass if needed
         if not bool(self._g_computed) and self.auto_compute_g:
-            print(self.qp, self.is_activation)
-            g_value = torch.tensor(
-                self._compute_g_from_tensor(x),
-                device=self.scale.device,
-                dtype=torch.float32,
-            )
-            self.g.copy_(g_value)
+            computed_g = self._compute_g_from_tensor(x)
+            if isinstance(computed_g, Tensor):
+                g_value = computed_g.to(device=self.scale.device, dtype=torch.float32)
+            else:
+                g_value = torch.tensor(computed_g, device=self.scale.device, dtype=torch.float32)
+
+            if self.g.shape != g_value.shape:
+                self.g = g_value.detach().clone()
+            else:
+                self.g.copy_(g_value)
             self._g_computed.fill_(True)
             # Log the computed g value
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")

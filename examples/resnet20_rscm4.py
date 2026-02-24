@@ -26,10 +26,10 @@ ETA_MIN = 0.00001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -10
-AUTO_WEIGHT_TARGET_MAX = 11
+AUTO_WEIGHT_TARGET_MIN = -64
+AUTO_WEIGHT_TARGET_MAX = 63
 FREEZE_SCALE_EPOCH = 1
-FREEZE_BN_EPOCH = 3
+FREEZE_BN_EPOCH = 5
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
 OUTPUT_DIR = "results/RESNET20/"
 
@@ -55,8 +55,8 @@ def main():
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=False,
-        per_channel_weights=False,
+        affine_activations=True,
+        per_channel_weights=True,
         fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
