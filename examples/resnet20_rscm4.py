@@ -13,13 +13,13 @@ from hatorch.train import (
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import create_model_config_with_edge_layers
+from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits, manual_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 20
+EPOCHS = 1
 EXTRA_EPOCHS = 0
-CALIBRATION_EPOCHS = 1
+CALIBRATION_EPOCHS = 0
 DEVICE = "cuda"
 LR = 0.001
 ETA_MIN = 0.00001
@@ -48,7 +48,11 @@ def main():
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=NU_STEPS,
+        default_weight_bits=auto_weight_bits(
+            codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
+            target_min=AUTO_WEIGHT_TARGET_MIN,
+            target_max=AUTO_WEIGHT_TARGET_MAX,
+        ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
         first_layer_activation_bits=FIRST_LAYER_ACTIVATION_BITS,
@@ -64,9 +68,6 @@ def main():
         # - ScaleApproximation.FIXED_POINT: Fixed-point with configurable precision
         scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
-        auto_determine_weights=AUTO_WEIGHT_CODEBOOK_BITS,
-        auto_determine_weights_min=AUTO_WEIGHT_TARGET_MIN,
-        auto_determine_weights_max=AUTO_WEIGHT_TARGET_MAX,
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)

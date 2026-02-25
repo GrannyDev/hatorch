@@ -151,6 +151,122 @@ class ModelQuantConfig:
         return base_config
 
 
+@dataclass(frozen=True)
+class ManualWeightBits:
+    """Explicit manual weight quantization settings."""
+
+    bits: int | Tensor
+
+
+@dataclass(frozen=True)
+class AutoWeightBits:
+    """Auto-determined non-uniform weight quantization settings."""
+
+    codebook_bits: int
+    target_min: Optional[int] = None
+    target_max: Optional[int] = None
+
+
+def manual_weight_bits(bits: int | Tensor) -> ManualWeightBits:
+    """
+    Build explicit manual weight quantization settings.
+
+    Args:
+        bits: Manual weight quantization setting (e.g., LSQ bit width or non-uniform steps tensor)
+    """
+    if bits is None:
+        raise ValueError("Manual weight settings require `bits` (e.g., LSQ_BITS or NU_STEPS).")
+    return ManualWeightBits(bits=bits)
+
+
+def auto_weight_bits(
+    codebook_bits: int,
+    target_min: Optional[int] = None,
+    target_max: Optional[int] = None,
+) -> AutoWeightBits:
+    """
+    Build explicit auto weight quantization settings.
+
+    Args:
+        codebook_bits: Number of bits used to define 2**N auto-determined levels
+        target_min: Optional minimum integer target value
+        target_max: Optional maximum integer target value
+    """
+    if codebook_bits < 1:
+        raise ValueError("codebook_bits must be >= 1")
+    if (target_min is None) != (target_max is None):
+        raise ValueError("target_min and target_max must be both set or both None.")
+    if target_min is not None and target_max is not None and target_min >= target_max:
+        raise ValueError("target_min must be smaller than target_max.")
+    return AutoWeightBits(codebook_bits=codebook_bits, target_min=target_min, target_max=target_max)
+
+
+def _resolve_weight_settings(
+    weight_bits: int | Tensor | ManualWeightBits | AutoWeightBits,
+    auto_determine_weights: Optional[int] = None,
+    auto_determine_weights_min: Optional[int] = None,
+    auto_determine_weights_max: Optional[int] = None,
+) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int]]:
+    """
+    Resolve manual/auto weight settings.
+
+    Returns:
+        Tuple of (effective_bit_width_or_steps, auto_bits, auto_min, auto_max)
+    """
+    has_legacy_auto_args = any(
+        value is not None
+        for value in (auto_determine_weights, auto_determine_weights_min, auto_determine_weights_max)
+    )
+
+    if isinstance(weight_bits, (ManualWeightBits, AutoWeightBits)) and has_legacy_auto_args:
+        raise ValueError(
+            "Do not mix explicit weight mode wrappers with legacy auto_determine_weights arguments."
+        )
+
+    if isinstance(weight_bits, ManualWeightBits):
+        if weight_bits.bits is None:
+            raise ValueError("ManualWeightBits requires `bits` (e.g., LSQ_BITS or NU_STEPS).")
+        return weight_bits.bits, None, None, None
+
+    if isinstance(weight_bits, AutoWeightBits):
+        if weight_bits.codebook_bits < 1:
+            raise ValueError("AutoWeightBits.codebook_bits must be >= 1")
+        if (weight_bits.target_min is None) != (weight_bits.target_max is None):
+            raise ValueError("AutoWeightBits.target_min and target_max must be both set or both None.")
+        if (
+            weight_bits.target_min is not None
+            and weight_bits.target_max is not None
+            and weight_bits.target_min >= weight_bits.target_max
+        ):
+            raise ValueError("AutoWeightBits.target_min must be smaller than target_max.")
+        return (
+            weight_bits.codebook_bits,
+            weight_bits.codebook_bits,
+            weight_bits.target_min,
+            weight_bits.target_max,
+        )
+
+    if auto_determine_weights is None:
+        if auto_determine_weights_min is not None or auto_determine_weights_max is not None:
+            raise ValueError("auto_determine_weights must be set when min/max bounds are provided.")
+        return weight_bits, None, None, None
+
+    if auto_determine_weights < 1:
+        raise ValueError("auto_determine_weights must be >= 1")
+    if (auto_determine_weights_min is None) != (auto_determine_weights_max is None):
+        raise ValueError(
+            "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
+        )
+    if (
+        auto_determine_weights_min is not None
+        and auto_determine_weights_max is not None
+        and auto_determine_weights_min >= auto_determine_weights_max
+    ):
+        raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+
+    return auto_determine_weights, auto_determine_weights, auto_determine_weights_min, auto_determine_weights_max
+
+
 # Convenience functions for common configurations
 
 def uniform_8bit_config(
@@ -224,7 +340,7 @@ def uniform_8bit_config(
 
 
 def mixed_precision_config(
-    weight_bits: int | Tensor = 8,
+    weight_bits: int | Tensor | ManualWeightBits | AutoWeightBits = 8,
     activation_bits: int = 8,
     bias_bits: int = 32,
     affine_activations: bool = True,
@@ -239,7 +355,7 @@ def mixed_precision_config(
     Create a mixed-precision quantization configuration.
     
     Args:
-        weight_bits: Bit width for weights
+        weight_bits: Weight settings (manual int/Tensor or explicit wrappers)
         activation_bits: Bit width for activations
         bias_bits: Bit width for bias
         affine_activations: Whether activations are affine (affects symmetry)
@@ -257,29 +373,23 @@ def mixed_precision_config(
     Returns:
         LayerQuantConfig with specified bit widths
     """
-    if auto_determine_weights is not None and auto_determine_weights < 1:
-        raise ValueError("auto_determine_weights must be >= 1")
-    if (auto_determine_weights_min is None) != (auto_determine_weights_max is None):
-        raise ValueError(
-            "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
-        )
-    if (
-        auto_determine_weights_min is not None
-        and auto_determine_weights_max is not None
-        and auto_determine_weights_min >= auto_determine_weights_max
-    ):
-        raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+    resolved_weight_bits, resolved_auto_bits, resolved_auto_min, resolved_auto_max = _resolve_weight_settings(
+        weight_bits=weight_bits,
+        auto_determine_weights=auto_determine_weights,
+        auto_determine_weights_min=auto_determine_weights_min,
+        auto_determine_weights_max=auto_determine_weights_max,
+    )
 
     weight_kwargs = {
-        'bit_width': auto_determine_weights if auto_determine_weights is not None else weight_bits,
+        'bit_width': resolved_auto_bits if resolved_auto_bits is not None else resolved_weight_bits,
         'signed': True,
         'scale_approximation': scale_approximation,
         'fixed_point_bits': fixed_point_bits,
     }
-    if auto_determine_weights is not None:
-        weight_kwargs['auto_determine_weights'] = auto_determine_weights
-        weight_kwargs['auto_determine_weights_min'] = auto_determine_weights_min
-        weight_kwargs['auto_determine_weights_max'] = auto_determine_weights_max
+    if resolved_auto_bits is not None:
+        weight_kwargs['auto_determine_weights'] = resolved_auto_bits
+        weight_kwargs['auto_determine_weights_min'] = resolved_auto_min
+        weight_kwargs['auto_determine_weights_max'] = resolved_auto_max
 
     weight_spec = QuantizerSpec(
         quantizer_class=LsqQuantizer,
@@ -312,11 +422,11 @@ def mixed_precision_config(
 
 
 def create_model_config_with_edge_layers(
-    default_weight_bits: int | Tensor = 8,
+    default_weight_bits: int | Tensor | ManualWeightBits | AutoWeightBits = 8,
     default_activation_bits: int | Tensor = 8,
-    first_layer_weight_bits: int | Tensor = None,
+    first_layer_weight_bits: int | Tensor | ManualWeightBits | AutoWeightBits | None = None,
     first_layer_activation_bits: int = None,
-    last_layer_weight_bits: int | Tensor = None,
+    last_layer_weight_bits: int | Tensor | ManualWeightBits | AutoWeightBits | None = None,
     last_layer_activation_bits: int = None,
     bias_bits: int = 32,
     affine_activations: bool = True,
@@ -336,11 +446,13 @@ def create_model_config_with_edge_layers(
     and last layer (typically higher precision for classification logits).
     
     Args:
-        default_weight_bits: Bit width for weights in middle layers
+        default_weight_bits: Weight settings for middle layers. Can be:
+            - Manual setting: integer/Tensor, or manual_weight_bits(...)
+            - Auto setting: auto_weight_bits(...)
         default_activation_bits: Bit width for activations in middle layers
-        first_layer_weight_bits: Bit width for first layer weights (None = use default)
+        first_layer_weight_bits: Weight settings for first layer (None = use default)
         first_layer_activation_bits: Bit width for first layer activations (None = use default)
-        last_layer_weight_bits: Bit width for last layer weights (None = use default)
+        last_layer_weight_bits: Weight settings for last layer (None = use default)
         last_layer_activation_bits: Bit width for last layer activations (None = use default)
         bias_bits: Bit width for bias terms (typically high precision)
         affine_activations: Whether activations are affine (affects symmetry)
@@ -348,14 +460,12 @@ def create_model_config_with_edge_layers(
         scale_approximation: Scale approximation method (NONE, POWER_OF_TWO, FIXED_POINT)
         fixed_point_bits: Number of fractional bits for fixed-point approximation
         fold_batch_norm: Whether to fold BN into conv during QAT
-        auto_determine_weights: If provided, auto-determines non-uniform weight
-            targets using 2**N levels from floating-point weights. This overrides
-            default_weight_bits. If first/last weight bits are explicitly set,
-            those explicit values take precedence for those edge layers.
-        auto_determine_weights_min: Minimum integer target value for
-            auto-determined non-uniform weights (optional).
-        auto_determine_weights_max: Maximum integer target value for
-            auto-determined non-uniform weights (optional).
+        auto_determine_weights: Legacy compatibility argument. Prefer
+            default_weight_bits=auto_weight_bits(...).
+        auto_determine_weights_min: Legacy compatibility argument. Prefer
+            default_weight_bits=auto_weight_bits(...).
+        auto_determine_weights_max: Legacy compatibility argument. Prefer
+            default_weight_bits=auto_weight_bits(...).
         
     Returns:
         ModelQuantConfig with separate configurations for first, middle, and last layers
@@ -369,22 +479,24 @@ def create_model_config_with_edge_layers(
         ...     last_layer_weight_bits=8,
         ... )
     """
-    if auto_determine_weights is not None and auto_determine_weights < 1:
-        raise ValueError("auto_determine_weights must be >= 1")
-    if (auto_determine_weights_min is None) != (auto_determine_weights_max is None):
-        raise ValueError(
-            "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
-        )
-    if (
-        auto_determine_weights_min is not None
-        and auto_determine_weights_max is not None
-        and auto_determine_weights_min >= auto_determine_weights_max
-    ):
-        raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
-
-    default_weight_setting = (
-        auto_determine_weights if auto_determine_weights is not None else default_weight_bits
+    has_legacy_auto_args = any(
+        value is not None
+        for value in (auto_determine_weights, auto_determine_weights_min, auto_determine_weights_max)
     )
+    if has_legacy_auto_args:
+        if isinstance(default_weight_bits, (ManualWeightBits, AutoWeightBits)):
+            raise ValueError(
+                "Do not combine explicit default_weight_bits mode wrappers with legacy auto_determine_weights arguments."
+            )
+        if auto_determine_weights is None:
+            raise ValueError("auto_determine_weights must be set when min/max bounds are provided.")
+        default_weight_setting: int | Tensor | ManualWeightBits | AutoWeightBits = auto_weight_bits(
+            auto_determine_weights,
+            target_min=auto_determine_weights_min,
+            target_max=auto_determine_weights_max,
+        )
+    else:
+        default_weight_setting = default_weight_bits
 
     # Create default config for middle layers
     default_config = mixed_precision_config(
@@ -395,9 +507,6 @@ def create_model_config_with_edge_layers(
         per_channel_weights=per_channel_weights,
         scale_approximation=scale_approximation,
         fixed_point_bits=fixed_point_bits,
-        auto_determine_weights=auto_determine_weights,
-        auto_determine_weights_min=auto_determine_weights_min,
-        auto_determine_weights_max=auto_determine_weights_max,
     )
     
     # Create first layer config if any parameter is specified
@@ -414,9 +523,6 @@ def create_model_config_with_edge_layers(
             per_channel_weights=per_channel_weights,
             scale_approximation=scale_approximation,
             fixed_point_bits=fixed_point_bits,
-            auto_determine_weights=auto_determine_weights if first_layer_weight_bits is None else None,
-            auto_determine_weights_min=auto_determine_weights_min if first_layer_weight_bits is None else None,
-            auto_determine_weights_max=auto_determine_weights_max if first_layer_weight_bits is None else None,
         )
     
     # Create last layer config if any parameter is specified
@@ -433,9 +539,6 @@ def create_model_config_with_edge_layers(
             per_channel_weights=per_channel_weights,
             scale_approximation=scale_approximation,
             fixed_point_bits=fixed_point_bits,
-            auto_determine_weights=auto_determine_weights if last_layer_weight_bits is None else None,
-            auto_determine_weights_min=auto_determine_weights_min if last_layer_weight_bits is None else None,
-            auto_determine_weights_max=auto_determine_weights_max if last_layer_weight_bits is None else None,
         )
     
     return ModelQuantConfig(
