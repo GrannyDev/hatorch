@@ -10,28 +10,32 @@ from hatorch.train import (
     Trainer,
     TrainingArguments,
     SaveStrategy,
+    LogCodebookStatsCallback,
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits, manual_weight_bits
+from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
-EPOCHS = 1
+EPOCHS = 20
 EXTRA_EPOCHS = 0
-CALIBRATION_EPOCHS = 0
+CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.001
 ETA_MIN = 0.00001
+CODEBOOK_LR = 0.5
+CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -64
-AUTO_WEIGHT_TARGET_MAX = 63
+AUTO_WEIGHT_TARGET_MIN = -16
+AUTO_WEIGHT_TARGET_MAX = 15
 FREEZE_SCALE_EPOCH = 1
-FREEZE_BN_EPOCH = 5
+FREEZE_BN_EPOCH = 30
+DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
-OUTPUT_DIR = "results/RESNET20/"
+OUTPUT_DIR = "results/RESNET20_EX/"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -52,6 +56,7 @@ def main():
             codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
             target_min=AUTO_WEIGHT_TARGET_MIN,
             target_max=AUTO_WEIGHT_TARGET_MAX,
+            learnable_codebook=True,
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
@@ -59,8 +64,8 @@ def main():
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=True,
-        per_channel_weights=True,
+        affine_activations=False,
+        per_channel_weights=False,
         fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
@@ -79,25 +84,26 @@ def main():
 
     # print(model.model)
     loss_fn = torch.nn.CrossEntropyLoss()
+    # codebook_params = transforms_utils.get_lsq_learnable_parameters(
+    #     model.model,
+    #     include_scale=False,
+    #     include_codebook=True,
+    #     include_zero_point=False,
+    #     weights_only=True,
+    # )
+    # codebook_param_ids = {id(param) for param in codebook_params}
+    # base_params = [param for param in model.model.parameters() if id(param) not in codebook_param_ids]
+
     optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
+    # codebook_optimizer = torch.optim.SGD(codebook_params, lr=CODEBOOK_LR, momentum=0.9, weight_decay=0.0)
     cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
-    constant_scheduler = torch.optim.lr_scheduler.LinearLR(
-        optimizer,
-        start_factor=0.00001 / LR if LR != 0 else 0.0,
-        end_factor=0.000001 / LR if LR != 0 else 0.0,
-        total_iters=EXTRA_EPOCHS,
-    )
-    scheduler = torch.optim.lr_scheduler.SequentialLR(
-        optimizer,
-        schedulers=[cosine_scheduler, constant_scheduler],
-        milestones=[EPOCHS],
-    )
+    # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
 
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.NO,
-        overwrite_output_dir=False,
+        save_strategy=SaveStrategy.EPOCH,
+        overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
         epoch_calls={
@@ -120,8 +126,19 @@ def main():
         optimizer,
         loss_fn,
         lr_scheduler=cosine_scheduler,
+        # codebook_optimizer=codebook_optimizer,
+        # codebook_lr_scheduler=codebook_scheduler,
         args=args,
+        callbacks=[LogCodebookStatsCallback(weights_only=True)],
     )
+
+    if DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY:
+        trainer.disable_weight_decay_for_lsq_parameters(
+            include_scale=True,
+            include_codebook=False,
+            include_zero_point=False,
+            weights_only=True,
+        )
 
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths

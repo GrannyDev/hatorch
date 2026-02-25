@@ -57,6 +57,8 @@ class Trainer:
         args: TrainingArguments = None,
         lr_scheduler: Optional[LRScheduler] = None,
         callbacks: Optional[List[TrainerCallback]] = None,
+        codebook_optimizer: Optional[torch.optim.Optimizer] = None,
+        codebook_lr_scheduler: Optional[LRScheduler] = None,
     ):
         if args is None:
             logger.info("No `TrainingArguments`. Using default")
@@ -67,9 +69,21 @@ class Trainer:
         self.train_loader = train_loader
         self.valid_loader = valid_loader
         self.optimizer = optimizer
+        self.codebook_optimizer = codebook_optimizer
         self.compute_loss_func = compute_loss_func
         self.args = args
         self.lr_scheduler = lr_scheduler
+        self.codebook_lr_scheduler = codebook_lr_scheduler
+
+        if self.codebook_optimizer is not None:
+            base_ids = {id(p) for group in self.optimizer.param_groups for p in group["params"]}
+            codebook_ids = {id(p) for group in self.codebook_optimizer.param_groups for p in group["params"]}
+            overlap = base_ids & codebook_ids
+            if overlap:
+                raise ValueError(
+                    "optimizer and codebook_optimizer share parameters. "
+                    "Please provide disjoint parameter sets."
+                )
 
         if callbacks is None:
             self.callbacks = DEFAULT_CALLBACKS
@@ -372,6 +386,54 @@ class Trainer:
         """Enable BN stats freezing for this and following epochs."""
         self._bn_stats_freeze_active = True
 
+    def disable_weight_decay_for_lsq_parameters(
+        self,
+        include_scale: bool = True,
+        include_codebook: bool = True,
+        include_zero_point: bool = False,
+        weights_only: bool = True,
+        activations_only: bool = False,
+    ) -> int:
+        """
+        Move selected LSQ learnable parameters into optimizer groups with zero weight decay.
+
+        Args:
+            include_scale: Disable decay for LSQ scale parameters.
+            include_codebook: Disable decay for learnable auto-weight codebooks.
+            include_zero_point: Disable decay for learnable zero-points.
+            weights_only: Apply only to weight quantizers.
+            activations_only: Apply only to activation quantizers.
+
+        Returns:
+            Number of parameters moved to zero-decay groups.
+        """
+        lsq_params = transforms_utils.get_lsq_learnable_parameters(
+            self.model.model,
+            include_scale=include_scale,
+            include_codebook=include_codebook,
+            include_zero_point=include_zero_point,
+            weights_only=weights_only,
+            activations_only=activations_only,
+        )
+        moved = transforms_utils.set_optimizer_weight_decay_for_parameters(
+            self.optimizer,
+            lsq_params,
+            weight_decay=0.0,
+        )
+        if moved > 0 and self.lr_scheduler is not None and hasattr(self.lr_scheduler, "base_lrs"):
+            current_lrs = [group["lr"] for group in self.optimizer.param_groups]
+            self.lr_scheduler.base_lrs = current_lrs.copy()
+            if hasattr(self.lr_scheduler, "_last_lr"):
+                self.lr_scheduler._last_lr = current_lrs.copy()
+        logger.info(
+            "Disabled weight decay for %d LSQ parameters (scale=%s, codebook=%s, zero_point=%s).",
+            moved,
+            include_scale,
+            include_codebook,
+            include_zero_point,
+        )
+        return moved
+
     def _train_one_epoch(self, scaler: torch.GradScaler):
         args = self.args
         epoch_loss = 0.0
@@ -396,6 +458,8 @@ class Trainer:
             self.control.new_step()
 
             self.optimizer.zero_grad()
+            if self.codebook_optimizer is not None:
+                self.codebook_optimizer.zero_grad()
 
             # Enables autocasting for the forward pass (model + loss)
             with torch.autocast(device_type=self.device, enabled=args.amp):
@@ -407,6 +471,8 @@ class Trainer:
             # Exits the context manager before backward()
             scaler.scale(loss).backward()
             scaler.step(self.optimizer)
+            if self.codebook_optimizer is not None:
+                scaler.step(self.codebook_optimizer)
             scaler.update()
 
             step_loss = loss.item()
@@ -457,6 +523,8 @@ class Trainer:
 
         if self.lr_scheduler:
             self.lr_scheduler.step()
+        if self.codebook_lr_scheduler:
+            self.codebook_lr_scheduler.step()
 
         avg_epoch_loss = epoch_loss / len(self.train_loader)
 
@@ -534,6 +602,10 @@ class Trainer:
             checkpoint["torch_cuda_random_state_all"] = torch.cuda.get_rng_state_all()
         if self.lr_scheduler is not None:
             checkpoint["lr_scheduler_state_dict"] = self.lr_scheduler.state_dict()
+        if self.codebook_optimizer is not None:
+            checkpoint["codebook_optimizer_state_dict"] = self.codebook_optimizer.state_dict()
+        if self.codebook_lr_scheduler is not None:
+            checkpoint["codebook_lr_scheduler_state_dict"] = self.codebook_lr_scheduler.state_dict()
         scaler = getattr(self, "scaler", None)
         if scaler is not None:
             checkpoint["scaler_state_dict"] = scaler.state_dict()
@@ -646,9 +718,21 @@ class Trainer:
                     if isinstance(value, torch.Tensor):
                         state[key] = value.to(self.device)
 
+        codebook_optimizer_state = checkpoint.get("codebook_optimizer_state_dict")
+        if self.codebook_optimizer is not None and codebook_optimizer_state is not None:
+            self.codebook_optimizer.load_state_dict(codebook_optimizer_state)
+            for state in self.codebook_optimizer.state.values():
+                for key, value in state.items():
+                    if isinstance(value, torch.Tensor):
+                        state[key] = value.to(self.device)
+
         lr_scheduler_state = checkpoint.get("lr_scheduler_state_dict")
         if self.lr_scheduler is not None and lr_scheduler_state is not None:
             self.lr_scheduler.load_state_dict(lr_scheduler_state)
+
+        codebook_lr_scheduler_state = checkpoint.get("codebook_lr_scheduler_state_dict")
+        if self.codebook_lr_scheduler is not None and codebook_lr_scheduler_state is not None:
+            self.codebook_lr_scheduler.load_state_dict(codebook_lr_scheduler_state)
 
         scaler_state = checkpoint.get("scaler_state_dict")
         if getattr(self, "scaler", None) is not None and scaler_state is not None:

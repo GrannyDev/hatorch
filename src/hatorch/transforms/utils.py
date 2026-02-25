@@ -5,7 +5,7 @@ This module provides utilities for transforming standard PyTorch models
 into quantized versions by replacing layers with their quantized equivalents.
 """
 
-from typing import Optional, Dict
+from typing import Optional, Dict, Iterable
 import torch
 import torch.nn as nn
 
@@ -881,6 +881,109 @@ def unfreeze_quantizer_parameters(model: nn.Module) -> None:
         if isinstance(module, BaseQuantizer):
             for param in module.parameters():
                 param.requires_grad = True
+
+
+def get_lsq_learnable_parameters(
+    model: nn.Module,
+    include_scale: bool = True,
+    include_codebook: bool = True,
+    include_zero_point: bool = False,
+    weights_only: bool = False,
+    activations_only: bool = False,
+) -> list[nn.Parameter]:
+    """
+    Collect learnable LSQ quantizer parameters from a model.
+
+    Args:
+        model: Model containing LSQ quantizers.
+        include_scale: Include learnable LSQ scales.
+        include_codebook: Include learnable auto-weight codebooks.
+        include_zero_point: Include learnable LSQ zero-points.
+        weights_only: Only include weight quantizers.
+        activations_only: Only include activation quantizers.
+
+    Returns:
+        List of unique parameters matching the requested filter.
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+
+    params: list[nn.Parameter] = []
+    seen: set[int] = set()
+
+    for module in model.modules():
+        if not isinstance(module, LsqQuantizer):
+            continue
+        if weights_only and module.is_activation:
+            continue
+        if activations_only and not module.is_activation:
+            continue
+
+        candidates: list[nn.Parameter] = []
+        if include_scale and isinstance(module.scale, nn.Parameter):
+            candidates.append(module.scale)
+
+        if (
+            include_codebook
+            and module.auto_determine_weights is not None
+            and module.auto_determine_weights_learnable_codebook
+            and isinstance(module.bit_width, nn.Parameter)
+        ):
+            candidates.append(module.bit_width)
+
+        if include_zero_point and isinstance(module.zero_point, nn.Parameter):
+            candidates.append(module.zero_point)
+
+        for param in candidates:
+            if id(param) not in seen:
+                seen.add(id(param))
+                params.append(param)
+
+    return params
+
+
+def set_optimizer_weight_decay_for_parameters(
+    optimizer: torch.optim.Optimizer,
+    parameters: Iterable[nn.Parameter],
+    weight_decay: float = 0.0,
+) -> int:
+    """
+    Move a subset of parameters into optimizer groups with a specific weight decay.
+
+    Args:
+        optimizer: Optimizer to update in-place.
+        parameters: Parameters to move into dedicated groups.
+        weight_decay: Weight decay to set for the moved parameters.
+
+    Returns:
+        Number of parameters moved.
+    """
+    target_ids = {id(param) for param in parameters}
+    if not target_ids:
+        return 0
+
+    moved_total = 0
+    new_groups = []
+
+    for group in list(optimizer.param_groups):
+        group_params = list(group["params"])
+        selected = [param for param in group_params if id(param) in target_ids]
+        if not selected:
+            continue
+
+        group["params"] = [param for param in group_params if id(param) not in target_ids]
+
+        new_group = {key: value for key, value in group.items() if key != "params"}
+        new_group["params"] = selected
+        new_group["weight_decay"] = weight_decay
+        new_groups.append(new_group)
+        moved_total += len(selected)
+
+    for new_group in new_groups:
+        optimizer.add_param_group(new_group)
+
+    optimizer.param_groups[:] = [group for group in optimizer.param_groups if group["params"]]
+    return moved_total
 
 
 def count_quantized_layers(model: nn.Module) -> Dict[str, int]:

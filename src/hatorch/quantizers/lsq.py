@@ -16,6 +16,7 @@ from hatorch.quantizers.autograd.lsq_uniform_quantizer import LsqUniformQuantize
 from hatorch.quantizers.scale_approximation import ScaleApproximation
 from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.quantizers.autograd.lsq_step_driven_quantizer import LsqStepDrivenQuantizer
+from hatorch.quantizers.autograd.lsq_learnable_codebook_quantizer import LsqLearnableCodebookQuantizer
 
 class LsqQuantizer(BaseQuantizer):
     """
@@ -57,6 +58,7 @@ class LsqQuantizer(BaseQuantizer):
         auto_determine_weights: Optional[int] = None,
         auto_determine_weights_min: Optional[int] = None,
         auto_determine_weights_max: Optional[int] = None,
+        auto_determine_weights_learnable_codebook: bool = False,
     ):
         super().__init__(
             is_activation=is_activation,
@@ -78,6 +80,7 @@ class LsqQuantizer(BaseQuantizer):
         self.auto_determine_weights = auto_determine_weights
         self.auto_determine_weights_min = auto_determine_weights_min
         self.auto_determine_weights_max = auto_determine_weights_max
+        self.auto_determine_weights_learnable_codebook = auto_determine_weights_learnable_codebook
 
         if is_activation and per_channel:
             raise ValueError("Per-channel quantization is not supported for activations in LSQ.")
@@ -96,6 +99,13 @@ class LsqQuantizer(BaseQuantizer):
                 and self.auto_determine_weights_min >= self.auto_determine_weights_max
             ):
                 raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+        elif self.auto_determine_weights_learnable_codebook:
+            raise ValueError(
+                "auto_determine_weights_learnable_codebook requires auto_determine_weights to be set."
+            )
+
+        if not isinstance(self.auto_determine_weights_learnable_codebook, bool):
+            raise ValueError("auto_determine_weights_learnable_codebook must be a bool.")
 
         # g will be computed automatically if auto_compute_g=True and g=None
         if g is not None:
@@ -129,6 +139,31 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 self.qn = 0
                 self.qp = 2 ** bit_width - 1
+
+        if self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook:
+            num_levels = 1 << self.auto_determine_weights
+            if self.auto_determine_weights_min is not None and self.auto_determine_weights_max is not None:
+                base_targets = torch.linspace(
+                    float(self.auto_determine_weights_min),
+                    float(self.auto_determine_weights_max),
+                    steps=num_levels,
+                )
+                # Keep initial learnable codebook consistent with runtime auto-targets:
+                # unique integer centroids in the configured range.
+                base_targets = self._round_to_unique_integer_centroids(
+                    base_targets,
+                    int(self.auto_determine_weights_min),
+                    int(self.auto_determine_weights_max),
+                )
+                base_targets = torch.sort(base_targets).values
+            else:
+                base_targets = torch.linspace(-1.0, 1.0, steps=num_levels)
+
+            if self.per_channel:
+                init_targets = base_targets.unsqueeze(0).expand(self.num_channels, -1).clone()
+            else:
+                init_targets = base_targets
+            self.bit_width = nn.Parameter(init_targets)
         
         # Learnable scale parameter(s)
         if per_channel:
@@ -152,6 +187,12 @@ class LsqQuantizer(BaseQuantizer):
         
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
+        # Optional codebook monitoring buffers (for TensorBoard callbacks/debugging).
+        self.register_buffer("_monitor_codebook_stats", torch.tensor(False, dtype=torch.bool))
+        self.register_buffer("codebook_usage", torch.empty(0, dtype=torch.float32))
+        self.register_buffer("codebook_prev_targets", torch.empty(0, dtype=torch.float32))
+        self.register_buffer("codebook_drift_l1", torch.tensor(0.0, dtype=torch.float32))
+        self.register_buffer("codebook_drift_linf", torch.tensor(0.0, dtype=torch.float32))
 
     @staticmethod
     def _fit_kmeans_1d(values: Tensor, num_levels: int, max_iters: int = 100) -> Tensor:
@@ -271,9 +312,116 @@ class LsqQuantizer(BaseQuantizer):
 
             with torch.no_grad():
                 targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
-                self.bit_width = targets
+                if self.auto_determine_weights_learnable_codebook:
+                    if not isinstance(self.bit_width, nn.Parameter):
+                        raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
+                    self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
+                else:
+                    self.bit_width = targets
                 self.qn = float(targets.min().item())
                 self.qp = float(targets.max().item())
+
+    def _current_auto_weight_targets(self) -> Tensor:
+        if not isinstance(self.bit_width, Tensor):
+            raise RuntimeError("auto_determine_weights expects Tensor targets.")
+
+        targets = self.bit_width
+        if self.auto_determine_weights_learnable_codebook:
+            # Forward quantization rounds selected codebook entries to integers.
+            targets = torch.round(targets)
+        return targets
+
+    def _refresh_dynamic_quant_range(self) -> None:
+        if self.auto_determine_weights is None:
+            return
+
+        targets = self._current_auto_weight_targets().detach()
+        self.qn = float(targets.min().item())
+        self.qp = float(targets.max().item())
+
+    def enable_codebook_monitoring(self, mode: bool = True) -> None:
+        """Enable/disable runtime collection of codebook usage and drift stats."""
+        self._monitor_codebook_stats.fill_(bool(mode))
+
+    def _update_codebook_monitoring(self, x: Tensor, scale: Tensor, zero_point: Tensor) -> None:
+        if not bool(self._monitor_codebook_stats):
+            return
+        if not (self.is_non_uniform_bitwidth or self.auto_determine_weights is not None):
+            return
+        if not isinstance(self.bit_width, Tensor):
+            return
+
+        channel_dim = 0
+        local_scale = scale
+        local_zero_point = zero_point
+        if local_scale.numel() > 1:
+            if local_scale.numel() != local_zero_point.numel():
+                new_shape = [1] + [local_scale.numel()] + [1] * (x.ndim - 2)
+                channel_dim = 1
+            else:
+                new_shape = [local_scale.numel()] + [1] * (x.ndim - 1)
+                local_zero_point = local_zero_point.view(new_shape)
+            local_scale = local_scale.view(new_shape)
+        scaled = (x - local_zero_point) / local_scale
+        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
+        channels = scaled_c_first.shape[0]
+
+        targets_fp = self.bit_width.detach()
+        if self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook:
+            targets_for_matching = torch.round(targets_fp)
+        else:
+            targets_for_matching = targets_fp
+
+        if targets_for_matching.ndim == 1:
+            targets_per_channel = targets_for_matching.unsqueeze(0).expand(channels, -1)
+        else:
+            targets_per_channel = targets_for_matching
+
+        num_levels = targets_per_channel.shape[1]
+        target_shape = [channels] + [1] * (scaled_c_first.ndim - 1) + [num_levels]
+        targets_expanded = targets_per_channel.view(*target_shape)
+
+        if self.auto_determine_weights_learnable_codebook:
+            target_min = targets_per_channel.min(dim=1, keepdim=True).values
+            target_max = targets_per_channel.max(dim=1, keepdim=True).values
+            bound_shape = [channels] + [1] * (scaled_c_first.ndim - 1)
+            scaled_c_first = torch.clamp(
+                scaled_c_first,
+                min=target_min.view(*bound_shape),
+                max=target_max.view(*bound_shape),
+            )
+        else:
+            scaled_c_first = torch.clamp(scaled_c_first, min=self.qn, max=self.qp)
+
+        differences = torch.abs(scaled_c_first.unsqueeze(-1) - targets_expanded)
+        indices = torch.argmin(differences, dim=-1, keepdim=False)
+
+        flat_indices = indices.reshape(channels, -1).long()
+        usage_per_channel = torch.zeros(
+            (channels, num_levels),
+            device=flat_indices.device,
+            dtype=torch.float32,
+        )
+        usage_per_channel.scatter_add_(
+            dim=1,
+            index=flat_indices,
+            src=torch.ones_like(flat_indices, dtype=torch.float32),
+        )
+        if targets_for_matching.ndim == 1:
+            usage = usage_per_channel.sum(dim=0)
+        else:
+            usage = usage_per_channel
+        self.codebook_usage = usage.detach().clone().to(self.codebook_usage.device)
+
+        if self.codebook_prev_targets.shape == targets_fp.shape and self.codebook_prev_targets.numel() > 0:
+            delta = targets_fp - self.codebook_prev_targets.to(targets_fp.device)
+            self.codebook_drift_l1 = delta.abs().mean().detach().to(self.codebook_drift_l1.device)
+            self.codebook_drift_linf = delta.abs().max().detach().to(self.codebook_drift_linf.device)
+        else:
+            zero = torch.tensor(0.0, dtype=torch.float32, device=self.codebook_drift_l1.device)
+            self.codebook_drift_l1 = zero
+            self.codebook_drift_linf = zero
+        self.codebook_prev_targets = targets_fp.detach().clone().to(self.codebook_prev_targets.device)
 
     @override
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
@@ -325,12 +473,17 @@ class LsqQuantizer(BaseQuantizer):
         Returns:
             Computed g value
         """
-        import math
-
         if not self.is_activation and self.per_channel and self.auto_determine_weights is not None:
-            qmax = self.bit_width.to(x.device).abs().amax(dim=1)
+            targets = self._current_auto_weight_targets().to(x.device)
+            abs_targets = targets.abs()
+            if abs_targets.ndim == 1:
+                qmax = abs_targets.max().unsqueeze(0)
+            else:
+                qmax = abs_targets.amax(dim=1)
+            qmax = qmax.clamp_min(1.0)
             n = x.numel()
-            return 1.0 / torch.sqrt(n * qmax)
+            n_t = torch.tensor(float(n), dtype=qmax.dtype, device=qmax.device)
+            return 1.0 / torch.sqrt(n_t * qmax)
 
         if self.is_activation:
             # Activation quantization - use number of channels
@@ -346,7 +499,9 @@ class LsqQuantizer(BaseQuantizer):
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
-        g = 1.0 / math.sqrt(n * max(abs(self.qn), abs(self.qp)))
+        qmax = max(abs(self.qn), abs(self.qp))
+        qmax = max(qmax, 1.0)
+        g = 1.0 / math.sqrt(n * qmax)
         return g
 
     def _effective_level_count(self) -> Tensor | int:
@@ -435,8 +590,15 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
-        # Auto-compute g on first forward pass if needed
-        if not bool(self._g_computed) and self.auto_compute_g:
+        # Keep q-range synced with dynamic auto-weight codebooks.
+        self._refresh_dynamic_quant_range()
+        self._update_codebook_monitoring(x, effective_scale, effective_zero_point)
+
+        # Auto-compute g. For auto-weight modes we refresh every forward so g follows q-range changes.
+        recompute_g = self.auto_compute_g and (
+            not bool(self._g_computed) or self.auto_determine_weights is not None
+        )
+        if recompute_g:
             computed_g = self._compute_g_from_tensor(x)
             if isinstance(computed_g, Tensor):
                 g_value = computed_g.to(device=self.scale.device, dtype=torch.float32)
@@ -455,15 +617,24 @@ class LsqQuantizer(BaseQuantizer):
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
         if self.is_non_uniform_bitwidth or self.auto_determine_weights is not None:
-            targets = self.bit_width.to(x.device) if isinstance(self.bit_width, Tensor) else self.bit_width
-            quant_value = LsqStepDrivenQuantizer.apply(
-                x,
-                effective_scale,
-                effective_zero_point,
-                targets,
-                self.qn,
-                self.qp,
-            )
+            if self.auto_determine_weights_learnable_codebook:
+                quant_value = LsqLearnableCodebookQuantizer.apply(
+                    x,
+                    effective_scale,
+                    effective_zero_point,
+                    self.bit_width,
+                    self.qn,
+                    self.qp,
+                )
+            else:
+                quant_value = LsqStepDrivenQuantizer.apply(
+                    x,
+                    effective_scale,
+                    effective_zero_point,
+                    self.bit_width,
+                    self.qn,
+                    self.qp,
+                )
         else:
             quant_value = LsqUniformQuantizer.apply(
                 x,
@@ -551,7 +722,11 @@ class LsqQuantizer(BaseQuantizer):
 
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""
-        s = (f"bit_width={self.bit_width}, signed={self.signed}, "
+        bit_width_repr: object = self.bit_width
+        if self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook:
+            bit_width_repr = "learnable_codebook"
+
+        s = (f"bit_width={bit_width_repr}, signed={self.signed}, "
              f"symmetric={self.symmetric}, per_channel={self.per_channel}")
         
         if self.per_channel:
@@ -576,6 +751,14 @@ class LsqQuantizer(BaseQuantizer):
                 s += f", zero_point={self.zero_point.item():.6f}"
         else:
             s += f", zero_point={self.zero_point.item():.6f}"
+
+        if self.auto_determine_weights is not None:
+            s += f", learnable_codebook={self.auto_determine_weights_learnable_codebook}"
+            if self.auto_determine_weights_learnable_codebook and isinstance(self.bit_width, Tensor):
+                codebook_fp = self.bit_width.detach()
+                codebook_rounded = torch.round(codebook_fp)
+                s += f", codebook_fp={codebook_fp}"
+                s += f", codebook_rounded={codebook_rounded}"
         
         s += f", g={self.g}, learnable_zp={not self.symmetric}, enabled={self.enabled}"
         
