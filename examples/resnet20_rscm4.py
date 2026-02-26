@@ -10,11 +10,11 @@ from hatorch.train import (
     Trainer,
     TrainingArguments,
     SaveStrategy,
-    LogCodebookStatsCallback,
+    LogCodebookEvolutionCallback,
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
+from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits, manual_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
@@ -29,11 +29,14 @@ CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -16
-AUTO_WEIGHT_TARGET_MAX = 15
+AUTO_WEIGHT_TARGET_MIN = -32
+AUTO_WEIGHT_TARGET_MAX = 31
 FREEZE_SCALE_EPOCH = 1
-FREEZE_BN_EPOCH = 30
-DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
+FREEZE_BN_EPOCH = 5
+DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
+LOG_LEARNABLE_CODEBOOK_EVOLUTION_ONLY = True
+CODEBOOK_PLOT_ROUNDED_ONLY = True
+CODEBOOK_PLOT_EVERY_N_EPOCHS = 5
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
 OUTPUT_DIR = "results/RESNET20_EX/"
 
@@ -102,7 +105,7 @@ def main():
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
+        save_strategy=SaveStrategy.BEST,
         overwrite_output_dir=True,
         amp=False,
         tqdm_steps=50,
@@ -129,7 +132,14 @@ def main():
         # codebook_optimizer=codebook_optimizer,
         # codebook_lr_scheduler=codebook_scheduler,
         args=args,
-        callbacks=[LogCodebookStatsCallback(weights_only=True)],
+        callbacks=[
+            LogCodebookEvolutionCallback(
+                weights_only=True,
+                learnable_only=LOG_LEARNABLE_CODEBOOK_EVOLUTION_ONLY,
+                rounded_only=CODEBOOK_PLOT_ROUNDED_ONLY,
+                plot_every_n_epochs=CODEBOOK_PLOT_EVERY_N_EPOCHS,
+            ),
+        ],
     )
 
     if DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY:

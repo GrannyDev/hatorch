@@ -94,6 +94,11 @@ class Trainer:
         self.control = TrainerControl()
         self._bn_stats_freeze_active = False
         self._executed_epoch_calls: set[int] = set()
+        self._codebook_projectors: list[Callable[[], bool]] = []
+        for module in self.model.model.modules():
+            projector = getattr(module, "project_learnable_codebook_", None)
+            if callable(projector):
+                self._codebook_projectors.append(projector)
 
         # Create output directory before `SummaryWriter` init
         self._create_output_dir()
@@ -164,6 +169,7 @@ class Trainer:
             loss = self.compute_loss_func(outputs, targets)
             loss.backward()
             optimizer.step()
+            self._project_learnable_codebooks()
             
             if batch_idx % tqdm_steps == 0:
                 progress_bar.set_postfix(loss=f"{loss.item():.4f}")
@@ -191,6 +197,7 @@ class Trainer:
             loss = self.compute_loss_func(outputs, targets)
             loss.backward()
             optimizer.step()
+            self._project_learnable_codebooks()
             
             if batch_count % tqdm_steps == 0:
                 progress_bar.set_postfix(loss=f"{loss.item():.4f}")
@@ -242,6 +249,10 @@ class Trainer:
 
     def _freeze_batch_norm_stats(self):
         transforms_utils.freeze_batch_norm_stats(self.model.model)
+
+    def _project_learnable_codebooks(self) -> None:
+        for projector in self._codebook_projectors:
+            projector()
 
     def train(
         self,
@@ -473,6 +484,7 @@ class Trainer:
             scaler.step(self.optimizer)
             if self.codebook_optimizer is not None:
                 scaler.step(self.codebook_optimizer)
+            self._project_learnable_codebooks()
             scaler.update()
 
             step_loss = loss.item()

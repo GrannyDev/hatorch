@@ -39,3 +39,4 @@ test_trainer/
 /.~lock.baseline.ods#
 /baseline.ods
 /benchmark
+/examples/results/

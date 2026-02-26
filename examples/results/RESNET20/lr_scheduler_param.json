@@ -1,0 +1,17 @@
+{
+    "name": "CosineAnnealingLR",
+    "state_dict": {
+        "T_max": 1,
+        "eta_min": 1e-05,
+        "base_lrs": [
+            0.001
+        ],
+        "last_epoch": 0,
+        "_step_count": 1,
+        "_is_initial": false,
+        "_get_lr_called_within_step": false,
+        "_last_lr": [
+            0.001
+        ]
+    }
+}

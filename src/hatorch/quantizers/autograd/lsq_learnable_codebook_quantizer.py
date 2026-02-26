@@ -151,8 +151,7 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
             else:
                 grad_targets = grad_targets_per_channel
 
-            # grad scale
-            grad_targets = grad_targets * 10
+            grad_targets = grad_targets * 100
 
         # other grads (qn, qp) are None (not learned)
         return grad_x, grad_scale, grad_zp, grad_targets, None, None, None, None

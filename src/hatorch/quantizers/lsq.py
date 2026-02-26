@@ -339,6 +339,49 @@ class LsqQuantizer(BaseQuantizer):
         self.qn = float(targets.min().item())
         self.qp = float(targets.max().item())
 
+    def _projection_bounds(self) -> tuple[int, int]:
+        if (
+            self.auto_determine_weights_min is not None
+            and self.auto_determine_weights_max is not None
+        ):
+            return int(self.auto_determine_weights_min), int(self.auto_determine_weights_max)
+        return int(math.floor(float(self.qn))), int(math.ceil(float(self.qp)))
+
+    def project_learnable_codebook_(self) -> bool:
+        """
+        Project learnable codebook values to unique integers in [qn, qp].
+
+        Returns:
+            True when projection was applied, False otherwise.
+        """
+        if not self.auto_determine_weights_learnable_codebook:
+            return False
+        if not isinstance(self.bit_width, nn.Parameter):
+            return False
+
+        qn, qp = self._projection_bounds()
+        with torch.no_grad():
+            current = self.bit_width.detach()
+            if current.ndim == 1:
+                projected = self._round_to_unique_integer_centroids(current, qn, qp)
+            elif current.ndim == 2:
+                projected = torch.stack(
+                    [
+                        self._round_to_unique_integer_centroids(channel_targets, qn, qp)
+                        for channel_targets in current
+                    ],
+                    dim=0,
+                )
+            else:
+                raise ValueError(
+                    "Learnable codebook projection expects 1D or 2D codebooks."
+                )
+
+            self.bit_width.copy_(
+                projected.to(device=self.bit_width.device, dtype=self.bit_width.dtype)
+            )
+        return True
+
     def enable_codebook_monitoring(self, mode: bool = True) -> None:
         """Enable/disable runtime collection of codebook usage and drift stats."""
         self._monitor_codebook_stats.fill_(bool(mode))

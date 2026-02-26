@@ -1,0 +1,15 @@
+{
+  "output_dir": "results/RESNET20/",
+  "overwrite_output_dir": false,
+  "num_epochs": 1,
+  "save_strategy": "no",
+  "save_steps": 500,
+  "amp": false,
+  "eval_strategy": "epoch",
+  "eval_on_start": false,
+  "eval_steps": 100,
+  "logging_strategy": "epoch",
+  "logging_steps": 100,
+  "tqdm_steps": 50,
+  "freeze_bn_stats_epoch": null
+}

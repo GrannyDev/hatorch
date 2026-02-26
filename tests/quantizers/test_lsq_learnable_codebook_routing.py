@@ -71,3 +71,19 @@ def test_learnable_codebook_parameter_updates_with_optimizer_step():
 
     after = quantizer.bit_width.detach()
     assert not torch.equal(before, after)
+
+
+def test_project_learnable_codebook_enforces_unique_integers_in_bounds():
+    quantizer = _build_auto_quantizer(learnable_codebook=True)
+
+    with torch.no_grad():
+        quantizer.bit_width.copy_(torch.zeros_like(quantizer.bit_width))
+
+    projected = quantizer.project_learnable_codebook_()
+    assert projected is True
+
+    projected_codes = quantizer.bit_width.detach()
+    assert torch.equal(projected_codes, torch.round(projected_codes))
+    assert projected_codes.min().item() >= -8
+    assert projected_codes.max().item() <= 7
+    assert torch.unique(projected_codes).numel() == projected_codes.numel()

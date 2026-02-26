@@ -1,6 +1,10 @@
 from .trainer import Trainer
 from .training_args import TrainingArguments
-from .callbacks import TrainerCallback, LogCodebookStatsCallback
+from .callbacks import (
+    TrainerCallback,
+    LogCodebookStatsCallback,
+    LogCodebookEvolutionCallback,
+)
 from .trainer_control import TrainerControl
 from .trainer_state import TrainerState
 from .utils import (
@@ -15,6 +19,7 @@ __all__ = [
     "TrainingArguments",
     "TrainerCallback",
     "LogCodebookStatsCallback",
+    "LogCodebookEvolutionCallback",
     "TrainerControl",
     "TrainerState",
     "LoggingStrategy",
