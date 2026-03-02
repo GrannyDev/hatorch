@@ -14,7 +14,7 @@ from hatorch.train import (
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
+from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits, manual_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20, ResNet56
 
@@ -29,8 +29,8 @@ CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -32
-AUTO_WEIGHT_TARGET_MAX = 31
+AUTO_WEIGHT_TARGET_MIN = -16
+AUTO_WEIGHT_TARGET_MAX = 15
 FREEZE_SCALE_EPOCH = 30
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
@@ -52,11 +52,8 @@ def main():
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=auto_weight_bits(
-            codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
-            target_min=AUTO_WEIGHT_TARGET_MIN,
-            target_max=AUTO_WEIGHT_TARGET_MAX,
-            learnable_codebook=False,
+        default_weight_bits=manual_weight_bits(
+            NU_STEPS
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
