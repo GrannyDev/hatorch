@@ -270,56 +270,94 @@ class LsqQuantizer(BaseQuantizer):
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
 
+    def _fit_projected_integer_kmeans_1d(self, projected_values: Tensor, num_levels: int) -> Tensor:
+        # Lloyd/k-means in projected domain with integer-constrained centroids.
+        qn = int(self.auto_determine_weights_min)
+        qp = int(self.auto_determine_weights_max)
+        values = projected_values.reshape(-1)
+        values = values[torch.isfinite(values)]
+        if values.numel() == 0:
+            base = torch.linspace(
+                float(qn),
+                float(qp),
+                steps=num_levels,
+                dtype=torch.float32,
+                device=projected_values.device,
+            )
+            return self._round_to_unique_integer_centroids(base, qn, qp)
+
+        # K-means initialization from quantiles, then project to unique in-range integers.
+        probs = torch.linspace(0, 1, steps=num_levels, dtype=values.dtype, device=values.device)
+        centers = torch.quantile(values, probs)
+        centers = centers.clamp(min=float(qn), max=float(qp))
+        centers = self._round_to_unique_integer_centroids(centers, qn, qp)
+        centers = torch.sort(centers).values
+
+        for _ in range(100):
+            distances = torch.abs(values.unsqueeze(1) - centers.unsqueeze(0))
+            assignments = torch.argmin(distances, dim=1)
+
+            new_centers = centers.clone()
+            for level in range(num_levels):
+                mask = assignments == level
+                if mask.any():
+                    # Integer-constrained Lloyd update.
+                    new_centers[level] = values[mask].mean()
+            new_centers = new_centers.clamp(min=float(qn), max=float(qp))
+            new_centers = self._round_to_unique_integer_centroids(new_centers, qn, qp)
+            new_centers = torch.sort(new_centers).values
+
+            if torch.equal(new_centers, centers):
+                centers = new_centers
+                break
+            centers = new_centers
+
+        return centers
+
     def _determine_auto_weight_targets(self, x: Tensor) -> Tensor:
         num_levels = 1 << self.auto_determine_weights
         if self.per_channel:
             scale = self.scale.view(-1, *([1] * (x.ndim - 1)))
             zero_point = self.zero_point.view(-1, *([1] * (x.ndim - 1)))
-            flat = x.view(x.shape[0], -1)
+            projected = (x - zero_point) / scale
+            flat = projected.view(projected.shape[0], -1)
             targets = []
             for channel_idx in range(flat.shape[0]):
-                centers = self._fit_kmeans_1d(flat[channel_idx], num_levels)
-                centers = (centers - zero_point[channel_idx].view(-1)) / scale[channel_idx].view(-1)
-                centers = centers.clamp(
-                    min=self.auto_determine_weights_min,
-                    max=self.auto_determine_weights_max,
-                )
-                centers = self._round_to_unique_integer_centroids(
-                    centers,
-                    self.auto_determine_weights_min,
-                    self.auto_determine_weights_max,
-                )
+                centers = self._fit_projected_integer_kmeans_1d(flat[channel_idx], num_levels)
                 targets.append(torch.sort(centers).values)
             return torch.stack(targets, dim=0)
 
-        centers = self._fit_kmeans_1d(x, num_levels)
-        centers = (centers - self.zero_point) / self.scale
-        centers = centers.clamp(
-            min=self.auto_determine_weights_min,
-            max=self.auto_determine_weights_max,
-        )
-        centers = self._round_to_unique_integer_centroids(
-            centers,
-            self.auto_determine_weights_min,
-            self.auto_determine_weights_max,
-        )
+        projected = (x - self.zero_point) / self.scale
+        centers = self._fit_projected_integer_kmeans_1d(projected, num_levels)
         return torch.sort(centers).values
 
-    def _initialize_auto_weight_targets(self, x: Tensor, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
-        # reuse LSQ+ scale initialization to avoid mismatched scales between auto-determined targets and quantizer scale
-        for _ in range(2):  # Try twice to handle potential outliers affecting scale initialization
-            self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+    def _initialize_auto_weight_targets(
+        self,
+        x: Tensor,
+        mean_v: Tensor,
+        std_v: Tensor,
+        max_v: Tensor,
+        min_v: Tensor,
+    ):
+        # Pass 1: LSQ init with configured bounds, then fit best projected integer codebook.
+        self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+        with torch.no_grad():
+            first_targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
+        self.qn = float(first_targets.min().item())
+        self.qp = float(first_targets.max().item())
 
-            with torch.no_grad():
-                targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
-                if self.auto_determine_weights_learnable_codebook:
-                    if not isinstance(self.bit_width, nn.Parameter):
-                        raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
-                    self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
-                else:
-                    self.bit_width = targets
-                self.qn = float(targets.min().item())
-                self.qp = float(targets.max().item())
+        # Pass 2: recompute LSQ init scale using codebook bounds via _effective_level_count, then refit.
+        self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+        with torch.no_grad():
+            targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
+            if self.auto_determine_weights_learnable_codebook:
+                if not isinstance(self.bit_width, nn.Parameter):
+                    raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
+                self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
+            else:
+                self.bit_width = targets
+            self.qn = float(targets.min().item())
+            self.qp = float(targets.max().item())
 
     def _current_auto_weight_targets(self) -> Tensor:
         if not isinstance(self.bit_width, Tensor):

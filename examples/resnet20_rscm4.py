@@ -29,10 +29,10 @@ CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -16
-AUTO_WEIGHT_TARGET_MAX = 15
-FREEZE_SCALE_EPOCH = 1
-FREEZE_BN_EPOCH = 30
+AUTO_WEIGHT_TARGET_MIN = -32
+AUTO_WEIGHT_TARGET_MAX = 31
+FREEZE_SCALE_EPOCH = 30
+FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
 OUTPUT_DIR = "results/RESNET20_EX/"
@@ -56,7 +56,7 @@ def main():
             codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
             target_min=AUTO_WEIGHT_TARGET_MIN,
             target_max=AUTO_WEIGHT_TARGET_MAX,
-            learnable_codebook=True,
+            learnable_codebook=False,
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
