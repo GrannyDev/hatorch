@@ -10,7 +10,6 @@ from hatorch.train import (
     Trainer,
     TrainingArguments,
     SaveStrategy,
-    LogCodebookStatsCallback,
 )
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
@@ -33,7 +32,7 @@ AUTO_WEIGHT_TARGET_MIN = -16
 AUTO_WEIGHT_TARGET_MAX = 15
 FREEZE_SCALE_EPOCH = 30
 FREEZE_BN_EPOCH = 5
-DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
+DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
 NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to(DEVICE)
 OUTPUT_DIR = "results/RESNET20_EX/"
 
@@ -52,8 +51,12 @@ def main():
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=manual_weight_bits(
-            NU_STEPS
+        default_weight_bits=auto_weight_bits(
+            codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
+            target_min=AUTO_WEIGHT_TARGET_MIN,
+            target_max=AUTO_WEIGHT_TARGET_MAX,
+            learnable_codebook=False,
+            symmetric_codebook=True,
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
@@ -126,7 +129,7 @@ def main():
         # codebook_optimizer=codebook_optimizer,
         # codebook_lr_scheduler=codebook_scheduler,
         args=args,
-        callbacks=[LogCodebookStatsCallback(weights_only=True)],
+        callbacks=[],
     )
 
     if DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY:

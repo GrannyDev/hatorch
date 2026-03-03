@@ -315,6 +315,7 @@ class QuantConvBn2d(nn.Module):
             return QuantTensor(bn_out, output_scale, None)
 
         conv_out = None # set by if self.training block below if needed
+        running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
         if self.training:
             # needed to compute batch mean/std
             conv_out = self._conv2d(input_quantized.value * input_quantized.scale, self.weight, zero_bias)
@@ -344,15 +345,23 @@ class QuantConvBn2d(nn.Module):
             fused_std = batch_std
         else:
             # fused conv + bn without bias using bn running statistics
-            running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
             scale_factor = self.bn.weight / running_std
             fused_mean = self.bn.running_mean - (
                 conv_bias if conv_bias is not None else 0
             )
             fused_std = running_std
 
+        # For auto codebook initialization, force running-stat scaling so the selected
+        # integer levels are consistent between train/eval first-forward flows.
+        use_running_scale_for_code_selection = (
+            getattr(self.weight_quantizer, "auto_determine_weights", None) is not None
+            and hasattr(self.weight_quantizer, "_scale_initialized")
+            and not bool(self.weight_quantizer._scale_initialized)
+        )
+        weight_scale_factor = self.bn.weight / running_std if use_running_scale_for_code_selection else scale_factor
+
         # Quantize scaled weight and dequantize for computation
-        scaled_weight = self.weight_quantizer(self.weight * scale_factor.reshape(weight_shape))
+        scaled_weight = self.weight_quantizer(self.weight * weight_scale_factor.reshape(weight_shape))
 
         # fused conv without bias: (r * W / std) * X
         conv_bn = self._conv2d(input_quantized.value, scaled_weight.value, zero_bias)

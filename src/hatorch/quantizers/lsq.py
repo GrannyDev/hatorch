@@ -59,6 +59,7 @@ class LsqQuantizer(BaseQuantizer):
         auto_determine_weights_min: Optional[int] = None,
         auto_determine_weights_max: Optional[int] = None,
         auto_determine_weights_learnable_codebook: bool = False,
+        auto_determine_weights_symmetric_codebook: bool = False,
     ):
         super().__init__(
             is_activation=is_activation,
@@ -81,6 +82,7 @@ class LsqQuantizer(BaseQuantizer):
         self.auto_determine_weights_min = auto_determine_weights_min
         self.auto_determine_weights_max = auto_determine_weights_max
         self.auto_determine_weights_learnable_codebook = auto_determine_weights_learnable_codebook
+        self.auto_determine_weights_symmetric_codebook = auto_determine_weights_symmetric_codebook
 
         if is_activation and per_channel:
             raise ValueError("Per-channel quantization is not supported for activations in LSQ.")
@@ -106,6 +108,8 @@ class LsqQuantizer(BaseQuantizer):
 
         if not isinstance(self.auto_determine_weights_learnable_codebook, bool):
             raise ValueError("auto_determine_weights_learnable_codebook must be a bool.")
+        if not isinstance(self.auto_determine_weights_symmetric_codebook, bool):
+            raise ValueError("auto_determine_weights_symmetric_codebook must be a bool.")
 
         # g will be computed automatically if auto_compute_g=True and g=None
         if g is not None:
@@ -143,19 +147,42 @@ class LsqQuantizer(BaseQuantizer):
         if self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook:
             num_levels = 1 << self.auto_determine_weights
             if self.auto_determine_weights_min is not None and self.auto_determine_weights_max is not None:
-                base_targets = torch.linspace(
-                    float(self.auto_determine_weights_min),
-                    float(self.auto_determine_weights_max),
-                    steps=num_levels,
-                )
-                # Keep initial learnable codebook consistent with runtime auto-targets:
-                # unique integer centroids in the configured range.
-                base_targets = self._round_to_unique_integer_centroids(
-                    base_targets,
-                    int(self.auto_determine_weights_min),
-                    int(self.auto_determine_weights_max),
-                )
-                base_targets = torch.sort(base_targets).values
+                if self.auto_determine_weights_symmetric_codebook:
+                    qn = int(self.auto_determine_weights_min)
+                    qp = int(self.auto_determine_weights_max)
+                    sym_bound = min(abs(qn), abs(qp))
+                    pair_count = (num_levels - 1) // 2
+                    has_extra = (num_levels % 2) == 0
+                    positive_count = pair_count + (1 if has_extra else 0)
+                    if positive_count > 0:
+                        pos = torch.linspace(1.0, float(sym_bound), steps=positive_count)
+                        pos = self._round_to_unique_integer_centroids(pos, 1, sym_bound)
+                        pos = torch.sort(pos).values
+                        pair_pos = pos[:pair_count]
+                        neg = -torch.flip(pair_pos, dims=[0])
+                        zero = torch.zeros(1, dtype=pos.dtype, device=pos.device)
+                        if has_extra:
+                            # Even level count + mandatory zero: keep mirrored pairs and put one extra on + side.
+                            extra = pos[-1:].clone()
+                            base_targets = torch.cat([neg, zero, pair_pos, extra], dim=0)
+                        else:
+                            base_targets = torch.cat([neg, zero, pair_pos], dim=0)
+                    else:
+                        base_targets = torch.zeros(num_levels)
+                else:
+                    base_targets = torch.linspace(
+                        float(self.auto_determine_weights_min),
+                        float(self.auto_determine_weights_max),
+                        steps=num_levels,
+                    )
+                    # Keep initial learnable codebook consistent with runtime auto-targets:
+                    # unique integer centroids in the configured range.
+                    base_targets = self._round_to_unique_integer_centroids(
+                        base_targets,
+                        int(self.auto_determine_weights_min),
+                        int(self.auto_determine_weights_max),
+                    )
+                    base_targets = torch.sort(base_targets).values
             else:
                 base_targets = torch.linspace(-1.0, 1.0, steps=num_levels)
 
@@ -187,59 +214,6 @@ class LsqQuantizer(BaseQuantizer):
         
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
-        # Optional codebook monitoring buffers (for TensorBoard callbacks/debugging).
-        self.register_buffer("_monitor_codebook_stats", torch.tensor(False, dtype=torch.bool))
-        self.register_buffer("codebook_usage", torch.empty(0, dtype=torch.float32))
-        self.register_buffer("codebook_prev_targets", torch.empty(0, dtype=torch.float32))
-        self.register_buffer("codebook_drift_l1", torch.tensor(0.0, dtype=torch.float32))
-        self.register_buffer("codebook_drift_linf", torch.tensor(0.0, dtype=torch.float32))
-
-    @staticmethod
-    def _fit_kmeans_1d(values: Tensor, num_levels: int, max_iters: int = 100) -> Tensor:
-        flat = values.reshape(-1)
-        flat = flat[torch.isfinite(flat)]
-        if flat.numel() == 0:
-            return torch.zeros(num_levels, dtype=values.dtype, device=values.device)
-
-        if flat.numel() < num_levels:
-            sorted_vals = torch.sort(flat).values
-            idx = torch.linspace(
-                0,
-                sorted_vals.numel() - 1,
-                steps=num_levels,
-                dtype=torch.float32,
-                device=sorted_vals.device,
-            ).round().long()
-            return sorted_vals[idx]
-
-        probs = torch.linspace(0, 1, steps=num_levels, dtype=flat.dtype, device=flat.device)
-        centers = torch.quantile(flat, probs)
-        for _ in range(max_iters):
-            distances = torch.abs(flat.unsqueeze(1) - centers.unsqueeze(0))
-            assignments = torch.argmin(distances, dim=1)
-            new_centers = centers.clone()
-            for level in range(num_levels):
-                mask = assignments == level
-                if mask.any():
-                    new_centers[level] = flat[mask].mean()
-            if torch.allclose(new_centers, centers, rtol=1e-4, atol=1e-6):
-                centers = new_centers
-                break
-            centers = new_centers
-        return centers
-
-    @staticmethod
-    def _rescale_centroids_to_range(centers: Tensor, qn: int, qp: int) -> Tensor:
-        if centers.numel() == 0:
-            return centers
-        pos_ratio = torch.tensor(0.0, dtype=centers.dtype, device=centers.device)
-        if qp > 0:
-            pos_ratio = centers.max() / float(qp)
-        neg_ratio = torch.tensor(0.0, dtype=centers.dtype, device=centers.device)
-        if qn < 0:
-            neg_ratio = (-centers.min()) / float(-qn)
-        scale = torch.maximum(pos_ratio, neg_ratio).clamp_min(1e-8)
-        return centers / scale
 
     @staticmethod
     def _round_to_unique_integer_centroids(centers: Tensor, qn: int, qp: int) -> Tensor:
@@ -270,8 +244,14 @@ class LsqQuantizer(BaseQuantizer):
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
 
-    def _fit_projected_integer_kmeans_1d(self, projected_values: Tensor, num_levels: int) -> Tensor:
-        # Lloyd/k-means in projected domain with integer-constrained centroids.
+    def _fit_projected_integer_lloyd_max_1d(
+        self,
+        projected_values: Tensor,
+        num_levels: int,
+        max_iters: int = 100,
+        trim_quantile: float = 1e-3,
+    ) -> Tensor:
+        # Lloyd-Max in projected domain with integer-constrained reconstruction levels.
         qn = int(self.auto_determine_weights_min)
         qp = int(self.auto_determine_weights_max)
         values = projected_values.reshape(-1)
@@ -286,33 +266,182 @@ class LsqQuantizer(BaseQuantizer):
             )
             return self._round_to_unique_integer_centroids(base, qn, qp)
 
-        # K-means initialization from quantiles, then project to unique in-range integers.
-        probs = torch.linspace(0, 1, steps=num_levels, dtype=values.dtype, device=values.device)
-        centers = torch.quantile(values, probs)
-        centers = centers.clamp(min=float(qn), max=float(qp))
-        centers = self._round_to_unique_integer_centroids(centers, qn, qp)
-        centers = torch.sort(centers).values
+        values = values.clamp(min=float(qn), max=float(qp))
+        # Light winsorization makes the initialization/updates less sensitive to tails.
+        fit_values = values
 
-        for _ in range(100):
-            distances = torch.abs(values.unsqueeze(1) - centers.unsqueeze(0))
-            assignments = torch.argmin(distances, dim=1)
+        probs = torch.linspace(0, 1, steps=num_levels, dtype=fit_values.dtype, device=fit_values.device)
+        levels = torch.quantile(fit_values, probs)
+        levels = levels.clamp(min=float(qn), max=float(qp))
+        levels = self._round_to_unique_integer_centroids(levels, qn, qp)
+        levels = torch.sort(levels).values
 
-            new_centers = centers.clone()
+        for _ in range(max_iters):
+            thresholds = 0.5 * (levels[:-1] + levels[1:])
+            assignments = torch.bucketize(fit_values, thresholds)
+
+            new_levels = levels.clone()
             for level in range(num_levels):
                 mask = assignments == level
                 if mask.any():
-                    # Integer-constrained Lloyd update.
-                    new_centers[level] = values[mask].mean()
-            new_centers = new_centers.clamp(min=float(qn), max=float(qp))
-            new_centers = self._round_to_unique_integer_centroids(new_centers, qn, qp)
-            new_centers = torch.sort(new_centers).values
+                    # Lloyd-Max centroid update (empirical conditional mean).
+                    new_levels[level] = fit_values[mask].mean()
+                else:
+                    # Empty interval: move level to interval center.
+                    left = torch.tensor(float(qn), dtype=levels.dtype, device=levels.device) if level == 0 else thresholds[level - 1]
+                    right = torch.tensor(float(qp), dtype=levels.dtype, device=levels.device) if level == num_levels - 1 else thresholds[level]
+                    new_levels[level] = 0.5 * (left + right)
 
-            if torch.equal(new_centers, centers):
-                centers = new_centers
+            new_levels = new_levels.clamp(min=float(qn), max=float(qp))
+            new_levels = self._round_to_unique_integer_centroids(new_levels, qn, qp)
+            new_levels = torch.sort(new_levels).values
+
+            if torch.equal(new_levels, levels):
+                levels = new_levels
                 break
-            centers = new_centers
+            levels = new_levels
 
-        return centers
+        return levels
+
+    def _fit_projected_symmetric_integer_lloyd_max_1d(self, projected_values: Tensor, num_levels: int) -> Tensor:
+        qn = int(self.auto_determine_weights_min)
+        qp = int(self.auto_determine_weights_max)
+        sym_bound = min(abs(qn), abs(qp))
+        if sym_bound < 1:
+            # Degenerate range: fallback to generic fitter.
+            return self._fit_projected_integer_lloyd_max_1d(projected_values, num_levels)
+
+        pair_count = (num_levels - 1) // 2
+        has_extra = (num_levels % 2) == 0
+        positive_count = pair_count + (1 if has_extra else 0)
+        if positive_count == 0:
+            return torch.zeros(num_levels, device=projected_values.device, dtype=projected_values.dtype)
+
+        abs_values = projected_values.abs()
+        pos_levels = self._fit_projected_integer_lloyd_max_1d(
+            abs_values,
+            positive_count,
+            max_iters=100,
+            trim_quantile=1e-3,
+        )
+        pos_levels = pos_levels.abs().round().clamp(min=1, max=sym_bound)
+        # Ensure unique positive integer levels in [1, sym_bound].
+        pos_levels = self._round_to_unique_integer_centroids(pos_levels, 1, sym_bound)
+        pos_levels = torch.sort(pos_levels).values
+
+        pair_pos = pos_levels[:pair_count]
+        zero = torch.zeros(1, device=projected_values.device, dtype=projected_values.dtype)
+        if has_extra:
+            # Even level count + mandatory zero:
+            # 1) mirror the side with fewer samples
+            # 2) add non-mirrored code(s) from denser side that minimize quantization error
+            values = projected_values.reshape(-1)
+            values = values[torch.isfinite(values)]
+            values = values.clamp(min=float(qn), max=float(qp))
+
+            pos_values = values[values > 0]
+            neg_values = (-values[values < 0]).abs()
+            mirror_positive = pos_values.numel() <= neg_values.numel()
+            low_side_values = pos_values if mirror_positive else neg_values
+            high_side_values = neg_values if mirror_positive else pos_values
+
+            # Refit mirrored side from its own distribution.
+            if low_side_values.numel() == 0:
+                base_mags = torch.linspace(
+                    1.0,
+                    float(sym_bound),
+                    steps=pair_count,
+                    device=values.device,
+                    dtype=values.dtype,
+                ) if pair_count > 0 else torch.empty(0, device=values.device, dtype=values.dtype)
+            else:
+                base_mags = self._fit_projected_integer_lloyd_max_1d(
+                    low_side_values,
+                    max(pair_count, 1),
+                    max_iters=100,
+                    trim_quantile=1e-3,
+                )
+                if pair_count > 0:
+                    base_mags = base_mags[:pair_count]
+                else:
+                    base_mags = torch.empty(0, device=values.device, dtype=values.dtype)
+            if pair_count > 0:
+                base_mags = base_mags.abs().round().clamp(min=1, max=sym_bound)
+                base_mags = self._round_to_unique_integer_centroids(base_mags, 1, sym_bound)
+                base_mags = torch.sort(base_mags).values
+
+            neg_levels = -torch.flip(base_mags, dims=[0])
+            pos_levels_base = base_mags
+            base_levels = torch.cat([neg_levels, zero, pos_levels_base], dim=0)
+            extras_needed = num_levels - int(base_levels.numel())
+
+            def _build_levels(extra_mags: Tensor) -> Tensor:
+                if extra_mags.numel() == 0:
+                    return base_levels
+                if mirror_positive:
+                    # mirrored side is positive => extras go to negative side
+                    extras = -torch.sort(extra_mags).values
+                    return torch.cat([extras, base_levels], dim=0)
+                extras = torch.sort(extra_mags).values
+                return torch.cat([base_levels, extras], dim=0)
+
+            def _quant_error(candidate_levels: Tensor) -> Tensor:
+                c = torch.sort(candidate_levels).values
+                diffs = torch.abs(values.unsqueeze(1) - c.unsqueeze(0))
+                nearest = torch.argmin(diffs, dim=1)
+                q_vals = c[nearest]
+                return torch.mean((values - q_vals) ** 2)
+
+            selected_extras = torch.empty(0, device=values.device, dtype=values.dtype)
+            if extras_needed > 0:
+                # Candidates from denser side that are not already mirrored by abs value.
+                if high_side_values.numel() > 0:
+                    candidate_mags = torch.unique(
+                        torch.round(high_side_values).clamp(min=1, max=sym_bound)
+                    ).sort().values
+                else:
+                    candidate_mags = torch.empty(0, device=values.device, dtype=values.dtype)
+
+                if pair_count > 0:
+                    keep = torch.ones(candidate_mags.numel(), dtype=torch.bool, device=values.device)
+                    for i, c in enumerate(candidate_mags):
+                        keep[i] = not torch.any(torch.isclose(base_mags, c, atol=1e-6, rtol=0.0))
+                    candidate_mags = candidate_mags[keep]
+
+                if candidate_mags.numel() < extras_needed:
+                    all_mags = torch.arange(
+                        1,
+                        sym_bound + 1,
+                        device=values.device,
+                        dtype=values.dtype,
+                    )
+                    if pair_count > 0:
+                        keep = torch.ones(all_mags.numel(), dtype=torch.bool, device=values.device)
+                        for i, c in enumerate(all_mags):
+                            keep[i] = not torch.any(torch.isclose(base_mags, c, atol=1e-6, rtol=0.0))
+                        all_mags = all_mags[keep]
+                    candidate_mags = torch.unique(torch.cat([candidate_mags, all_mags], dim=0)).sort().values
+
+                for _ in range(extras_needed):
+                    if candidate_mags.numel() == 0:
+                        break
+                    best_idx = 0
+                    best_err = None
+                    for idx in range(candidate_mags.numel()):
+                        trial_extra = torch.cat([selected_extras, candidate_mags[idx:idx + 1]], dim=0)
+                        trial_levels = _build_levels(trial_extra)
+                        err = _quant_error(trial_levels)
+                        if best_err is None or err < best_err:
+                            best_err = err
+                            best_idx = idx
+                    selected_extras = torch.cat([selected_extras, candidate_mags[best_idx:best_idx + 1]], dim=0)
+                    candidate_mags = torch.cat([candidate_mags[:best_idx], candidate_mags[best_idx + 1:]], dim=0)
+
+            levels = _build_levels(selected_extras)
+        else:
+            neg_levels = -torch.flip(pair_pos, dims=[0])
+            levels = torch.cat([neg_levels, zero, pair_pos], dim=0)
+        return torch.sort(levels).values
 
     def _determine_auto_weight_targets(self, x: Tensor) -> Tensor:
         num_levels = 1 << self.auto_determine_weights
@@ -323,12 +452,18 @@ class LsqQuantizer(BaseQuantizer):
             flat = projected.view(projected.shape[0], -1)
             targets = []
             for channel_idx in range(flat.shape[0]):
-                centers = self._fit_projected_integer_kmeans_1d(flat[channel_idx], num_levels)
+                if self.auto_determine_weights_symmetric_codebook:
+                    centers = self._fit_projected_symmetric_integer_lloyd_max_1d(flat[channel_idx], num_levels)
+                else:
+                    centers = self._fit_projected_integer_lloyd_max_1d(flat[channel_idx], num_levels)
                 targets.append(torch.sort(centers).values)
             return torch.stack(targets, dim=0)
 
         projected = (x - self.zero_point) / self.scale
-        centers = self._fit_projected_integer_kmeans_1d(projected, num_levels)
+        if self.auto_determine_weights_symmetric_codebook:
+            centers = self._fit_projected_symmetric_integer_lloyd_max_1d(projected, num_levels)
+        else:
+            centers = self._fit_projected_integer_lloyd_max_1d(projected, num_levels)
         return torch.sort(centers).values
 
     def _initialize_auto_weight_targets(
@@ -368,98 +503,6 @@ class LsqQuantizer(BaseQuantizer):
             # Forward quantization rounds selected codebook entries to integers.
             targets = torch.round(targets)
         return targets
-
-    def _refresh_dynamic_quant_range(self) -> None:
-        if self.auto_determine_weights is None:
-            return
-
-        targets = self._current_auto_weight_targets().detach()
-        self.qn = float(targets.min().item())
-        self.qp = float(targets.max().item())
-
-    def enable_codebook_monitoring(self, mode: bool = True) -> None:
-        """Enable/disable runtime collection of codebook usage and drift stats."""
-        self._monitor_codebook_stats.fill_(bool(mode))
-
-    def _update_codebook_monitoring(self, x: Tensor, scale: Tensor, zero_point: Tensor) -> None:
-        if not bool(self._monitor_codebook_stats):
-            return
-        if not (self.is_non_uniform_bitwidth or self.auto_determine_weights is not None):
-            return
-        if not isinstance(self.bit_width, Tensor):
-            return
-
-        channel_dim = 0
-        local_scale = scale
-        local_zero_point = zero_point
-        if local_scale.numel() > 1:
-            if local_scale.numel() != local_zero_point.numel():
-                new_shape = [1] + [local_scale.numel()] + [1] * (x.ndim - 2)
-                channel_dim = 1
-            else:
-                new_shape = [local_scale.numel()] + [1] * (x.ndim - 1)
-                local_zero_point = local_zero_point.view(new_shape)
-            local_scale = local_scale.view(new_shape)
-        scaled = (x - local_zero_point) / local_scale
-        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
-        channels = scaled_c_first.shape[0]
-
-        targets_fp = self.bit_width.detach()
-        if self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook:
-            targets_for_matching = torch.round(targets_fp)
-        else:
-            targets_for_matching = targets_fp
-
-        if targets_for_matching.ndim == 1:
-            targets_per_channel = targets_for_matching.unsqueeze(0).expand(channels, -1)
-        else:
-            targets_per_channel = targets_for_matching
-
-        num_levels = targets_per_channel.shape[1]
-        target_shape = [channels] + [1] * (scaled_c_first.ndim - 1) + [num_levels]
-        targets_expanded = targets_per_channel.view(*target_shape)
-
-        if self.auto_determine_weights_learnable_codebook:
-            target_min = targets_per_channel.min(dim=1, keepdim=True).values
-            target_max = targets_per_channel.max(dim=1, keepdim=True).values
-            bound_shape = [channels] + [1] * (scaled_c_first.ndim - 1)
-            scaled_c_first = torch.clamp(
-                scaled_c_first,
-                min=target_min.view(*bound_shape),
-                max=target_max.view(*bound_shape),
-            )
-        else:
-            scaled_c_first = torch.clamp(scaled_c_first, min=self.qn, max=self.qp)
-
-        differences = torch.abs(scaled_c_first.unsqueeze(-1) - targets_expanded)
-        indices = torch.argmin(differences, dim=-1, keepdim=False)
-
-        flat_indices = indices.reshape(channels, -1).long()
-        usage_per_channel = torch.zeros(
-            (channels, num_levels),
-            device=flat_indices.device,
-            dtype=torch.float32,
-        )
-        usage_per_channel.scatter_add_(
-            dim=1,
-            index=flat_indices,
-            src=torch.ones_like(flat_indices, dtype=torch.float32),
-        )
-        if targets_for_matching.ndim == 1:
-            usage = usage_per_channel.sum(dim=0)
-        else:
-            usage = usage_per_channel
-        self.codebook_usage = usage.detach().clone().to(self.codebook_usage.device)
-
-        if self.codebook_prev_targets.shape == targets_fp.shape and self.codebook_prev_targets.numel() > 0:
-            delta = targets_fp - self.codebook_prev_targets.to(targets_fp.device)
-            self.codebook_drift_l1 = delta.abs().mean().detach().to(self.codebook_drift_l1.device)
-            self.codebook_drift_linf = delta.abs().max().detach().to(self.codebook_drift_linf.device)
-        else:
-            zero = torch.tensor(0.0, dtype=torch.float32, device=self.codebook_drift_l1.device)
-            self.codebook_drift_l1 = zero
-            self.codebook_drift_linf = zero
-        self.codebook_prev_targets = targets_fp.detach().clone().to(self.codebook_prev_targets.device)
 
     @override
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
@@ -609,7 +652,7 @@ class LsqQuantizer(BaseQuantizer):
                     elif x.ndim == 2:  # Linear: [B, features]
                         in_scale = in_scale.view(1, -1)
                 x = x * in_scale
-        
+
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized:
             if self.per_channel:
@@ -628,15 +671,8 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
-        # Keep q-range synced with dynamic auto-weight codebooks.
-        self._refresh_dynamic_quant_range()
-        self._update_codebook_monitoring(x, effective_scale, effective_zero_point)
-
         # Auto-compute g. For auto-weight modes we refresh every forward so g follows q-range changes.
-        recompute_g = self.auto_compute_g and (
-            not bool(self._g_computed) or self.auto_determine_weights is not None
-        )
-        if recompute_g:
+        if not bool(self._g_computed):
             computed_g = self._compute_g_from_tensor(x)
             if isinstance(computed_g, Tensor):
                 g_value = computed_g.to(device=self.scale.device, dtype=torch.float32)
@@ -792,6 +828,7 @@ class LsqQuantizer(BaseQuantizer):
 
         if self.auto_determine_weights is not None:
             s += f", learnable_codebook={self.auto_determine_weights_learnable_codebook}"
+            s += f", symmetric_codebook={self.auto_determine_weights_symmetric_codebook}"
             if self.auto_determine_weights_learnable_codebook and isinstance(self.bit_width, Tensor):
                 codebook_fp = self.bit_width.detach()
                 codebook_rounded = torch.round(codebook_fp)

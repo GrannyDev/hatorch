@@ -41,29 +41,16 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
         # targets:
         # - 1D: shared targets for all channels
         # - 2D: per-channel targets [channels, num_levels]
-        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
-        channels = scaled_c_first.shape[0]
+        clamped_c_first = torch.movedim(torch.clamp(scaled, qn, qp), channel_dim, 0)
+        channels = clamped_c_first.shape[0]
 
         if targets.ndim == 1:
             targets_per_channel = targets.unsqueeze(0).expand(channels, -1)
         else:
             targets_per_channel = targets
 
-        # Match against the rounded integer codebook values.
+        # Match against rounded integer codebook values.
         rounded_targets_per_channel = torch.round(targets_per_channel)
-
-        if targets.ndim == 1:
-            target_min_c_first = rounded_targets_per_channel.min()
-            target_max_c_first = rounded_targets_per_channel.max()
-        else:
-            target_min_c_first = rounded_targets_per_channel.min(dim=1, keepdim=True).values
-            target_max_c_first = rounded_targets_per_channel.max(dim=1, keepdim=True).values
-            reshape = [channels] + [1] * (scaled_c_first.ndim - 1)
-            target_min_c_first = target_min_c_first.view(*reshape)
-            target_max_c_first = target_max_c_first.view(*reshape)
-
-        clamped_c_first = torch.clamp(scaled_c_first, min=target_min_c_first, max=target_max_c_first)
-        channels = clamped_c_first.shape[0]
 
         num_levels = rounded_targets_per_channel.shape[1]
         target_shape = [channels] + [1] * (clamped_c_first.ndim - 1) + [num_levels]
@@ -78,10 +65,8 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
         rounded = torch.movedim(selected_targets_c_first, 0, channel_dim)
 
         # Save tensors for backward
-        target_min = torch.movedim(target_min_c_first, 0, channel_dim)
-        target_max = torch.movedim(target_max_c_first, 0, channel_dim)
-        ctx.save_for_backward(scaled, scale, indices, target_min, target_max)
-        ctx.other = (channel_dim, targets.ndim, num_levels)
+        ctx.save_for_backward(scaled, scale, indices)
+        ctx.other = (qn, qp, channel_dim, targets.ndim, num_levels)
         return rounded
 
     # Quantizer outputs only a single tensor, so it gets only one gradient
@@ -94,8 +79,8 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial scale) = LSQ
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
-        scaled, scale, indices, target_min, target_max = ctx.saved_tensors
-        channel_dim, targets_ndim, num_levels = ctx.other
+        scaled, scale, indices = ctx.saved_tensors
+        qn, qp, channel_dim, targets_ndim, num_levels = ctx.other
 
         grad_x = grad_scale = grad_zp = grad_targets = None
 
@@ -111,12 +96,12 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
             sum_dims = list(range(scale.ndim))
 
         if ctx.needs_input_grad[0]:
-            mask_x = (scaled > target_min) & (scaled < target_max)  # strict as original
+            mask_x = (scaled > qn) & (scaled < qp)  # strict as original
             grad_x = grad_output * mask_x / scale
         if ctx.needs_input_grad[1]:
             delta = -scaled / scale
             contrib = delta.clone()
-            mask_saturated = (scaled < target_min) | (scaled > target_max)
+            mask_saturated = (scaled < qn) | (scaled > qp)
             if mask_saturated.any():
                 contrib[mask_saturated] = 0
             if sum_dims:
@@ -126,7 +111,7 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
         if ctx.needs_input_grad[2]:
             grad_zp_contrib = -1.0 / scale
             # Zero out gradients if saturated (zp shouldn't move if we are clamped)
-            mask_active = (scaled > target_min) & (scaled < target_max)
+            mask_active = (scaled > qn) & (scaled < qp)
             grad_zp_contrib = grad_zp_contrib * mask_active.float()
             # Sum unscaled gradients
             if sum_dims:
@@ -152,7 +137,7 @@ class LsqLearnableCodebookQuantizer(torch.autograd.Function):
                 grad_targets = grad_targets_per_channel
 
             # grad scale
-            grad_targets = grad_targets * 10
+            grad_targets = grad_targets * 50
 
         # other grads (qn, qp) are None (not learned)
         return grad_x, grad_scale, grad_zp, grad_targets, None, None, None, None

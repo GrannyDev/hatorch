@@ -166,6 +166,7 @@ class AutoWeightBits:
     target_min: Optional[int] = None
     target_max: Optional[int] = None
     learnable_codebook: bool = False
+    symmetric_codebook: bool = False
 
 
 def manual_weight_bits(bits: int | Tensor) -> ManualWeightBits:
@@ -185,6 +186,7 @@ def auto_weight_bits(
     target_min: Optional[int] = None,
     target_max: Optional[int] = None,
     learnable_codebook: bool = False,
+    symmetric_codebook: bool = False,
 ) -> AutoWeightBits:
     """
     Build explicit auto weight quantization settings.
@@ -194,6 +196,7 @@ def auto_weight_bits(
         target_min: Optional minimum integer target value
         target_max: Optional maximum integer target value
         learnable_codebook: Whether auto-determined codebook values should be learnable
+        symmetric_codebook: Whether to enforce symmetric integer levels around zero
     """
     if codebook_bits < 1:
         raise ValueError("codebook_bits must be >= 1")
@@ -203,11 +206,14 @@ def auto_weight_bits(
         raise ValueError("target_min must be smaller than target_max.")
     if not isinstance(learnable_codebook, bool):
         raise ValueError("learnable_codebook must be a bool.")
+    if not isinstance(symmetric_codebook, bool):
+        raise ValueError("symmetric_codebook must be a bool.")
     return AutoWeightBits(
         codebook_bits=codebook_bits,
         target_min=target_min,
         target_max=target_max,
         learnable_codebook=learnable_codebook,
+        symmetric_codebook=symmetric_codebook,
     )
 
 
@@ -217,12 +223,13 @@ def _resolve_weight_settings(
     auto_determine_weights_min: Optional[int] = None,
     auto_determine_weights_max: Optional[int] = None,
     auto_determine_weights_learnable_codebook: bool = False,
-) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int], bool]:
+) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int], bool, bool]:
     """
     Resolve manual/auto weight settings.
 
     Returns:
-        Tuple of (effective_bit_width_or_steps, auto_bits, auto_min, auto_max, auto_learnable_codebook)
+        Tuple of:
+        (effective_bit_width_or_steps, auto_bits, auto_min, auto_max, auto_learnable_codebook, auto_symmetric_codebook)
     """
     if not isinstance(auto_determine_weights_learnable_codebook, bool):
         raise ValueError("auto_determine_weights_learnable_codebook must be a bool.")
@@ -244,6 +251,7 @@ def _resolve_weight_settings(
             target_min=weight_bits.target_min,
             target_max=weight_bits.target_max,
             learnable_codebook=getattr(weight_bits, "learnable_codebook", False),
+            symmetric_codebook=getattr(weight_bits, "symmetric_codebook", False),
         )
 
     has_legacy_auto_args = any(
@@ -259,7 +267,7 @@ def _resolve_weight_settings(
     if isinstance(weight_bits, ManualWeightBits):
         if weight_bits.bits is None:
             raise ValueError("ManualWeightBits requires `bits` (e.g., LSQ_BITS or NU_STEPS).")
-        return weight_bits.bits, None, None, None, False
+        return weight_bits.bits, None, None, None, False, False
 
     if isinstance(weight_bits, AutoWeightBits):
         if weight_bits.codebook_bits < 1:
@@ -278,6 +286,7 @@ def _resolve_weight_settings(
             weight_bits.target_min,
             weight_bits.target_max,
             weight_bits.learnable_codebook,
+            weight_bits.symmetric_codebook,
         )
 
     if auto_determine_weights is None:
@@ -287,7 +296,7 @@ def _resolve_weight_settings(
             raise ValueError(
                 "auto_determine_weights_learnable_codebook can only be used when auto_determine_weights is set."
             )
-        return weight_bits, None, None, None, False
+        return weight_bits, None, None, None, False, False
 
     if auto_determine_weights < 1:
         raise ValueError("auto_determine_weights must be >= 1")
@@ -308,6 +317,7 @@ def _resolve_weight_settings(
         auto_determine_weights_min,
         auto_determine_weights_max,
         auto_determine_weights_learnable_codebook,
+        False,
     )
 
 
@@ -426,6 +436,7 @@ def mixed_precision_config(
         resolved_auto_min,
         resolved_auto_max,
         resolved_auto_learnable_codebook,
+        resolved_auto_symmetric_codebook,
     ) = _resolve_weight_settings(
         weight_bits=weight_bits,
         auto_determine_weights=auto_determine_weights,
@@ -445,6 +456,7 @@ def mixed_precision_config(
         weight_kwargs['auto_determine_weights_min'] = resolved_auto_min
         weight_kwargs['auto_determine_weights_max'] = resolved_auto_max
         weight_kwargs['auto_determine_weights_learnable_codebook'] = resolved_auto_learnable_codebook
+        weight_kwargs['auto_determine_weights_symmetric_codebook'] = resolved_auto_symmetric_codebook
 
     weight_spec = QuantizerSpec(
         quantizer_class=LsqQuantizer,

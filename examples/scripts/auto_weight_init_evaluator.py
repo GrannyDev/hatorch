@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import random
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,10 +38,12 @@ import torch
 import torch.nn as nn
 
 from hatorch.quantizers.lsq import LsqQuantizer, ScaleApproximation
+from hatorch.layers.quantized_tensor import QuantTensor
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import auto_weight_bits, create_model_config_with_edge_layers, manual_weight_bits
 from hatorch.datasets import DatasetName
 from hatorch.models import ResNet20, ResNet56
+from hatorch.train.utils import enable_full_determinism
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -73,6 +74,14 @@ class LayerMetrics:
     learnable_codebook: bool
     codebook_integer_levels: str
     codebook_usage_pct: str
+
+
+@dataclass
+class FirstForwardCapture:
+    weight_input: torch.Tensor
+    q_int: torch.Tensor
+    scale: torch.Tensor
+    zero_point: torch.Tensor
 
 
 def parse_args() -> argparse.Namespace:
@@ -139,13 +148,17 @@ def parse_args() -> argparse.Namespace:
         metavar=("C", "H", "W"),
         help="Dummy input shape used for one model forward init pass.",
     )
-    parser.add_argument("--init-batch-size", type=int, default=16)
+    parser.add_argument("--init-batch-size", type=int, default=128)
     parser.add_argument(
         "--init-source",
         type=str,
-        default="train-loader",
-        choices=["train-loader", "random"],
-        help="Initialization forward source. train-loader matches resnet20_rscm4 behavior.",
+        default="valid-loader",
+        choices=["train-loader", "valid-loader", "random"],
+        help=(
+            "Initialization forward source. "
+            "Use train-loader+train to match training-start init, "
+            "or valid-loader+eval to match evaluate-only init."
+        ),
     )
     parser.add_argument(
         "--init-forward-mode",
@@ -158,9 +171,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def set_seed(seed: int) -> None:
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
+    # Match training script determinism behavior.
+    enable_full_determinism(seed)
 
 
 def resolve_device(device_arg: str) -> torch.device:
@@ -208,7 +220,7 @@ def build_quantized_model(model: nn.Module, args: argparse.Namespace) -> nn.Modu
     return transforms_utils.quantize_model(
         model,
         model_config,
-        inplace=False,
+        inplace=True,
         add_quantize=True,
         add_dequantize=True,
     )
@@ -225,7 +237,7 @@ def _resolve_dataset_name(args: argparse.Namespace) -> DatasetName:
 
 
 def load_model_and_init_batch(args: argparse.Namespace, device: torch.device) -> tuple[nn.Module, Optional[torch.Tensor]]:
-    if args.init_source == "train-loader":
+    if args.init_source in {"train-loader", "valid-loader"}:
         dataset_name = _resolve_dataset_name(args)
         if "resnet20" in args.model_name:
             wrapper = ResNet20(dataset_name, batch_size=args.init_batch_size, padding=0, pretrained=args.pretrained)
@@ -233,10 +245,11 @@ def load_model_and_init_batch(args: argparse.Namespace, device: torch.device) ->
             wrapper = ResNet56(dataset_name, batch_size=args.init_batch_size, padding=0, pretrained=args.pretrained)
         else:
             raise ValueError(
-                "init-source=train-loader currently supports resnet20/resnet56 model names."
+                "init-source train-loader/valid-loader currently supports resnet20/resnet56 model names."
             )
-        train_loader, _ = wrapper.dataloader.get_train_valid_loader()
-        batch = next(iter(train_loader))
+        train_loader, valid_loader = wrapper.dataloader.get_train_valid_loader()
+        selected_loader = train_loader if args.init_source == "train-loader" else valid_loader
+        batch = next(iter(selected_loader))
         init_x = batch[0].to(device)
         return wrapper.model, init_x
 
@@ -274,12 +287,15 @@ def initialize_quantizers_with_model_forward(
     args: argparse.Namespace,
     device: torch.device,
     init_x: Optional[torch.Tensor],
-) -> Dict[int, torch.Tensor]:
+) -> Dict[int, FirstForwardCapture]:
     captured_inputs: Dict[int, torch.Tensor] = {}
+    captured_first_forward: Dict[int, FirstForwardCapture] = {}
     hooks: list[torch.utils.hooks.RemovableHandle] = []
 
-    def _make_capture_hook(qid: int):
+    def _make_capture_pre_hook(qid: int):
         def _hook(_: nn.Module, hook_args: tuple[torch.Tensor, ...]) -> None:
+            if qid in captured_first_forward:
+                return
             if qid in captured_inputs:
                 return
             if len(hook_args) == 0:
@@ -289,12 +305,38 @@ def initialize_quantizers_with_model_forward(
                 captured_inputs[qid] = x.detach().clone()
         return _hook
 
+    def _make_capture_forward_hook(qid: int):
+        def _hook(_: nn.Module, _hook_args: tuple[torch.Tensor, ...], hook_output) -> None:
+            if qid in captured_first_forward:
+                return
+            if qid not in captured_inputs:
+                return
+            if not isinstance(hook_output, QuantTensor):
+                return
+
+            zp = hook_output.zero_point
+            if zp is None:
+                zp_t = torch.zeros(1, device=hook_output.value.device, dtype=hook_output.value.dtype)
+            elif isinstance(zp, torch.Tensor):
+                zp_t = zp.detach().clone()
+            else:
+                zp_t = torch.tensor(float(zp), device=hook_output.value.device, dtype=hook_output.value.dtype)
+
+            captured_first_forward[qid] = FirstForwardCapture(
+                weight_input=captured_inputs[qid],
+                q_int=hook_output.value.detach().clone(),
+                scale=hook_output.scale.detach().clone(),
+                zero_point=zp_t,
+            )
+            del captured_inputs[qid]
+
+        return _hook
+
     for module in model.modules():
         if isinstance(module, LsqQuantizer):
-            # Keep monitoring enabled for auto-weight modes so usage comes from first forward.
-            if module.auto_determine_weights is not None:
-                module.enable_codebook_monitoring(True)
-            hooks.append(module.register_forward_pre_hook(_make_capture_hook(id(module))))
+            qid = id(module)
+            hooks.append(module.register_forward_pre_hook(_make_capture_pre_hook(qid)))
+            hooks.append(module.register_forward_hook(_make_capture_forward_hook(qid)))
 
     if init_x is None:
         shape = (args.init_batch_size, args.init_input_shape[0], args.init_input_shape[1], args.init_input_shape[2])
@@ -310,7 +352,7 @@ def initialize_quantizers_with_model_forward(
     for hook in hooks:
         hook.remove()
 
-    return captured_inputs
+    return captured_first_forward
 
 
 def align_non_parameter_bitwidth_device(model: nn.Module, device: torch.device) -> None:
@@ -320,34 +362,20 @@ def align_non_parameter_bitwidth_device(model: nn.Module, device: torch.device) 
                 module.bit_width = module.bit_width.to(device)
 
 
-def _quantize_without_monitor_side_effects(quantizer: LsqQuantizer, x: torch.Tensor):
-    was_monitoring = bool(quantizer._monitor_codebook_stats.item())
-    if was_monitoring:
-        quantizer.enable_codebook_monitoring(False)
-    try:
-        return quantizer(x)
-    finally:
-        if was_monitoring:
-            quantizer.enable_codebook_monitoring(True)
-
-
 def compute_metrics_for_layer(
     layer_name: str,
     module: nn.Module,
-    device: torch.device,
-    quantizer_input: torch.Tensor,
+    first_forward_capture: FirstForwardCapture,
 ) -> Optional[LayerMetrics]:
     quantizer = module.weight_quantizer
     if not isinstance(quantizer, LsqQuantizer):
         return None
 
     with torch.no_grad():
-        x_input = quantizer_input
-        qt_weight = _quantize_without_monitor_side_effects(quantizer, x_input)
-        weight_fp = x_input.detach()
-        q_int = qt_weight.value.detach()
-        scale = qt_weight.scale.detach()
-        zero_point = qt_weight.zero_point.detach() if qt_weight.zero_point is not None else torch.zeros(1, device=device)
+        weight_fp = first_forward_capture.weight_input.detach()
+        q_int = first_forward_capture.q_int.detach()
+        scale = first_forward_capture.scale.detach()
+        zero_point = first_forward_capture.zero_point.detach()
 
         scale_b = _broadcast_to_weight_shape(scale, weight_fp)
         zp_b = _broadcast_to_weight_shape(zero_point, weight_fp)
@@ -559,7 +587,7 @@ def main() -> None:
     model, init_x = load_model_and_init_batch(args, device)
     quant_model = build_quantized_model(model, args).to(device).eval()
     align_non_parameter_bitwidth_device(quant_model, device)
-    first_forward_inputs = initialize_quantizers_with_model_forward(quant_model, args, device, init_x)
+    first_forward_captures = initialize_quantizers_with_model_forward(quant_model, args, device, init_x)
 
     layer_pattern = re.compile(args.layer_regex) if args.layer_regex else None
 
@@ -574,25 +602,23 @@ def main() -> None:
         if not args.include_non_auto and args.weight_mode == "auto" and quantizer.auto_determine_weights is None:
             continue
 
-        quantizer_input = first_forward_inputs.get(id(quantizer))
-        if quantizer_input is None:
+        first_capture = first_forward_captures.get(id(quantizer))
+        if first_capture is None:
             raise RuntimeError(
-                f"Missing first-forward captured input for quantizer at layer '{layer_name}'. "
-                "This script requires first-forward tensors for all reported layers."
+                f"Missing first-forward captured quantizer data for layer '{layer_name}'. "
+                "This script requires first-forward captures for all reported layers."
             )
-        layer_metrics = compute_metrics_for_layer(layer_name, module, device, quantizer_input)
+        layer_metrics = compute_metrics_for_layer(layer_name, module, first_capture)
         if layer_metrics is None:
             continue
         metrics.append(layer_metrics)
 
         if plotted < args.max_plot_layers:
             with torch.no_grad():
-                x_input = quantizer_input
-                qt_weight = _quantize_without_monitor_side_effects(quantizer, x_input)
-                weight_fp = x_input.detach()
-                q_int = qt_weight.value.detach()
-                scale_b = _broadcast_to_weight_shape(qt_weight.scale.detach(), weight_fp)
-                zp = qt_weight.zero_point.detach() if qt_weight.zero_point is not None else torch.zeros(1, device=device)
+                weight_fp = first_capture.weight_input.detach()
+                q_int = first_capture.q_int.detach()
+                scale_b = _broadcast_to_weight_shape(first_capture.scale.detach(), weight_fp)
+                zp = first_capture.zero_point.detach()
                 zp_b = _broadcast_to_weight_shape(zp, weight_fp)
                 dequant = q_int * scale_b + zp_b
                 current_targets = _safe_current_targets(quantizer)
@@ -604,7 +630,7 @@ def main() -> None:
                 weight_fp,
                 q_int,
                 dequant,
-                qt_weight.scale.detach(),
+                first_capture.scale.detach(),
                 zp,
                 json.loads(layer_metrics.codebook_integer_levels),
                 json.loads(layer_metrics.codebook_usage_pct),
