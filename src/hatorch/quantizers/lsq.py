@@ -504,6 +504,13 @@ class LsqQuantizer(BaseQuantizer):
             targets = torch.round(targets)
         return targets
 
+    def _current_codebook_targets(self) -> Tensor | None:
+        if self.auto_determine_weights is not None:
+            return self._current_auto_weight_targets()
+        if self.is_non_uniform_bitwidth and isinstance(self.bit_width, Tensor):
+            return self.bit_width
+        return None
+
     @override
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
         """
@@ -545,8 +552,9 @@ class LsqQuantizer(BaseQuantizer):
         """
         Compute gradient scale factor g according to LSQ paper.
         
-        For weights: g = 1.0 / sqrt(num_elements * Qp)
-        For activations: g = 1.0 / sqrt(num_channels * Qp)
+        For uniform quantization: g = 1.0 / sqrt(N * Qp)
+        For codebook quantization: g = 1.0 / sqrt(N * Qeff),
+        with Qeff = sqrt((1/|C|) * sum_k(c_k^2)).
         
         Args:
             x: Input tensor
@@ -554,18 +562,6 @@ class LsqQuantizer(BaseQuantizer):
         Returns:
             Computed g value
         """
-        if not self.is_activation and self.per_channel and self.auto_determine_weights is not None:
-            targets = self._current_auto_weight_targets().to(x.device)
-            abs_targets = targets.abs()
-            if abs_targets.ndim == 1:
-                qmax = abs_targets.max().unsqueeze(0)
-            else:
-                qmax = abs_targets.amax(dim=1)
-            qmax = qmax.clamp_min(1.0)
-            n = x.numel()
-            n_t = torch.tensor(float(n), dtype=qmax.dtype, device=qmax.device)
-            return 1.0 / torch.sqrt(n_t * qmax)
-
         if self.is_activation:
             # Activation quantization - use number of channels
             # For activations with shape [B, C, H, W], use C
@@ -580,6 +576,19 @@ class LsqQuantizer(BaseQuantizer):
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
+
+        codebook = self._current_codebook_targets()
+        if codebook is not None:
+            c = codebook.to(x.device, dtype=torch.float32)
+            if c.ndim <= 1:
+                qeff = torch.sqrt(torch.mean(c * c))
+            else:
+                qeff = torch.sqrt(torch.mean(c * c, dim=1))
+            eps = torch.finfo(qeff.dtype).eps
+            qeff = qeff.clamp_min(eps)
+            n_t = torch.tensor(float(n), dtype=qeff.dtype, device=qeff.device)
+            return 1.0 / torch.sqrt(n_t * qeff)
+
         qmax = max(abs(self.qn), abs(self.qp))
         qmax = max(qmax, 1.0)
         g = 1.0 / math.sqrt(n * qmax)

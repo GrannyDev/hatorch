@@ -26,6 +26,9 @@ class LsqUniformQuantizer(torch.autograd.Function):
             q(x) = scale * round(clip((x+b)/s, min, max))
 
         """
+        orig_scale = scale
+        orig_zp = zp
+
         # Determine channel dimension and reshape scale/zp for broadcasting
         channel_dim = 0
         if scale.numel() > 1:
@@ -68,7 +71,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         rounded = scaled.clamp(qn, qp).round()  # clamp
 
         # save what backward needs
-        ctx.save_for_backward(real_scaled, scale)
+        ctx.save_for_backward(real_scaled, scale, orig_scale, orig_zp)
         ctx.other = (qn, qp, channel_dim)
         return rounded
 
@@ -82,7 +85,7 @@ class LsqUniformQuantizer(torch.autograd.Function):
         - (partial Q(x,scale,bits))/(partial scale) = LSQ
         - (partial Q(x,scale,bits))/(partial bits) = None
         """
-        scaled, scale = ctx.saved_tensors
+        scaled, scale, orig_scale, orig_zp = ctx.saved_tensors
         qn, qp, channel_dim = ctx.other
 
         grad_x = grad_scale = grad_zp = None
@@ -90,14 +93,11 @@ class LsqUniformQuantizer(torch.autograd.Function):
         # Determine which dimensions to sum over for scale/zp gradients
         # If scale is per-channel and input is multi-dimensional, sum over all dims except channel dim (0)
         # If input is 1D (like bias), keep the gradient 1D by summing nothing or using keepdim
+        sum_dims = list(range(grad_output.ndim))
         if scale.numel() > 1:
             # Per-channel quantization: sum over all dimensions except channel dimension
-            sum_dims = list(range(grad_output.ndim))
             sum_dims.remove(channel_dim)
-        else:
-            # Per-tensor quantization: sum over all dimensions
-            sum_dims = list(range(scale.ndim))
-        #print(grad_output.shape, sum_dims, scale.numel(), scale.shape)
+        reduce_dims = tuple(sum_dims)
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original
@@ -108,20 +108,14 @@ class LsqUniformQuantizer(torch.autograd.Function):
             mask_saturated = (scaled < qn) | (scaled > qp)
             if mask_saturated.any():
                 contrib[mask_saturated] = 0
-            if sum_dims:
-                grad_scale = (grad_output * contrib).sum(dim=sum_dims)
-            else:
-                grad_scale = grad_output * contrib
+            grad_scale = (grad_output * contrib).sum(dim=reduce_dims).reshape_as(orig_scale)
         if ctx.needs_input_grad[2]:
             grad_zp_contrib = -1.0 / scale
             # Zero out gradients if saturated (zp shouldn't move if we are clamped)
             mask_active = (scaled > qn) & (scaled < qp)
             grad_zp_contrib = grad_zp_contrib * mask_active.float()
             # Sum unscaled gradients
-            if sum_dims:
-                grad_zp = (grad_output * grad_zp_contrib).sum(dim=sum_dims)
-            else:
-                grad_zp = grad_output * grad_zp_contrib
+            grad_zp = (grad_output * grad_zp_contrib).sum(dim=reduce_dims).reshape_as(orig_zp)
 
         # other grads (qn, qp) are None (not learned)
         return grad_x, grad_scale, grad_zp, None, None, None, None, None
