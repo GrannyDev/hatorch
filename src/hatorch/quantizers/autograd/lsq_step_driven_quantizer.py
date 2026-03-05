@@ -122,7 +122,7 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
 
         if ctx.needs_input_grad[0]:
             mask_x = (scaled > qn) & (scaled < qp)  # strict as original
-            grad_x = (grad_output * mask_x / scale)
+            grad_x = (grad_output * mask_x / scale) * inv_deltak
         if ctx.needs_input_grad[1]:
             delta = -scaled / scale
             contrib = delta.clone()
@@ -136,7 +136,7 @@ class LsqStepDrivenQuantizer(torch.autograd.Function):
             # Zero out gradients if saturated (zp shouldn't move if we are clamped)
             mask_active = (scaled > qn) & (scaled < qp)
             grad_zp_contrib = grad_zp_contrib * mask_active.float()
-            grad_zp_contrib = grad_zp_contrib
+            grad_zp_contrib = grad_zp_contrib * inv_deltak
             # Sum unscaled gradients
             grad_zp = (grad_output * grad_zp_contrib).sum(dim=reduce_dims).reshape_as(orig_zp)
 

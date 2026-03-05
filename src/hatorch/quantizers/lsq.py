@@ -191,13 +191,14 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 init_targets = base_targets
             self.bit_width = nn.Parameter(init_targets)
-        
+            self._setup_zero_code_freeze_mask()
+
         # Learnable scale parameter(s)
         if per_channel:
             self.scale = nn.Parameter(torch.ones(num_channels))
         else:
             self.scale = nn.Parameter(torch.tensor(1.0))
-        
+
         # Zero point: learnable for activations, fixed at 0 for weights
         if not symmetric:
             # Learnable zero point for activations
@@ -211,7 +212,7 @@ class LsqQuantizer(BaseQuantizer):
                 self.register_buffer('zero_point', torch.zeros(num_channels))
             else:
                 self.register_buffer('zero_point', torch.tensor(0.0))
-        
+
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
 
@@ -243,6 +244,31 @@ class LsqQuantizer(BaseQuantizer):
         if torch.unique(chosen_t).numel() != num_levels:
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
+
+    def _setup_zero_code_freeze_mask(self):
+        if not (self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook):
+            return
+        if not isinstance(self.bit_width, nn.Parameter):
+            return
+
+        if not hasattr(self, "_bit_width_grad_mask"):
+            self.register_buffer("_bit_width_grad_mask", torch.ones_like(self.bit_width.data))
+
+        with torch.no_grad():
+            self._bit_width_grad_mask.copy_(torch.ones_like(self.bit_width.data))
+            if self.bit_width.ndim == 1:
+                zero_idx = int(torch.argmin(self.bit_width.detach().abs()).item())
+                self.bit_width.data[zero_idx] = 0.0
+                self._bit_width_grad_mask[zero_idx] = 0.0
+            else:
+                zero_idx = torch.argmin(self.bit_width.detach().abs(), dim=1)
+                rows = torch.arange(self.bit_width.shape[0], device=self.bit_width.device)
+                self.bit_width.data[rows, zero_idx] = 0.0
+                self._bit_width_grad_mask[rows, zero_idx] = 0.0
+
+        if not getattr(self.bit_width, "_zero_code_hook_registered", False):
+            self.bit_width.register_hook(lambda grad: grad * self._bit_width_grad_mask.to(grad.device))
+            self.bit_width._zero_code_hook_registered = True
 
     def _fit_projected_integer_lloyd_max_1d(
         self,
@@ -489,6 +515,7 @@ class LsqQuantizer(BaseQuantizer):
                 if not isinstance(self.bit_width, nn.Parameter):
                     raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
                 self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
+                self._setup_zero_code_freeze_mask()
             else:
                 self.bit_width = targets
             self.qn = float(targets.min().item())
@@ -515,25 +542,25 @@ class LsqQuantizer(BaseQuantizer):
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
         """
         Set calibration mode.
-        
+
         For activation quantizers in calibration mode:
         - Unfreezes scale and zero_point to allow learning (minimize ||x_r - x||_F^2)
-        
+
         When exiting calibration mode:
         - Refreezes scale and zero_point for activation quantizers
-        
+
         Note: Assumes all parameters are frozen before entering calibration mode.
         Weight quantizers remain frozen throughout.
-        
+
         Args:
             mode: Whether to enable calibration mode
-            
+
         Returns:
             Self for method chaining
         """
         # Call parent class method to set the flag
         super().calibration_mode_(mode)
-        
+
         # Only unfreeze/refreeze activation quantizer parameters
         if self.is_activation:
             if mode:
@@ -547,21 +574,32 @@ class LsqQuantizer(BaseQuantizer):
                 if isinstance(self.zero_point, nn.Parameter):
                     self.zero_point.requires_grad_(False)
         return self
-    
+
     def _compute_g_from_tensor(self, x: Tensor) -> float | Tensor:
         """
         Compute gradient scale factor g according to LSQ paper.
-        
-        For uniform quantization: g = 1.0 / sqrt(N * Qp)
-        For codebook quantization: g = 1.0 / sqrt(N * Qeff),
-        with Qeff = sqrt((1/|C|) * sum_k(c_k^2)).
-        
+
+        For weights: g = 1.0 / sqrt(num_elements * Qp)
+        For activations: g = 1.0 / sqrt(num_channels * Qp)
+
         Args:
             x: Input tensor
-            
+
         Returns:
             Computed g value
         """
+        if not self.is_activation and self.per_channel and self.auto_determine_weights is not None:
+            targets = self._current_auto_weight_targets().to(x.device)
+            abs_targets = targets.abs()
+            if abs_targets.ndim == 1:
+                qmax = abs_targets.max().unsqueeze(0)
+            else:
+                qmax = abs_targets.amax(dim=1)
+            qmax = qmax.clamp_min(1.0)
+            n = x.numel()
+            n_t = torch.tensor(float(n), dtype=qmax.dtype, device=qmax.device)
+            return 1.0 / torch.sqrt(n_t * qmax)
+
         if self.is_activation:
             # Activation quantization - use number of channels
             # For activations with shape [B, C, H, W], use C
@@ -576,19 +614,6 @@ class LsqQuantizer(BaseQuantizer):
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
-
-        codebook = self._current_codebook_targets()
-        if codebook is not None:
-            c = codebook.to(x.device, dtype=torch.float32)
-            if c.ndim <= 1:
-                qeff = torch.sqrt(torch.mean(c * c))
-            else:
-                qeff = torch.sqrt(torch.mean(c * c, dim=1))
-            eps = torch.finfo(qeff.dtype).eps
-            qeff = qeff.clamp_min(eps)
-            n_t = torch.tensor(float(n), dtype=qeff.dtype, device=qeff.device)
-            return 1.0 / torch.sqrt(n_t * qeff)
-
         qmax = max(abs(self.qn), abs(self.qp))
         qmax = max(qmax, 1.0)
         g = 1.0 / math.sqrt(n * qmax)
@@ -624,11 +649,11 @@ class LsqQuantizer(BaseQuantizer):
     def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
-        
+
         Args:
             x: Input tensor or QuantTensor to quantize
             in_scale: Optional input scale for quantization
-            
+
         Returns:
             QuantTensor with quantized value and scale information
         """
