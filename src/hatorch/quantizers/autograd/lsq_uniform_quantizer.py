@@ -1,43 +1,63 @@
-import math
-from bdb import effective
-from typing import Any, Tuple
-
 import torch
 from torch import Tensor
 
 from hatorch.quantizers.scale_approximation import ScaleApproximation
 
-class LsqUniformQuantizer(torch.autograd.Function):
+
+class LsqUniformQuantizer:
     @staticmethod
-    def forward(
-        ctx: Any,
+    def gradscale(x: Tensor, scale: float | Tensor) -> Tensor:
+        y_out = x
+        y_grad = x * scale
+        return (y_out - y_grad).detach() + y_grad
+
+    @staticmethod
+    def roundpass(x: Tensor) -> Tensor:
+        y_out = x.round()
+        y_grad = x
+        return (y_out - y_grad).detach() + y_grad
+
+    @staticmethod
+    def _forward_with_real_backward(forward_tensor: Tensor, backward_tensor: Tensor) -> Tensor:
+        return (forward_tensor - backward_tensor).detach() + backward_tensor
+
+    @staticmethod
+    def apply(
         x: Tensor,
         scale: Tensor,
         zp: Tensor,
         qn: int,
         qp: int,
+        grad_scale_factor: float | Tensor = 1.0,
+        grad_zp_factor: float | Tensor = 1.0,
         fused_scales: bool = False,
         scale_approx_type: ScaleApproximation = ScaleApproximation.NONE,
-        approx_bits: int | None = None
-    ) -> Tensor:
-        r"""
-        The formula used is:
+        approx_bits: int | None = None,
+        in_scale: Tensor | None = None,
+        symmetric: bool = True,
+        return_metadata: bool = False,
+    ) -> Tensor | tuple[Tensor, Tensor, Tensor]:
+        r"""Uniform LSQ quantization with STE-style detach tricks."""
 
-            q(x) = scale * round(clip((x+b)/s, min, max))
+        # Apply LSQ grad scaling directly here (instead of external hooks).
+        meta_scale = LsqUniformQuantizer.gradscale(scale, grad_scale_factor)
+        meta_zp = LsqUniformQuantizer.gradscale(zp, grad_zp_factor)
 
-        """
-        orig_scale = scale
-        orig_zp = zp
+        if fused_scales and in_scale is not None:
+            scale = meta_scale / in_scale.view(-1)
+            if not symmetric:
+                zp = (meta_zp / meta_scale.view(-1)).detach()
+            else:
+                zp = meta_zp
+        else:
+            scale = meta_scale
+            zp = meta_zp
 
-        # Determine channel dimension and reshape scale/zp for broadcasting
-        channel_dim = 0
+        # Determine broadcasting shape for per-channel scale/zp.
         if scale.numel() > 1:
-            # Fused scale case or channels at dim 1 (activations)
             if scale.numel() != zp.numel() or (x.ndim > 1 and scale.numel() == x.shape[1]):
                 new_shape = [1, scale.numel()] + [1] * (x.ndim - 2)
-                channel_dim = 1
             else:
-                # Channels at dim 0 (weights/bias)
                 new_shape = [scale.numel()] + [1] * (x.ndim - 1)
             scale = scale.view(new_shape)
             zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
@@ -46,76 +66,32 @@ class LsqUniformQuantizer(torch.autograd.Function):
             # then this is an activation quantizer where scale is m=s1*s2/s3
             # pre-scaled zero-point in lsq class, just round to integer
             zp = zp.round()
+            real_scaled = (x / scale) - zp
             if scale_approx_type == ScaleApproximation.NONE:
-                scaled = (x / scale) - zp
-                real_scaled = scaled
+                scaled = real_scaled
             elif scale_approx_type == ScaleApproximation.FIXED_POINT:
+                if approx_bits is None:
+                    raise ValueError("approx_bits must be provided for FIXED_POINT scale approximation.")
                 int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
                 prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
                 round_to_nearest = 1 << (approx_bits - 1)
                 prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
-                scaled = ((prod_rounded >> approx_bits) - zp).float()  # shift as integer, then convert back to float
-                real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
+                approx_scaled = ((prod_rounded >> approx_bits) - zp).float()
+                scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
             elif scale_approx_type == ScaleApproximation.POWER_OF_TWO:
                 # Approximate each scale value to the nearest positive power of two.
                 tiny = torch.finfo(scale.dtype).tiny
                 scale_abs = scale.abs().clamp_min(tiny)
                 nearest_exp = torch.round(torch.log2(scale_abs))
-                scaled = (x * torch.pow(2, -nearest_exp)) - zp
-                real_scaled = ((1 / scale) * x) - zp # real scaled for backward, approximation only in forward
+                approx_scaled = (x * torch.pow(2, -nearest_exp)) - zp
+                scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
             else:
                 raise ValueError(f"Unsupported scale approximation type: {scale_approx_type}")
         else:
             scaled = (x - zp) / scale
-            real_scaled = scaled
-        rounded = scaled.clamp(qn, qp).round()  # clamp
 
-        # save what backward needs
-        ctx.save_for_backward(real_scaled, scale, orig_scale, orig_zp)
-        ctx.other = (qn, qp, channel_dim)
+        clipped = scaled.clamp(qn, qp)
+        rounded = LsqUniformQuantizer.roundpass(clipped)
+        if return_metadata:
+            return rounded, meta_scale, meta_zp
         return rounded
-
-    # Quantizer outputs only a single tensor, so it gets only one gradient
-    @staticmethod
-    def backward(ctx, grad_output):
-        r"""Define the formula for differentiating the `ScaledSFixQuantizer` with backward mode automatic differentiation.
-
-        The computed gradients are:
-        - (partial Q(x,scale,bits))/(partial x) = 1
-        - (partial Q(x,scale,bits))/(partial scale) = LSQ
-        - (partial Q(x,scale,bits))/(partial bits) = None
-        """
-        scaled, scale, orig_scale, orig_zp = ctx.saved_tensors
-        qn, qp, channel_dim = ctx.other
-
-        grad_x = grad_scale = grad_zp = None
-
-        # Determine which dimensions to sum over for scale/zp gradients
-        # If scale is per-channel and input is multi-dimensional, sum over all dims except channel dim (0)
-        # If input is 1D (like bias), keep the gradient 1D by summing nothing or using keepdim
-        sum_dims = list(range(grad_output.ndim))
-        if scale.numel() > 1:
-            # Per-channel quantization: sum over all dimensions except channel dimension
-            sum_dims.remove(channel_dim)
-        reduce_dims = tuple(sum_dims)
-
-        if ctx.needs_input_grad[0]:
-            mask_x = (scaled > qn) & (scaled < qp)  # strict as original
-            grad_x = grad_output * mask_x / scale
-        if ctx.needs_input_grad[1]:
-            delta = -scaled / scale
-            contrib = delta.clone()
-            mask_saturated = (scaled < qn) | (scaled > qp)
-            if mask_saturated.any():
-                contrib[mask_saturated] = 0
-            grad_scale = (grad_output * contrib).sum(dim=reduce_dims).reshape_as(orig_scale)
-        if ctx.needs_input_grad[2]:
-            grad_zp_contrib = -1.0 / scale
-            # Zero out gradients if saturated (zp shouldn't move if we are clamped)
-            mask_active = (scaled > qn) & (scaled < qp)
-            grad_zp_contrib = grad_zp_contrib * mask_active.float()
-            # Sum unscaled gradients
-            grad_zp = (grad_output * grad_zp_contrib).sum(dim=reduce_dims).reshape_as(orig_zp)
-
-        # other grads (qn, qp) are None (not learned)
-        return grad_x, grad_scale, grad_zp, None, None, None, None, None

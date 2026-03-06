@@ -101,6 +101,12 @@ class LsqQuantizer(BaseQuantizer):
                 and self.auto_determine_weights_min >= self.auto_determine_weights_max
             ):
                 raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
+            if self.auto_determine_weights_learnable_codebook and (
+                self.auto_determine_weights_min is None or self.auto_determine_weights_max is None
+            ):
+                raise ValueError(
+                    "Learnable auto codebook requires auto_determine_weights_min and auto_determine_weights_max."
+                )
         elif self.auto_determine_weights_learnable_codebook:
             raise ValueError(
                 "auto_determine_weights_learnable_codebook requires auto_determine_weights to be set."
@@ -504,6 +510,7 @@ class LsqQuantizer(BaseQuantizer):
         self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
         with torch.no_grad():
             first_targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
+        # Recompute LSQ init scale using actual pass-1 chosen code range.
         self.qn = float(first_targets.min().item())
         self.qp = float(first_targets.max().item())
 
@@ -516,10 +523,14 @@ class LsqQuantizer(BaseQuantizer):
                     raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
                 self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
                 self._setup_zero_code_freeze_mask()
+                # Keep fixed configured bounds for learnable codebook.
+                self.qn = float(self.auto_determine_weights_min)
+                self.qp = float(self.auto_determine_weights_max)
             else:
                 self.bit_width = targets
-            self.qn = float(targets.min().item())
-            self.qp = float(targets.max().item())
+                # Non-learnable auto codebook: fixed to initialized codebook range.
+                self.qn = float(targets.min().item())
+                self.qp = float(targets.max().item())
 
     def _current_auto_weight_targets(self) -> Tensor:
         if not isinstance(self.bit_width, Tensor):
@@ -588,18 +599,6 @@ class LsqQuantizer(BaseQuantizer):
         Returns:
             Computed g value
         """
-        if not self.is_activation and self.per_channel and self.auto_determine_weights is not None:
-            targets = self._current_auto_weight_targets().to(x.device)
-            abs_targets = targets.abs()
-            if abs_targets.ndim == 1:
-                qmax = abs_targets.max().unsqueeze(0)
-            else:
-                qmax = abs_targets.amax(dim=1)
-            qmax = qmax.clamp_min(1.0)
-            n = x.numel()
-            n_t = torch.tensor(float(n), dtype=qmax.dtype, device=qmax.device)
-            return 1.0 / torch.sqrt(n_t * qmax)
-
         if self.is_activation:
             # Activation quantization - use number of channels
             # For activations with shape [B, C, H, W], use C
@@ -643,9 +642,6 @@ class LsqQuantizer(BaseQuantizer):
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
-            # add back hooks for gradients normalization
-            self._ensure_gradient_hooks()
-
     def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
@@ -673,11 +669,6 @@ class LsqQuantizer(BaseQuantizer):
         if in_scale is not None:
             if self._scale_initialized:
                 fused_scales = True
-                # Scale fusion: divide scales (keep 1D for proper gradient flow)
-                effective_scale = self.scale / in_scale.view(-1)
-                if not self.symmetric:
-                    # Adjust zero point accordingly to avoid wrong scale in the quantizer
-                    effective_zero_point = (self.zero_point / self.scale.view(-1)).detach()
             else:
                 # Pre-scale input before quantization (reshape for broadcasting)
                 if in_scale.numel() > 1:
@@ -705,7 +696,7 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
-        # Auto-compute g. For auto-weight modes we refresh every forward so g follows q-range changes.
+        # Auto-compute g.
         if not bool(self._g_computed):
             computed_g = self._compute_g_from_tensor(x)
             if isinstance(computed_g, Tensor):
@@ -721,44 +712,68 @@ class LsqQuantizer(BaseQuantizer):
             # Log the computed g value
             # print(f"Auto-computed g={self.g:.6e} for tensor shape {x.shape}")
 
+        g_scale = self.g.to(device=effective_scale.device, dtype=effective_scale.dtype)
+        if (not self.symmetric) and self.is_activation and isinstance(self.zero_point, nn.Parameter):
+            g_zp = self.g.to(device=effective_scale.device, dtype=effective_scale.dtype)
+        else:
+            g_zp = torch.tensor(1.0, device=effective_scale.device, dtype=effective_scale.dtype)
+
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
         if self.is_non_uniform_bitwidth or self.auto_determine_weights is not None:
             if self.auto_determine_weights_learnable_codebook:
-                quant_value = LsqLearnableCodebookQuantizer.apply(
+                quant_value, export_scale, export_zero_point = LsqLearnableCodebookQuantizer.apply(
                     x,
                     effective_scale,
                     effective_zero_point,
                     self.bit_width,
                     self.qn,
                     self.qp,
+                    g_scale,
+                    g_zp,
+                    fused_scales,
+                    in_scale,
+                    self.symmetric,
+                    True,
                 )
             else:
-                quant_value = LsqStepDrivenQuantizer.apply(
+                quant_value, export_scale, export_zero_point = LsqStepDrivenQuantizer.apply(
                     x,
                     effective_scale,
                     effective_zero_point,
                     self.bit_width,
                     self.qn,
                     self.qp,
+                    g_scale,
+                    g_zp,
+                    fused_scales,
+                    in_scale,
+                    self.symmetric,
+                    True,
                 )
         else:
-            quant_value = LsqUniformQuantizer.apply(
+            quant_value, export_scale, export_zero_point = LsqUniformQuantizer.apply(
                 x,
                 effective_scale,
                 effective_zero_point,
                 self.qn,
                 self.qp,
+                g_scale,
+                g_zp,
                 fused_scales,
                 self.scale_approximation,
-                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT else None
+                self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT else None,
+                in_scale,
+                self.symmetric,
+                True,
             )
+
         # Return as QuantTensor with scale information
         return QuantTensor(
             value=quant_value,
-            scale=self.scale,
-            zero_point=self.zero_point,
+            scale=export_scale,
+            zero_point=export_zero_point,
             bit_width=None,
             signed=self.signed,
         )
@@ -776,22 +791,6 @@ class LsqQuantizer(BaseQuantizer):
             qparams: Dictionary containing 'min_val', 'max_val', and optionally 'mean'
         """
         return NotImplementedError("LSQ+ doesn't use observer-based initialization.")
-
-    def _register_grad_hook(self, param: nn.Parameter):
-        if param is None:
-            return
-        existing_hooks = getattr(param, "_backward_hooks", None)
-        if existing_hooks:
-            return
-        requires_grad = param.requires_grad
-        param.requires_grad_(True)
-        param.register_hook(lambda grad: grad * self.g)
-        param.requires_grad_(requires_grad)
-
-    def _ensure_gradient_hooks(self):
-        self._register_grad_hook(self.scale)
-        if not self.symmetric and self.is_activation and isinstance(self.zero_point, nn.Parameter):
-            self._register_grad_hook(self.zero_point)
 
     def _load_from_state_dict(
         self,
@@ -826,7 +825,6 @@ class LsqQuantizer(BaseQuantizer):
 
         if g_missing and self.auto_compute_g:
             self._g_computed.fill_(False)
-        self._ensure_gradient_hooks()
 
     def extra_repr(self) -> str:
         """Return string representation of quantizer parameters."""
