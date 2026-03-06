@@ -197,7 +197,6 @@ class LsqQuantizer(BaseQuantizer):
             else:
                 init_targets = base_targets
             self.bit_width = nn.Parameter(init_targets)
-            self._setup_zero_code_freeze_mask()
 
         # Learnable scale parameter(s)
         if per_channel:
@@ -250,31 +249,6 @@ class LsqQuantizer(BaseQuantizer):
         if torch.unique(chosen_t).numel() != num_levels:
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
-
-    def _setup_zero_code_freeze_mask(self):
-        if not (self.auto_determine_weights is not None and self.auto_determine_weights_learnable_codebook):
-            return
-        if not isinstance(self.bit_width, nn.Parameter):
-            return
-
-        if not hasattr(self, "_bit_width_grad_mask"):
-            self.register_buffer("_bit_width_grad_mask", torch.ones_like(self.bit_width.data))
-
-        with torch.no_grad():
-            self._bit_width_grad_mask.copy_(torch.ones_like(self.bit_width.data))
-            if self.bit_width.ndim == 1:
-                zero_idx = int(torch.argmin(self.bit_width.detach().abs()).item())
-                self.bit_width.data[zero_idx] = 0.0
-                self._bit_width_grad_mask[zero_idx] = 0.0
-            else:
-                zero_idx = torch.argmin(self.bit_width.detach().abs(), dim=1)
-                rows = torch.arange(self.bit_width.shape[0], device=self.bit_width.device)
-                self.bit_width.data[rows, zero_idx] = 0.0
-                self._bit_width_grad_mask[rows, zero_idx] = 0.0
-
-        if not getattr(self.bit_width, "_zero_code_hook_registered", False):
-            self.bit_width.register_hook(lambda grad: grad * self._bit_width_grad_mask.to(grad.device))
-            self.bit_width._zero_code_hook_registered = True
 
     def _fit_projected_integer_lloyd_max_1d(
         self,
@@ -522,7 +496,6 @@ class LsqQuantizer(BaseQuantizer):
                 if not isinstance(self.bit_width, nn.Parameter):
                     raise RuntimeError("Expected bit_width to be an nn.Parameter for learnable codebook mode.")
                 self.bit_width.copy_(targets.to(self.bit_width.device, dtype=self.bit_width.dtype))
-                self._setup_zero_code_freeze_mask()
                 # Keep fixed configured bounds for learnable codebook.
                 self.qn = float(self.auto_determine_weights_min)
                 self.qp = float(self.auto_determine_weights_max)

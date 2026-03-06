@@ -9,6 +9,10 @@ from .utils import (
     EvaluationStrategy,
     SaveStrategy,
 )
+from .codebook_plots import (
+    summarize_and_plot_codebook_usage,
+    plot_codebook_evolution_from_history,
+)
 
 __all__ = [
     "Trainer",
@@ -19,4 +23,6 @@ __all__ = [
     "LoggingStrategy",
     "EvaluationStrategy",
     "SaveStrategy",
+    "summarize_and_plot_codebook_usage",
+    "plot_codebook_evolution_from_history",
 ]

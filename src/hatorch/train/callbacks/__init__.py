@@ -7,6 +7,11 @@ from .save_args import SaveTrainingArgsCallback
 from .save_lr_scheduler import SaveLRSchedulerCallback
 from .save_optimizer import SaveOptimizerCallback
 from .log_lsq import LogLSQScaleCallback
+from .log_codebook_evolution import (
+    LearnableCodebookEvolutionCallback,
+    LogCodebookEvolutionCallback,
+    LogCodebookStatsCallback,
+)
 
 
 __all__ = [
@@ -18,5 +23,7 @@ __all__ = [
     "SaveLRSchedulerCallback",
     "SaveOptimizerCallback",
     "LogLSQScaleCallback",
+    "LearnableCodebookEvolutionCallback",
+    "LogCodebookEvolutionCallback",
     "LogCodebookStatsCallback",
 ]

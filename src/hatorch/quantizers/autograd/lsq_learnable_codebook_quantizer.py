@@ -118,7 +118,7 @@ class LsqLearnableCodebookQuantizer:
         # - target_surrogate injects gradients to the selected code values.
         step_surrogate = scaled.clamp(qn, qp) * inv_deltak.detach()
         target_surrogate = rounded - rounded.detach()
-        surrogate = step_surrogate + target_surrogate
+        surrogate = step_surrogate + target_surrogate * 25
 
         quant = LsqLearnableCodebookQuantizer._forward_with_surrogate(rounded, surrogate)
         if return_metadata:
