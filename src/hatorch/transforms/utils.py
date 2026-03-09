@@ -58,8 +58,19 @@ def quantize_model(
     
     # Recursively replace layers
     _replace_layers_recursive(model, config, "", quantizable_layers)
+
+    # In DDP mode, BatchNorm layers must synchronize running stats across ranks.
+    if _should_convert_sync_batchnorm():
+        model = nn.SyncBatchNorm.convert_sync_batchnorm(model)
     
     return model
+
+
+def _should_convert_sync_batchnorm() -> bool:
+    """Return True when distributed training with more than one rank is active."""
+    if not torch.distributed.is_available() or not torch.distributed.is_initialized():
+        return False
+    return torch.distributed.get_world_size() > 1
 
 
 def _find_quantizable_layers(module: nn.Module, prefix: str = "") -> list:

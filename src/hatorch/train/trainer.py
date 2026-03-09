@@ -54,6 +54,7 @@ class Trainer:
         valid_loader,
         optimizer: torch.optim.Optimizer,
         compute_loss_func: Optional[Callable],
+        rank = 0,
         args: TrainingArguments = None,
         lr_scheduler: Optional[LRScheduler] = None,
         callbacks: Optional[List[TrainerCallback]] = None,
@@ -74,6 +75,10 @@ class Trainer:
         self.args = args
         self.lr_scheduler = lr_scheduler
         self.codebook_lr_scheduler = codebook_lr_scheduler
+        self.rank = rank
+        self.is_distributed = (
+            torch.distributed.is_available() and torch.distributed.is_initialized()
+        )
 
         if self.codebook_optimizer is not None:
             base_ids = {id(p) for group in self.optimizer.param_groups for p in group["params"]}
@@ -95,14 +100,38 @@ class Trainer:
         self._bn_stats_freeze_active = False
         self._executed_epoch_calls: set[int] = set()
 
-        # Create output directory before `SummaryWriter` init
-        self._create_output_dir()
+        # Create output directory once in multi-process mode.
+        if self._is_main_process():
+            self._create_output_dir()
+        if self.is_distributed:
+            torch.distributed.barrier()
 
         # Setup loggers
-        self.summary_writer = SummaryWriter(self.args.output_dir)
+        self.summary_writer = (
+            SummaryWriter(self.args.output_dir) if self._is_main_process() else None
+        )
 
         # Callback "on_init_end"
         self._call_callbacks("on_init_end")
+
+    def _is_main_process(self) -> bool:
+        if self.is_distributed:
+            return torch.distributed.get_rank() == 0
+        return self.rank == 0
+
+    def _unwrap_model(self) -> torch.nn.Module:
+        wrapped_model = self.model.model
+        return wrapped_model.module if hasattr(wrapped_model, "module") else wrapped_model
+
+    @staticmethod
+    def _strip_module_prefix_if_present(state_dict: dict) -> dict:
+        if (
+            isinstance(state_dict, dict)
+            and state_dict
+            and all(isinstance(key, str) and key.startswith("module.") for key in state_dict.keys())
+        ):
+            return {key[len("module."):]: value for key, value in state_dict.items()}
+        return state_dict
 
     def calibrate(
         self,
@@ -221,6 +250,8 @@ class Trainer:
             os.makedirs(args.output_dir, exist_ok=False)
 
     def _call_callbacks(self, event_name: str, **kwargs):
+        if not self._is_main_process():
+            return
         for cb in self.callbacks:
             getattr(cb, event_name)(
                 self.model,
@@ -435,6 +466,8 @@ class Trainer:
         return moved
 
     def _train_one_epoch(self, scaler: torch.GradScaler):
+        if self.is_distributed:
+            self.train_loader.sampler.set_epoch(self.state.epoch)
         args = self.args
         epoch_loss = 0.0
         progress_bar = tqdm(
@@ -586,11 +619,13 @@ class Trainer:
         return avg_vloss, top1_accuracy, top5_accuracy
 
     def _save_checkpoint(self, step):
+        if not self._is_main_process():
+            return
         ckpt_name = f"checkpoint-{step}.pt"
         ckpt_path = os.path.join(self.args.output_dir, ckpt_name)
         logger.info("Saving checkpoint to '%s'.", ckpt_path)
         checkpoint = {
-            "model_state_dict": self.model.model.state_dict(),
+            "model_state_dict": self._unwrap_model().state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "trainer_state": asdict(self.state),
             "random_state": random.getstate(),
@@ -618,8 +653,10 @@ class Trainer:
             if step is None:
                 step = self.state.global_step
             path = os.path.join(self.args.output_dir, f"model-{step}.pt")
+        if not self._is_main_process():
+            return path
         logger.info("Saving model weights to '%s'.", path)
-        torch.save(self.model.model.state_dict(), path)
+        torch.save(self._unwrap_model().state_dict(), path)
         return path
 
     def load_network(self, path: str, strict: bool = True):
@@ -632,7 +669,8 @@ class Trainer:
             state_dict = checkpoint["model_state_dict"]
         else:
             state_dict = checkpoint
-        incompatible = self.model.model.load_state_dict(state_dict, strict=strict)
+        state_dict = self._strip_module_prefix_if_present(state_dict)
+        incompatible = self._unwrap_model().load_state_dict(state_dict, strict=strict)
         self.model.model.to(self.device)
         if not strict:
             logger.info(
@@ -655,11 +693,15 @@ class Trainer:
             self.control.should_save |= self.args.save_strategy == SaveStrategy.BEST
 
     def _log_evaluation_metrics(self, step, metrics):
+        if not self._is_main_process() or self.summary_writer is None:
+            return
         for key in ["Evaluation/Loss", "Evaluation/Top1", "Evaluation/Top5"]:
             value = metrics[key]
             self.summary_writer.add_scalar(key, value, step)
 
     def _log_training_metrics(self, step, metrics):
+        if not self._is_main_process() or self.summary_writer is None:
+            return
         key = "Training/Loss"
         self.summary_writer.add_scalar(key, metrics[key], step)
 
@@ -707,7 +749,8 @@ class Trainer:
         logger.info("Loading checkpoint from '%s'.", checkpoint_path)
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
 
-        self.model.model.load_state_dict(checkpoint["model_state_dict"])
+        model_state_dict = self._strip_module_prefix_if_present(checkpoint["model_state_dict"])
+        self._unwrap_model().load_state_dict(model_state_dict)
         self.model.model.to(self.device)
 
         optimizer_state = checkpoint.get("optimizer_state_dict")

@@ -4,7 +4,8 @@ from typing import Tuple, Optional
 import torch
 import numpy as np
 import torchvision
-from torch.utils.data.sampler import SubsetRandomSampler
+from torch.utils.data import Subset
+from torch.utils.data.distributed import DistributedSampler
 
 
 class DataLoader(ABC):
@@ -37,9 +38,11 @@ class DataLoader(ABC):
     ) -> [torch.utils.data.Dataset, torch.utils.data.Dataset]:
         pass
 
-    def get_train_valid_loader(self,
+    def get_train_valid_loader(
+        self,
         train_transform: Optional[torchvision.transforms.Compose] = None,
-        valid_transform: Optional[torchvision.transforms.Compose] = None,):
+        valid_transform: Optional[torchvision.transforms.Compose] = None,
+    ):
 
         if train_transform is None:
             train_transform = self._custom_train_transform
@@ -54,24 +57,52 @@ class DataLoader(ABC):
                 valid_transform = default_valid
 
         train_dataset, valid_dataset = self.load_datasets(train_transform, valid_transform)
+        is_distributed = (
+            torch.distributed.is_available() and torch.distributed.is_initialized()
+        )
 
         if valid_dataset is None:
             num_train = len(train_dataset)
-            indices = list(range(num_train))
+            indices = torch.randperm(num_train).tolist()
             split = int(np.floor(0.1 * num_train))
-            train_sampler = SubsetRandomSampler(indices[split:])
-            valid_sampler = SubsetRandomSampler(indices[:split])
-            train_loader = torch.utils.data.DataLoader(
-                train_dataset, batch_size=self.batch_size, sampler=train_sampler
-            )
-            valid_loader = torch.utils.data.DataLoader(
-                train_dataset, batch_size=self.batch_size, sampler=valid_sampler
-            )
+            train_subset = Subset(train_dataset, indices[split:])
+            valid_subset = Subset(train_dataset, indices[:split])
+
+            if is_distributed:
+                train_sampler = DistributedSampler(train_subset, shuffle=True)
+                valid_sampler = DistributedSampler(valid_subset, shuffle=False)
+                train_loader = torch.utils.data.DataLoader(
+                    train_subset, batch_size=self.batch_size, sampler=train_sampler
+                )
+                valid_loader = torch.utils.data.DataLoader(
+                    valid_subset, batch_size=self.batch_size, sampler=valid_sampler
+                )
+            else:
+                train_loader = torch.utils.data.DataLoader(
+                    train_subset, batch_size=self.batch_size, shuffle=True
+                )
+                valid_loader = torch.utils.data.DataLoader(
+                    valid_subset, batch_size=self.batch_size, shuffle=False
+                )
         else:
-            train_loader = torch.utils.data.DataLoader(
-                train_dataset, batch_size=self.batch_size, shuffle=True
-            )
-            valid_loader = torch.utils.data.DataLoader(
-                valid_dataset, batch_size=self.batch_size, shuffle=False
-            )
+            if is_distributed:
+                train_loader = torch.utils.data.DataLoader(
+                    train_dataset,
+                    batch_size=self.batch_size,
+                    shuffle=False,
+                    sampler=DistributedSampler(train_dataset, shuffle=True),
+                )
+                valid_loader = torch.utils.data.DataLoader(
+                    valid_dataset,
+                    batch_size=self.batch_size,
+                    shuffle=False,
+                    sampler=DistributedSampler(valid_dataset, shuffle=False),
+                )
+            else:
+                train_loader = torch.utils.data.DataLoader(
+                    train_dataset, batch_size=self.batch_size, shuffle=True
+                )
+                valid_loader = torch.utils.data.DataLoader(
+                    valid_dataset, batch_size=self.batch_size, shuffle=False
+                )
         return train_loader, valid_loader

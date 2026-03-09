@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Tuple, List, Union
+from typing import Optional, Dict, List
+from torch.nn.parallel import DistributedDataParallel as DDP
 import torch
 import torchvision
 
@@ -22,6 +23,7 @@ class Model(ABC):
 
     def __init__(
         self,
+        gpu_id: int,
         dataset_name: Optional[DatasetName] = None,
         batch_size: Optional[int] = 32,
         padding: Optional[int] = 0,
@@ -31,7 +33,18 @@ class Model(ABC):
     ):
         self._pretrained = pretrained
         self._dataset_name = dataset_name
-        self.model = self.get_model(pretrained)
+        base_model = self.get_model(pretrained)
+        self.is_distributed = (
+            torch.distributed.is_available() and torch.distributed.is_initialized()
+        )
+        if self.is_distributed:
+            if torch.cuda.is_available():
+                base_model = base_model.to(torch.device(f"cuda:{gpu_id}"))
+                self.model = DDP(base_model, device_ids=[gpu_id])
+            else:
+                self.model = DDP(base_model)
+        else:
+            self.model = base_model
 
         if dataset_name is None:
             dataset_name = self.default_dataset
@@ -69,4 +82,11 @@ class Model(ABC):
         state_dict: Dict[str, torch.Tensor] = torch.load(
             custom_weights_uri, map_location=device
         )
-        self.model.load_state_dict(state_dict)
+        model_to_load = self.model.module if hasattr(self.model, "module") else self.model
+        if (
+            isinstance(state_dict, dict)
+            and state_dict
+            and all(isinstance(key, str) and key.startswith("module.") for key in state_dict.keys())
+        ):
+            state_dict = {key[len("module."):]: value for key, value in state_dict.items()}
+        model_to_load.load_state_dict(state_dict)
