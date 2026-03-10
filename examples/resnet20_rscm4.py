@@ -6,7 +6,6 @@ import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR
 import torch.multiprocessing as mp
 from torch.distributed import destroy_process_group
-from torch.nn.parallel import DistributedDataParallel as DDP
 
 from hatorch.datasets import DatasetName
 from hatorch.train import (
@@ -105,11 +104,6 @@ def main(rank: int, world_size: int, use_ddp: bool):
 
     # Move model to device before calibration
     model.to_device(device)
-    if use_ddp:
-        if device.type == "cuda":
-            model.model = DDP(model.model, device_ids=[rank], output_device=rank)
-        else:
-            model.model = DDP(model.model)
 
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
@@ -177,11 +171,11 @@ def main(rank: int, world_size: int, use_ddp: bool):
             weights_only=True,
         )
 
-    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-    # The calibration is ultra sensitive to learning rate at very low bit-widths
-    # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
+    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters.
+    # Distributed rank-0 calibration and state broadcast are handled inside Trainer.calibrate.
+    if CALIBRATION_EPOCHS > 0:
+        optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
+        trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
     # Execute training
     trainer.train()

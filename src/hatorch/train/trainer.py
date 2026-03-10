@@ -133,6 +133,33 @@ class Trainer:
             return {key[len("module."):]: value for key, value in state_dict.items()}
         return state_dict
 
+    def _broadcast_model_state_from_main_rank(self) -> None:
+        if not self.is_distributed:
+            return
+        for tensor in self.model.model.state_dict().values():
+            if torch.is_tensor(tensor):
+                torch.distributed.broadcast(tensor, src=0)
+
+    def _run_calibration(
+        self,
+        optimizer: torch.optim.Optimizer,
+        num_epochs: Optional[int],
+        num_batches: Optional[int],
+        tqdm_steps: int,
+    ) -> None:
+        frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
+        transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
+        self.model.model.train()
+
+        if num_epochs is not None:
+            for epoch in range(num_epochs):
+                self._calibrate_one_epoch(optimizer, epoch + 1, num_epochs, tqdm_steps)
+        else:
+            self._calibrate_batches(optimizer, num_batches, tqdm_steps)
+
+        transforms_utils.set_quantizers_to_mode(self.model.model, "training")
+        transforms_utils.unfreeze_model_parameters(self.model.model, frozen_params)
+
     def calibrate(
         self,
         optimizer: torch.optim.Optimizer,
@@ -153,28 +180,26 @@ class Trainer:
             raise ValueError("Must specify either num_epochs or num_batches for calibration")
         if num_epochs is not None and num_batches is not None:
             raise ValueError("Cannot specify both num_epochs and num_batches")
-        
-        logger.info("Starting calibration phase")
-        
-        # Freeze model parameters and set quantizers to calibration mode
-        frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
-        transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
-        
-        self.model.model.train()
-        
-        if num_epochs is not None:
-            # Calibrate for specified number of epochs
-            for epoch in range(num_epochs):
-                self._calibrate_one_epoch(optimizer, epoch + 1, num_epochs, tqdm_steps)
-        else:
-            # Calibrate for specified number of batches
-            self._calibrate_batches(optimizer, num_batches, tqdm_steps)
-        
-        # Restore quantizers to training mode and unfreeze parameters
-        transforms_utils.set_quantizers_to_mode(self.model.model, "training")
-        transforms_utils.unfreeze_model_parameters(self.model.model, frozen_params)
-        
-        logger.info("Calibration phase completed")
+        ddp_was_wrapped = self.is_distributed and self.model.is_wrapped_with_ddp()
+        if ddp_was_wrapped:
+            self.model.unwrap_from_ddp()
+
+        if not self.is_distributed:
+            logger.info("Starting calibration phase")
+            self._run_calibration(optimizer, num_epochs, num_batches, tqdm_steps)
+            logger.info("Calibration phase completed")
+            return
+
+        if self._is_main_process():
+            logger.info("Starting calibration phase (rank 0 only)")
+            self._run_calibration(optimizer, num_epochs, num_batches, tqdm_steps)
+            logger.info("Calibration phase completed")
+
+        self._broadcast_model_state_from_main_rank()
+        torch.distributed.barrier()
+
+        if ddp_was_wrapped:
+            self.model.wrap_with_ddp(find_unused_parameters=False)
     
     def _calibrate_one_epoch(self, optimizer, current_epoch, total_epochs, tqdm_steps):
         """Run calibration for one full epoch."""
@@ -280,6 +305,9 @@ class Trainer:
         **kwargs,
     ):
         args = self.args
+
+        if self.is_distributed:
+            self.model.wrap_with_ddp(find_unused_parameters=False)
 
         # Reset TrainerControl
         self.control.new_training()

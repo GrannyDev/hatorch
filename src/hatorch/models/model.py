@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, List
-from torch.nn.parallel import DistributedDataParallel as DDP
 import torch
 import torchvision
+from torch.nn.parallel import DistributedDataParallel as DDP
 
 from hatorch.datasets import DatasetName, get_dataset_from_name
 from hatorch.utils import logger
@@ -31,20 +31,13 @@ class Model(ABC):
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
     ):
+        self.gpu_id = gpu_id
         self._pretrained = pretrained
         self._dataset_name = dataset_name
-        base_model = self.get_model(pretrained)
+        self.model = self.get_model(pretrained)
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
-        if self.is_distributed:
-            if torch.cuda.is_available():
-                base_model = base_model.to(torch.device(f"cuda:{gpu_id}"))
-                self.model = DDP(base_model, device_ids=[gpu_id], find_unused_parameters=True)
-            else:
-                self.model = DDP(base_model, find_unused_parameters=True)
-        else:
-            self.model = base_model
 
         if dataset_name is None:
             dataset_name = self.default_dataset
@@ -70,6 +63,37 @@ class Model(ABC):
     def to_device(self, device: torch.device):
         logger.info(f"Model moved to {device}")
         self.model.to(device)
+
+    def is_wrapped_with_ddp(self) -> bool:
+        return isinstance(self.model, DDP)
+
+    def unwrap_from_ddp(self) -> None:
+        if self.is_wrapped_with_ddp():
+            self.model = self.model.module
+
+    def wrap_with_ddp(self, find_unused_parameters: bool = False) -> None:
+        is_distributed = (
+            torch.distributed.is_available() and torch.distributed.is_initialized()
+        )
+        self.is_distributed = is_distributed
+
+        if not is_distributed or self.is_wrapped_with_ddp():
+            return
+
+        if torch.cuda.is_available():
+            target_device = torch.device(f"cuda:{self.gpu_id}")
+            self.model = self.model.to(target_device)
+            self.model = DDP(
+                self.model,
+                device_ids=[self.gpu_id],
+                output_device=self.gpu_id,
+                find_unused_parameters=find_unused_parameters,
+            )
+        else:
+            self.model = DDP(
+                self.model,
+                find_unused_parameters=find_unused_parameters,
+            )
 
     def log_model_info(self) -> None:
         pretrained_part = "pretrained" if self._pretrained else "uninitialized"
