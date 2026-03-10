@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 name = "hatorch"
 version = "1.0.0"
 description = "Hardware Aware PyTorch"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 authors = [
   { name = "Bastien Barbe", email = "bastien.barbe@insa-lyon.fr" },
   { name = "Romain Bouarah", email = "romain.bouarah@insa-lyon.fr" },
