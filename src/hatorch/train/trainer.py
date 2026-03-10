@@ -154,13 +154,10 @@ class Trainer:
         num_epochs: Optional[int],
         num_batches: Optional[int],
         tqdm_steps: int,
-        freeze_batch_norm_stats: bool = False,
     ) -> None:
         frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
         transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
         self.model.model.train()
-        if freeze_batch_norm_stats:
-            transforms_utils.freeze_batch_norm_stats(self.model.model)
 
         if num_epochs is not None:
             for epoch in range(num_epochs):
@@ -203,13 +200,7 @@ class Trainer:
 
         if self._is_main_process():
             logger.info("Starting calibration phase (rank 0 only)")
-            self._run_calibration(
-                optimizer,
-                num_epochs,
-                num_batches,
-                tqdm_steps,
-                freeze_batch_norm_stats=True,
-            )
+            self._run_calibration(optimizer, num_epochs, num_batches, tqdm_steps)
             logger.info("Calibration phase completed")
 
         self._broadcast_model_state_from_main_rank()

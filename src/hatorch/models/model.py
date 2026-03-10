@@ -80,6 +80,9 @@ class Model(ABC):
         if not is_distributed or self.is_wrapped_with_ddp():
             return
 
+        if torch.distributed.get_world_size() > 1:
+            self.model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(self.model)
+
         if torch.cuda.is_available():
             target_device = torch.device(f"cuda:{self.gpu_id}")
             self.model = self.model.to(target_device)
