@@ -40,9 +40,9 @@ class Model(ABC):
         if self.is_distributed:
             if torch.cuda.is_available():
                 base_model = base_model.to(torch.device(f"cuda:{gpu_id}"))
-                self.model = DDP(base_model, device_ids=[gpu_id])
+                self.model = DDP(base_model, device_ids=[gpu_id], find_unused_parameters=True)
             else:
-                self.model = DDP(base_model)
+                self.model = DDP(base_model, find_unused_parameters=True)
         else:
             self.model = base_model
 
