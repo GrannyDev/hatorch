@@ -4,6 +4,7 @@
 import os
 import random
 from dataclasses import asdict
+from contextlib import nullcontext
 from functools import partial
 from typing import Optional, Callable, List
 import shutil
@@ -133,6 +134,20 @@ class Trainer:
             return {key[len("module."):]: value for key, value in state_dict.items()}
         return state_dict
 
+    def _calibration_sync_context(self):
+        wrapped_model = self.model.model
+        if self.is_distributed and hasattr(wrapped_model, "no_sync"):
+            return wrapped_model.no_sync()
+        return nullcontext()
+
+    def _broadcast_model_state_from_main_rank(self) -> None:
+        if not self.is_distributed:
+            return
+
+        for value in self.model.model.state_dict().values():
+            if torch.is_tensor(value):
+                torch.distributed.broadcast(value, src=0)
+
     def calibrate(
         self,
         optimizer: torch.optim.Optimizer,
@@ -158,21 +173,27 @@ class Trainer:
         
         # Freeze model parameters and set quantizers to calibration mode
         frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
-        transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
-        
-        self.model.model.train()
-        
-        if num_epochs is not None:
-            # Calibrate for specified number of epochs
-            for epoch in range(num_epochs):
-                self._calibrate_one_epoch(optimizer, epoch + 1, num_epochs, tqdm_steps)
-        else:
-            # Calibrate for specified number of batches
-            self._calibrate_batches(optimizer, num_batches, tqdm_steps)
-        
-        # Restore quantizers to training mode and unfreeze parameters
-        transforms_utils.set_quantizers_to_mode(self.model.model, "training")
-        transforms_utils.unfreeze_model_parameters(self.model.model, frozen_params)
+        using_ddp_no_sync = self.is_distributed and hasattr(self.model.model, "no_sync")
+
+        try:
+            transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
+            self.model.model.train()
+
+            if num_epochs is not None:
+                # Calibrate for specified number of epochs
+                for epoch in range(num_epochs):
+                    self._calibrate_one_epoch(optimizer, epoch + 1, num_epochs, tqdm_steps)
+            else:
+                # Calibrate for specified number of batches
+                self._calibrate_batches(optimizer, num_batches, tqdm_steps)
+
+            # no_sync skips gradient all-reduce, so synchronize calibrated parameters once.
+            if using_ddp_no_sync:
+                self._broadcast_model_state_from_main_rank()
+        finally:
+            # Restore quantizers to training mode and unfreeze parameters even on failure.
+            transforms_utils.set_quantizers_to_mode(self.model.model, "training")
+            transforms_utils.unfreeze_model_parameters(self.model.model, frozen_params)
         
         logger.info("Calibration phase completed")
     
@@ -189,9 +210,10 @@ class Trainer:
         for batch_idx, (inputs, targets) in enumerate(progress_bar):
             inputs, targets = inputs.to(self.device), targets.to(self.device)
             optimizer.zero_grad()
-            outputs = self.model.model(inputs)
-            loss = self.compute_loss_func(outputs, targets)
-            loss.backward()
+            with self._calibration_sync_context():
+                outputs = self.model.model(inputs)
+                loss = self.compute_loss_func(outputs, targets)
+                loss.backward()
             optimizer.step()
             
             if batch_idx % tqdm_steps == 0:
@@ -216,9 +238,10 @@ class Trainer:
                 
             inputs, targets = inputs.to(self.device), targets.to(self.device)
             optimizer.zero_grad()
-            outputs = self.model.model(inputs)
-            loss = self.compute_loss_func(outputs, targets)
-            loss.backward()
+            with self._calibration_sync_context():
+                outputs = self.model.model(inputs)
+                loss = self.compute_loss_func(outputs, targets)
+                loss.backward()
             optimizer.step()
             
             if batch_count % tqdm_steps == 0:
