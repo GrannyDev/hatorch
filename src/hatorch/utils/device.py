@@ -22,4 +22,9 @@ def ddp_setup(rank: int, world_size: int, master_addr: str, master_port: str) ->
    os.environ["MASTER_ADDR"] = master_addr
    os.environ["MASTER_PORT"] = master_port
    torch.cuda.set_device(rank)
-   init_process_group(backend="nccl", rank=rank, world_size=world_size) # "nccl" for nvidia gpus
+   init_process_group(
+       backend="nccl",
+       rank=rank,
+       world_size=world_size,
+       device_id=torch.device(f"cuda:{rank}"),
+   )  # "nccl" for nvidia gpus

@@ -104,7 +104,7 @@ class Trainer:
         if self._is_main_process():
             self._create_output_dir()
         if self.is_distributed:
-            torch.distributed.barrier()
+            self._distributed_barrier()
 
         # Setup loggers
         self.summary_writer = (
@@ -140,16 +140,27 @@ class Trainer:
             if torch.is_tensor(tensor):
                 torch.distributed.broadcast(tensor, src=0)
 
+    def _distributed_barrier(self) -> None:
+        if not self.is_distributed:
+            return
+        if torch.cuda.is_available():
+            torch.distributed.barrier(device_ids=[torch.cuda.current_device()])
+        else:
+            torch.distributed.barrier()
+
     def _run_calibration(
         self,
         optimizer: torch.optim.Optimizer,
         num_epochs: Optional[int],
         num_batches: Optional[int],
         tqdm_steps: int,
+        freeze_batch_norm_stats: bool = False,
     ) -> None:
         frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
         transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
         self.model.model.train()
+        if freeze_batch_norm_stats:
+            transforms_utils.freeze_batch_norm_stats(self.model.model)
 
         if num_epochs is not None:
             for epoch in range(num_epochs):
@@ -192,11 +203,17 @@ class Trainer:
 
         if self._is_main_process():
             logger.info("Starting calibration phase (rank 0 only)")
-            self._run_calibration(optimizer, num_epochs, num_batches, tqdm_steps)
+            self._run_calibration(
+                optimizer,
+                num_epochs,
+                num_batches,
+                tqdm_steps,
+                freeze_batch_norm_stats=True,
+            )
             logger.info("Calibration phase completed")
 
         self._broadcast_model_state_from_main_rank()
-        torch.distributed.barrier()
+        self._distributed_barrier()
 
         if ddp_was_wrapped:
             self.model.wrap_with_ddp(find_unused_parameters=False)

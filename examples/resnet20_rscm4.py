@@ -49,7 +49,7 @@ LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 # DDP setup
-USE_DDP = False
+USE_DDP = True
 MASTER_ADDR = "localhost"
 MASTER_PORT = "12355"
 
