@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, List
-from torch.nn.parallel import DistributedDataParallel as DDP
 import torch
 import torchvision
 
@@ -33,18 +32,10 @@ class Model(ABC):
     ):
         self._pretrained = pretrained
         self._dataset_name = dataset_name
-        base_model = self.get_model(pretrained)
+        self.model = self.get_model(pretrained)
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
-        if self.is_distributed:
-            if torch.cuda.is_available():
-                base_model = base_model.to(torch.device(f"cuda:{gpu_id}"))
-                self.model = DDP(base_model, device_ids=[gpu_id])
-            else:
-                self.model = DDP(base_model)
-        else:
-            self.model = base_model
 
         if dataset_name is None:
             dataset_name = self.default_dataset

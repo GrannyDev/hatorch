@@ -4,13 +4,13 @@
 import os
 import random
 from dataclasses import asdict
-from contextlib import nullcontext
 from functools import partial
 from typing import Optional, Callable, List
 import shutil
 
 import numpy as np
 import torch
+from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.tensorboard import SummaryWriter
 from torch.optim.lr_scheduler import LRScheduler
 from tqdm import tqdm
@@ -80,6 +80,11 @@ class Trainer:
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
+        self._ddp_find_unused_parameters: Optional[bool] = None
+        if isinstance(self.model.model, DDP):
+            self._ddp_find_unused_parameters = bool(
+                getattr(self.model.model, "find_unused_parameters", False)
+            )
 
         if self.codebook_optimizer is not None:
             base_ids = {id(p) for group in self.optimizer.param_groups for p in group["params"]}
@@ -134,19 +139,31 @@ class Trainer:
             return {key[len("module."):]: value for key, value in state_dict.items()}
         return state_dict
 
-    def _calibration_sync_context(self):
-        wrapped_model = self.model.model
-        if self.is_distributed and hasattr(wrapped_model, "no_sync"):
-            return wrapped_model.no_sync()
-        return nullcontext()
-
-    def _broadcast_model_state_from_main_rank(self) -> None:
+    def _set_ddp_mode(self, find_unused_parameters: bool) -> None:
         if not self.is_distributed:
             return
 
-        for value in self.model.model.state_dict().values():
-            if torch.is_tensor(value):
-                torch.distributed.broadcast(value, src=0)
+        wrapped_model = self.model.model
+        is_wrapped = isinstance(wrapped_model, DDP)
+        if is_wrapped and self._ddp_find_unused_parameters == find_unused_parameters:
+            return
+
+        base_model = wrapped_model.module if is_wrapped else wrapped_model
+        if torch.cuda.is_available():
+            device_id = self.rank if isinstance(self.rank, int) else torch.cuda.current_device()
+            base_model = base_model.to(torch.device(f"cuda:{device_id}"))
+            self.model.model = DDP(
+                base_model,
+                device_ids=[device_id],
+                output_device=device_id,
+                find_unused_parameters=find_unused_parameters,
+            )
+        else:
+            self.model.model = DDP(
+                base_model,
+                find_unused_parameters=find_unused_parameters,
+            )
+        self._ddp_find_unused_parameters = find_unused_parameters
 
     def calibrate(
         self,
@@ -170,10 +187,12 @@ class Trainer:
             raise ValueError("Cannot specify both num_epochs and num_batches")
         
         logger.info("Starting calibration phase")
+
+        if self.is_distributed:
+            self._set_ddp_mode(find_unused_parameters=True)
         
         # Freeze model parameters and set quantizers to calibration mode
         frozen_params = transforms_utils.freeze_model_parameters(self.model.model)
-        using_ddp_no_sync = self.is_distributed and hasattr(self.model.model, "no_sync")
 
         try:
             transforms_utils.set_quantizers_to_mode(self.model.model, "calibration")
@@ -186,10 +205,6 @@ class Trainer:
             else:
                 # Calibrate for specified number of batches
                 self._calibrate_batches(optimizer, num_batches, tqdm_steps)
-
-            # no_sync skips gradient all-reduce, so synchronize calibrated parameters once.
-            if using_ddp_no_sync:
-                self._broadcast_model_state_from_main_rank()
         finally:
             # Restore quantizers to training mode and unfreeze parameters even on failure.
             transforms_utils.set_quantizers_to_mode(self.model.model, "training")
@@ -210,10 +225,9 @@ class Trainer:
         for batch_idx, (inputs, targets) in enumerate(progress_bar):
             inputs, targets = inputs.to(self.device), targets.to(self.device)
             optimizer.zero_grad()
-            with self._calibration_sync_context():
-                outputs = self.model.model(inputs)
-                loss = self.compute_loss_func(outputs, targets)
-                loss.backward()
+            outputs = self.model.model(inputs)
+            loss = self.compute_loss_func(outputs, targets)
+            loss.backward()
             optimizer.step()
             
             if batch_idx % tqdm_steps == 0:
@@ -238,10 +252,9 @@ class Trainer:
                 
             inputs, targets = inputs.to(self.device), targets.to(self.device)
             optimizer.zero_grad()
-            with self._calibration_sync_context():
-                outputs = self.model.model(inputs)
-                loss = self.compute_loss_func(outputs, targets)
-                loss.backward()
+            outputs = self.model.model(inputs)
+            loss = self.compute_loss_func(outputs, targets)
+            loss.backward()
             optimizer.step()
             
             if batch_count % tqdm_steps == 0:
@@ -303,6 +316,9 @@ class Trainer:
         **kwargs,
     ):
         args = self.args
+
+        if self.is_distributed:
+            self._set_ddp_mode(find_unused_parameters=False)
 
         # Reset TrainerControl
         self.control.new_training()

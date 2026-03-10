@@ -1,12 +1,9 @@
 """untrained VGG11-CIFAR100 QAT with int weights & activations"""
 
-from functools import partial
-
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingLR
 import torch.multiprocessing as mp
 from torch.distributed import destroy_process_group
-from torch.nn.parallel import DistributedDataParallel as DDP
 
 from hatorch.datasets import DatasetName
 from hatorch.train import (
@@ -105,11 +102,6 @@ def main(rank: int, world_size: int, use_ddp: bool):
 
         # Move model to device before calibration
         model.to_device(device)
-        if use_ddp:
-            if device.type == "cuda":
-                model.model = DDP(model.model, device_ids=[rank], output_device=rank)
-            else:
-                model.model = DDP(model.model)
 
         train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
@@ -138,10 +130,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
             amp=False,
             tqdm_steps=50,
             epoch_calls={
-                FREEZE_BN_EPOCH: partial(
-                    transforms_utils.freeze_batch_norm_stats,
-                    model.model,
-                ),
+                FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
                 # FREEZE_SCALE_EPOCH: partial(
                 #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
                 #     model.model,
