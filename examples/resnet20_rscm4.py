@@ -19,6 +19,7 @@ from hatorch.transforms.config import create_model_config_with_edge_layers, auto
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20
 from hatorch.utils.device import ddp_setup
+from transforms.config import manual_weight_bits
 
 EPOCHS = 20
 EXTRA_EPOCHS = 0
@@ -31,12 +32,13 @@ CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -32
-AUTO_WEIGHT_TARGET_MAX = 31
+AUTO_WEIGHT_TARGET_MIN = -64
+AUTO_WEIGHT_TARGET_MAX = 63
+AUTO_WEIGHT_TARGET_UTILIZATION = 0.9
 FREEZE_SCALE_EPOCH = 30
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
-NU_STEPS = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float)
+NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
 OUTPUT_DIR = "results/RESNET20_EX/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
 
@@ -47,7 +49,7 @@ LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
 LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
 
 # DDP setup
-USE_DDP = True
+USE_DDP = False
 MASTER_ADDR = "localhost"
 MASTER_PORT = "12355"
 
@@ -72,7 +74,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
             target_min=AUTO_WEIGHT_TARGET_MIN,
             target_max=AUTO_WEIGHT_TARGET_MAX,
             learnable_codebook=False,
-            symmetric_codebook=False,
+            target_utilization=AUTO_WEIGHT_TARGET_UTILIZATION
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
@@ -168,7 +170,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0001, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
     trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
     # Execute training

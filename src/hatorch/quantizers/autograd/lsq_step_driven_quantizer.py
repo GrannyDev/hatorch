@@ -10,8 +10,38 @@ class LsqStepDrivenQuantizer:
         return (y_out - y_grad).detach() + y_grad
 
     @staticmethod
-    def _forward_with_surrogate(forward_tensor: Tensor, surrogate_tensor: Tensor) -> Tensor:
-        return (forward_tensor - surrogate_tensor).detach() + surrogate_tensor
+    def _forward_with_real_backward(forward_tensor: Tensor, backward_tensor: Tensor) -> Tensor:
+        return (forward_tensor - backward_tensor).detach() + backward_tensor
+
+    @staticmethod
+    def _round_to_nearest_targets(
+        scaled: Tensor,
+        targets: Tensor,
+        channel_dim: int,
+    ) -> Tensor:
+        # targets:
+        # - 1D: shared targets for all channels
+        # - 2D: per-channel targets [channels, num_levels]
+        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
+        channels = scaled_c_first.shape[0]
+        if targets.ndim == 1:
+            targets_per_channel = targets.unsqueeze(0).expand(channels, -1)
+        else:
+            targets_per_channel = targets
+            if targets_per_channel.shape[0] == 1 and channels > 1:
+                targets_per_channel = targets_per_channel.expand(channels, -1)
+
+        num_levels = targets_per_channel.shape[1]
+        target_shape = [channels] + [1] * (scaled_c_first.ndim - 1) + [num_levels]
+        targets_expanded = targets_per_channel.view(*target_shape)
+        differences = torch.abs(scaled_c_first.unsqueeze(-1) - targets_expanded)
+        indices = torch.argmin(differences, dim=-1, keepdim=True)
+        rounded_c_first = torch.gather(
+            targets_expanded.expand(*scaled_c_first.shape, num_levels),
+            dim=-1,
+            index=indices,
+        ).squeeze(-1)
+        return torch.movedim(rounded_c_first, 0, channel_dim)
 
     @staticmethod
     def apply(
@@ -47,76 +77,31 @@ class LsqStepDrivenQuantizer:
             scale = meta_scale
             zp = meta_zp
 
-        # Compute scaled representation.
-        channel_dim = 0  # assume channel first
+        # Determine broadcasting shape for per-channel scale/zp.
+        channel_dim = 0
         if scale.numel() > 1:
-            if scale.numel() != zp.numel():
-                # fused scale case, zp stays scalar and channels are on dim 1
-                new_shape = [1] + [scale.numel()] + [1] * (x.ndim - 2)
+            if scale.numel() != zp.numel() or (x.ndim > 1 and scale.numel() == x.shape[1]):
+                new_shape = [1, scale.numel()] + [1] * (x.ndim - 2)
                 channel_dim = 1
             else:
-                # for broadcasting, assume channel first
                 new_shape = [scale.numel()] + [1] * (x.ndim - 1)
-                zp = zp.view(new_shape)
             scale = scale.view(new_shape)
-        scaled = (x - zp) / scale
+            zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
 
-        # Find nearest target constant for each element.
-        # targets:
-        # - 1D: shared targets for all channels
-        # - 2D: per-channel targets [channels, num_levels]
-        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
-        channels = scaled_c_first.shape[0]
-        if targets.ndim == 1:
-            targets_per_channel = targets.unsqueeze(0).expand(channels, -1)
+        if fused_scales:
+            # Pre-scaled zero-point in lsq class, just round to integer.
+            zp = zp.round()
+            scaled = (x / scale) - zp
         else:
-            targets_per_channel = targets
+            scaled = (x - zp) / scale
 
-        num_levels = targets_per_channel.shape[1]
-        target_shape = [channels] + [1] * (scaled_c_first.ndim - 1) + [num_levels]
-        targets_expanded = targets_per_channel.view(*target_shape)
-        differences = torch.abs(scaled_c_first.unsqueeze(-1) - targets_expanded)
-        indices = torch.argmin(differences, dim=-1, keepdim=True)
-        rounded_c_first = torch.gather(
-            targets_expanded.expand(*scaled_c_first.shape, num_levels),
-            dim=-1,
-            index=indices,
-        ).squeeze(-1)
-        rounded = torch.movedim(rounded_c_first, 0, channel_dim)
-
-        # delta_k weighting for x/scale/zp gradients.
-        indices_flat = indices.squeeze(-1).reshape(indices.shape[0], -1).long()
-        targets_prev = torch.gather(
-            targets_per_channel,
-            1,
-            torch.clamp(indices_flat - 1, min=0),
+        clipped = scaled.clamp(qn, qp)
+        rounded = LsqStepDrivenQuantizer._round_to_nearest_targets(
+            clipped,
+            targets,
+            channel_dim,
         )
-        targets_curr = torch.gather(targets_per_channel, 1, indices_flat)
-        targets_next = torch.gather(
-            targets_per_channel,
-            1,
-            torch.clamp(indices_flat + 1, max=num_levels - 1),
-        )
-
-        delta_left = targets_curr - targets_prev
-        delta_right = targets_next - targets_curr
-        is_first = indices_flat == 0
-        is_last = indices_flat == (num_levels - 1)
-        deltak_flat = torch.where(
-            is_first,
-            delta_right,
-            torch.where(is_last, delta_left, torch.minimum(delta_left, delta_right)),
-        )
-
-        eps = torch.finfo(deltak_flat.dtype).eps
-        inv_deltak_flat = 1.0 / deltak_flat.abs().clamp_min(eps)
-        inv_deltak = inv_deltak_flat.reshape(indices.shape[:-1])
-        inv_deltak = torch.movedim(inv_deltak, 0, channel_dim)
-
-        # Surrogate for x/scale/zp gradients.
-        step_surrogate = scaled.clamp(qn, qp) * inv_deltak.detach()
-
-        quant = LsqStepDrivenQuantizer._forward_with_surrogate(rounded, step_surrogate)
+        quant = LsqStepDrivenQuantizer._forward_with_real_backward(rounded, clipped)
         if return_metadata:
             return quant, meta_scale, meta_zp
         return quant
