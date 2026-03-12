@@ -59,7 +59,6 @@ class LsqQuantizer(BaseQuantizer):
         auto_determine_weights_min: Optional[int] = None,
         auto_determine_weights_max: Optional[int] = None,
         auto_determine_weights_learnable_codebook: bool = False,
-        auto_determine_weights_initializer: str = "gaussian_quantile",
         auto_determine_weights_target_utilization: float | None = None,
     ):
         super().__init__(
@@ -87,7 +86,6 @@ class LsqQuantizer(BaseQuantizer):
         self.auto_determine_weights_min = auto_determine_weights_min
         self.auto_determine_weights_max = auto_determine_weights_max
         self.auto_determine_weights_learnable_codebook = auto_determine_weights_learnable_codebook
-        self.auto_determine_weights_initializer = auto_determine_weights_initializer
         self.auto_determine_weights_target_utilization = auto_determine_weights_target_utilization
 
         if is_activation and per_channel:
@@ -97,22 +95,12 @@ class LsqQuantizer(BaseQuantizer):
                 raise ValueError("auto_determine_weights is only supported for weight quantizers.")
             if not isinstance(self.auto_determine_weights, int) or self.auto_determine_weights < 1:
                 raise ValueError("auto_determine_weights must be a positive integer.")
-            if (self.auto_determine_weights_min is None) != (self.auto_determine_weights_max is None):
+            if self.auto_determine_weights_min is None or self.auto_determine_weights_max is None:
                 raise ValueError(
-                    "auto_determine_weights_min and auto_determine_weights_max must be both set or both None."
+                    "auto_determine_weights requires auto_determine_weights_min and auto_determine_weights_max."
                 )
-            if (
-                self.auto_determine_weights_min is not None
-                and self.auto_determine_weights_max is not None
-                and self.auto_determine_weights_min >= self.auto_determine_weights_max
-            ):
+            if self.auto_determine_weights_min >= self.auto_determine_weights_max:
                 raise ValueError("auto_determine_weights_min must be smaller than auto_determine_weights_max.")
-            if self.auto_determine_weights_learnable_codebook and (
-                self.auto_determine_weights_min is None or self.auto_determine_weights_max is None
-            ):
-                raise ValueError(
-                    "Learnable auto codebook requires auto_determine_weights_min and auto_determine_weights_max."
-                )
         elif self.auto_determine_weights_learnable_codebook:
             raise ValueError(
                 "auto_determine_weights_learnable_codebook requires auto_determine_weights to be set."
@@ -120,11 +108,6 @@ class LsqQuantizer(BaseQuantizer):
 
         if not isinstance(self.auto_determine_weights_learnable_codebook, bool):
             raise ValueError("auto_determine_weights_learnable_codebook must be a bool.")
-        if self.auto_determine_weights_initializer not in {"gaussian_quantile", "lloyd_max"}:
-            raise ValueError(
-                "auto_determine_weights_initializer must be one of "
-                "{'gaussian_quantile', 'lloyd_max'}."
-            )
         if self.auto_determine_weights_target_utilization is not None:
             if self.auto_determine_weights is None:
                 raise ValueError(
@@ -169,22 +152,11 @@ class LsqQuantizer(BaseQuantizer):
 
         if self.auto_determine_weights is not None:
             num_levels = 1 << self.auto_determine_weights
-            if self.auto_determine_weights_min is not None and self.auto_determine_weights_max is not None:
-                base_targets = torch.linspace(
-                    float(self.auto_determine_weights_min),
-                    float(self.auto_determine_weights_max),
-                    steps=num_levels,
-                )
-                # Keep initial learnable codebook consistent with runtime auto-targets:
-                # unique integer centroids in the configured range, forcing zero present.
-                base_targets = self._round_to_unique_integer_centroids(
-                    base_targets,
-                    int(self.auto_determine_weights_min),
-                    int(self.auto_determine_weights_max),
-                )
-                base_targets = torch.sort(base_targets).values
-            else:
-                base_targets = torch.linspace(-1.0, 1.0, steps=num_levels)
+            base_targets = self._initial_integer_codebook_from_range(
+                num_levels,
+                int(self.auto_determine_weights_min),
+                int(self.auto_determine_weights_max),
+            )
 
             if self.per_channel:
                 init_targets = base_targets.unsqueeze(0).expand(self.num_channels, -1).clone()
@@ -218,16 +190,37 @@ class LsqQuantizer(BaseQuantizer):
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
 
-    @staticmethod
-    def _round_to_unique_integer_centroids(centers: Tensor, qn: int, qp: int) -> Tensor:
-        num_levels = centers.numel()
+    def _initial_integer_codebook_from_range(
+        self,
+        num_levels: int,
+        qn: int,
+        qp: int,
+    ) -> Tensor:
         if num_levels > (qp - qn + 1):
             raise ValueError(
                 f"Cannot make {num_levels} unique integer centroids in range [{qn}, {qp}]."
             )
-        if qn > 0 or qp < 0:
+        levels = torch.round(torch.linspace(float(qn), float(qp), steps=num_levels)).to(torch.int64)
+        levels = torch.unique(levels, sorted=True)
+        if qn <= 0 <= qp and not (levels == 0).any():
+            zero_idx = int(torch.argmin(levels.abs()).item())
+            levels[zero_idx] = 0
+            levels = torch.unique(levels, sorted=True)
+
+        used = {int(value) for value in levels.tolist()}
+        available = [value for value in range(qn, qp + 1) if value not in used]
+        while levels.numel() < num_levels:
+            next_value = available.pop(len(available) // 2)
+            levels = torch.sort(torch.cat((levels, torch.tensor([next_value], device=levels.device)))).values
+
+        return levels.to(torch.float32)
+
+    @staticmethod
+    def _project_to_unique_integer_levels(centers: Tensor, qn: int, qp: int) -> Tensor:
+        num_levels = centers.numel()
+        if num_levels > (qp - qn + 1):
             raise ValueError(
-                f"Range [{qn}, {qp}] must include 0 to force zero codebook entry."
+                f"Cannot make {num_levels} unique integer centroids in range [{qn}, {qp}]."
             )
 
         centers_sorted = torch.sort(centers).values
@@ -235,94 +228,21 @@ class LsqQuantizer(BaseQuantizer):
         available = list(range(qn, qp + 1))
         chosen: list[int] = []
         for center in centers_cpu:
-            best = min(available, key=lambda v: abs(v - center))
+            best = min(available, key=lambda value: abs(value - center))
             chosen.append(best)
             available.remove(best)
 
-        if 0 not in chosen:
-            replace_idx = min(range(len(centers_cpu)), key=lambda i: abs(centers_cpu[i]))
+        if qn <= 0 <= qp and 0 not in chosen:
+            replace_idx = min(range(len(centers_cpu)), key=lambda idx: abs(centers_cpu[idx]))
             available.append(chosen[replace_idx])
             if 0 in available:
                 chosen[replace_idx] = 0
                 available.remove(0)
 
         chosen_t = torch.tensor(sorted(chosen), dtype=centers.dtype, device=centers.device)
-        if 0 not in chosen:
-            raise RuntimeError("Failed to include zero centroid.")
         if torch.unique(chosen_t).numel() != num_levels:
             raise RuntimeError("Failed to produce unique integer centroids.")
         return chosen_t
-
-    def _fit_projected_integer_lloyd_max_1d(
-        self,
-        projected_values: Tensor,
-        num_levels: int,
-        max_iters: int = 100,
-        trim_quantile: float = 1e-3,
-    ) -> Tensor:
-        # Lloyd-Max in projected domain with integer-constrained reconstruction levels.
-        qn = int(self.auto_determine_weights_min)
-        qp = int(self.auto_determine_weights_max)
-        values = projected_values.reshape(-1)
-        values = values[torch.isfinite(values)]
-        if values.numel() == 0:
-            base = torch.linspace(
-                float(qn),
-                float(qp),
-                steps=num_levels,
-                dtype=torch.float32,
-                device=projected_values.device,
-            )
-            return self._round_to_unique_integer_centroids(base, qn, qp)
-
-        values = values.clamp(min=float(qn), max=float(qp))
-        # Light winsorization makes the initialization/updates less sensitive to tails.
-        fit_values = values
-        if trim_quantile > 0.0 and values.numel() > 16:
-            q_lo, q_hi = torch.quantile(
-                values,
-                torch.tensor(
-                    [trim_quantile, 1.0 - trim_quantile],
-                    device=values.device,
-                    dtype=values.dtype,
-                ),
-            )
-            mask = (values >= q_lo) & (values <= q_hi)
-            if mask.any():
-                fit_values = values[mask]
-
-        probs = torch.linspace(0, 1, steps=num_levels, dtype=fit_values.dtype, device=fit_values.device)
-        levels = torch.quantile(fit_values, probs)
-        levels = levels.clamp(min=float(qn), max=float(qp))
-        levels = self._round_to_unique_integer_centroids(levels, qn, qp)
-        levels = torch.sort(levels).values
-
-        for _ in range(max_iters):
-            thresholds = 0.5 * (levels[:-1] + levels[1:])
-            assignments = torch.bucketize(fit_values, thresholds)
-
-            new_levels = levels.clone()
-            for level in range(num_levels):
-                mask = assignments == level
-                if mask.any():
-                    # Lloyd-Max centroid update (empirical conditional mean).
-                    new_levels[level] = fit_values[mask].mean()
-                else:
-                    # Empty interval: move level to interval center.
-                    left = torch.tensor(float(qn), dtype=levels.dtype, device=levels.device) if level == 0 else thresholds[level - 1]
-                    right = torch.tensor(float(qp), dtype=levels.dtype, device=levels.device) if level == num_levels - 1 else thresholds[level]
-                    new_levels[level] = 0.5 * (left + right)
-
-            new_levels = new_levels.clamp(min=float(qn), max=float(qp))
-            new_levels = self._round_to_unique_integer_centroids(new_levels, qn, qp)
-            new_levels = torch.sort(new_levels).values
-
-            if torch.equal(new_levels, levels):
-                levels = new_levels
-                break
-            levels = new_levels
-
-        return levels
 
     def _fit_projected_gaussian_quantile_integer_1d(
         self,
@@ -344,7 +264,7 @@ class LsqQuantizer(BaseQuantizer):
                 dtype=torch.float32,
                 device=projected_values.device,
             )
-            return self._round_to_unique_integer_centroids(base, qn, qp)
+            return self._project_to_unique_integer_levels(base, qn, qp)
 
         values = values.clamp(min=float(qn), max=float(qp))
         fit_values = values
@@ -367,7 +287,7 @@ class LsqQuantizer(BaseQuantizer):
                 dtype=values.dtype,
                 device=values.device,
             )
-            return self._round_to_unique_integer_centroids(base, qn, qp)
+            return self._project_to_unique_integer_levels(base, qn, qp)
 
         probs = (torch.arange(num_levels, device=values.device, dtype=values.dtype) + 0.5) / float(num_levels)
         eps = torch.finfo(values.dtype).eps
@@ -376,19 +296,11 @@ class LsqQuantizer(BaseQuantizer):
 
         levels = mu + sigma * normal_quantiles
         levels = levels.clamp(min=float(qn), max=float(qp))
-        levels = self._round_to_unique_integer_centroids(levels, qn, qp)
+        levels = self._project_to_unique_integer_levels(levels, qn, qp)
         return torch.sort(levels).values
 
     def _determine_auto_weight_targets(self, x: Tensor) -> Tensor:
         num_levels = 1 << self.auto_determine_weights
-        if self.auto_determine_weights_initializer == "gaussian_quantile":
-            fitter = self._fit_projected_gaussian_quantile_integer_1d
-        elif self.auto_determine_weights_initializer == "lloyd_max":
-            fitter = self._fit_projected_integer_lloyd_max_1d
-        else:
-            raise ValueError(
-                f"Unsupported auto_determine_weights_initializer: {self.auto_determine_weights_initializer}"
-            )
 
         if self.per_channel:
             scale = self.scale.view(-1, *([1] * (x.ndim - 1)))
@@ -397,24 +309,21 @@ class LsqQuantizer(BaseQuantizer):
             flat = projected.view(projected.shape[0], -1)
             targets = []
             for channel_idx in range(flat.shape[0]):
-                centers = fitter(flat[channel_idx], num_levels)
+                centers = self._fit_projected_gaussian_quantile_integer_1d(flat[channel_idx], num_levels)
                 targets.append(torch.sort(centers).values)
             return torch.stack(targets, dim=0)
 
         projected = (x - self.zero_point) / self.scale
-        centers = fitter(projected, num_levels)
+        centers = self._fit_projected_gaussian_quantile_integer_1d(projected, num_levels)
         return torch.sort(centers).values
 
     def _initialize_auto_weight_targets(
         self,
         x: Tensor,
-        mean_v: Tensor,
-        std_v: Tensor,
         max_v: Tensor,
         min_v: Tensor,
     ):
-        # Single pass: keep LSQ scale initialized with current qn/qp, then fit codebook once.
-        self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+        self.scale_zp_initializer(max_v, min_v)
         with torch.no_grad():
             targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
             if (
@@ -544,15 +453,14 @@ class LsqQuantizer(BaseQuantizer):
             return max(abs(self.qp), abs(self.qn))
         return 2 ** (self.bit_width - 1)
 
-    def scale_zp_initializer(self, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
+    def scale_zp_initializer(self, max_v: Tensor, min_v: Tensor):
         with torch.no_grad():
+            init_scale = (max_v - min_v) / (self.qp - self.qn)
             if self.per_channel:
-                init_scale = torch.full((self.num_channels, ), (max_v - min_v) / (self.qp - self.qn))
                 if not self.symmetric:
-                    init_zp = torch.full((self.num_channels, ), (min_v - self.qn * init_scale))
+                    init_zp = min_v - self.qn * init_scale
                     self.zero_point.copy_(init_zp.to(self.zero_point.device))
             else:
-                init_scale = (max_v - min_v) / (self.qp - self.qn)
                 if not self.symmetric:
                     init_zp = (min_v - self.qn * init_scale)
                     self.zero_point.copy_(init_zp.to(self.zero_point.device))
@@ -598,20 +506,15 @@ class LsqQuantizer(BaseQuantizer):
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized:
             if self.per_channel:
-                # Compute stats per channel (assumes channel dim=0)
-                mean_v = x.mean(dim=list(range(1, x.ndim)), keepdim=False)
-                std_v = x.std(dim=list(range(1, x.ndim)), keepdim=False)
                 max_v = x.amax(dim=list(range(1, x.ndim)), keepdim=False)
                 min_v = x.amin(dim=list(range(1, x.ndim)), keepdim=False)
             else:
-                mean_v = x.mean()
-                std_v = x.std()
                 max_v = x.max()
                 min_v = x.min()
             if self.auto_determine_weights is not None and not self.is_activation:
-                self._initialize_auto_weight_targets(x, mean_v, std_v, max_v, min_v)
+                self._initialize_auto_weight_targets(x, max_v, min_v)
             else:
-                self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
+                self.scale_zp_initializer(max_v, min_v)
 
         # Auto-compute g.
         if not bool(self._g_computed):
@@ -777,7 +680,6 @@ class LsqQuantizer(BaseQuantizer):
 
         if self.auto_determine_weights is not None:
             s += f", learnable_codebook={self.auto_determine_weights_learnable_codebook}"
-            s += f", codebook_init={self.auto_determine_weights_initializer}"
             if self.auto_determine_weights_target_utilization is not None:
                 s += f", target_util={self.auto_determine_weights_target_utilization}"
             if self.auto_determine_weights_learnable_codebook and isinstance(self.bit_width, Tensor):

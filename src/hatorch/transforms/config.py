@@ -164,7 +164,6 @@ class AutoWeightBits:
     target_min: Optional[int] = None
     target_max: Optional[int] = None
     learnable_codebook: bool = False
-    initializer: str = "gaussian_quantile"
     target_utilization: Optional[float] = None
 
 
@@ -185,7 +184,6 @@ def auto_weight_bits(
     target_min: Optional[int] = None,
     target_max: Optional[int] = None,
     learnable_codebook: bool = False,
-    initializer: str = "gaussian_quantile",
     target_utilization: Optional[float] = None,
 ) -> AutoWeightBits:
     """
@@ -196,8 +194,6 @@ def auto_weight_bits(
         target_min: Optional minimum integer target value
         target_max: Optional maximum integer target value
         learnable_codebook: Whether auto-determined codebook values should be learnable
-        initializer: Auto-codebook initializer
-            ('gaussian_quantile', 'lloyd_max')
         target_utilization: Optional desired utilization ratio in (0, 1]
             for a second scale-shrink pass to widen selected code span.
     """
@@ -209,10 +205,6 @@ def auto_weight_bits(
         raise ValueError("target_min must be smaller than target_max.")
     if not isinstance(learnable_codebook, bool):
         raise ValueError("learnable_codebook must be a bool.")
-    if initializer not in {"gaussian_quantile", "lloyd_max"}:
-        raise ValueError(
-            "initializer must be one of {'gaussian_quantile', 'lloyd_max'}."
-        )
     if target_utilization is not None and not (0.0 < float(target_utilization) <= 1.0):
         raise ValueError("target_utilization must be in (0, 1].")
     return AutoWeightBits(
@@ -220,7 +212,6 @@ def auto_weight_bits(
         target_min=target_min,
         target_max=target_max,
         learnable_codebook=learnable_codebook,
-        initializer=initializer,
         target_utilization=target_utilization,
     )
 
@@ -231,9 +222,8 @@ def _resolve_weight_settings(
     auto_determine_weights_min: Optional[int] = None,
     auto_determine_weights_max: Optional[int] = None,
     auto_determine_weights_learnable_codebook: bool = False,
-    auto_determine_weights_initializer: str = "gaussian_quantile",
     auto_determine_weights_target_utilization: Optional[float] = None,
-) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int], bool, str, Optional[float]]:
+) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int], bool, Optional[float]]:
     """
     Resolve manual/auto weight settings.
 
@@ -245,20 +235,11 @@ def _resolve_weight_settings(
             auto_min,
             auto_max,
             auto_learnable_codebook,
-            auto_initializer,
             auto_target_utilization,
         )
     """
     if not isinstance(auto_determine_weights_learnable_codebook, bool):
         raise ValueError("auto_determine_weights_learnable_codebook must be a bool.")
-    if auto_determine_weights_initializer not in {
-        "gaussian_quantile",
-        "lloyd_max"
-    }:
-        raise ValueError(
-            "auto_determine_weights_initializer must be one of "
-            "{'gaussian_quantile', 'lloyd_max'}."
-        )
     if (
         auto_determine_weights_target_utilization is not None
         and not (0.0 < float(auto_determine_weights_target_utilization) <= 1.0)
@@ -282,7 +263,6 @@ def _resolve_weight_settings(
             target_min=weight_bits.target_min,
             target_max=weight_bits.target_max,
             learnable_codebook=getattr(weight_bits, "learnable_codebook", False),
-            initializer=getattr(weight_bits, "initializer", "gaussian_quantile"),
             target_utilization=getattr(weight_bits, "target_utilization", None),
         )
 
@@ -291,7 +271,6 @@ def _resolve_weight_settings(
         for value in (auto_determine_weights, auto_determine_weights_min, auto_determine_weights_max)
     ) or (
         auto_determine_weights_learnable_codebook
-        or auto_determine_weights_initializer != "gaussian_quantile"
         or auto_determine_weights_target_utilization is not None
     )
 
@@ -303,7 +282,7 @@ def _resolve_weight_settings(
     if isinstance(weight_bits, ManualWeightBits):
         if weight_bits.bits is None:
             raise ValueError("ManualWeightBits requires `bits` (e.g., LSQ_BITS or NU_STEPS).")
-        return weight_bits.bits, None, None, None, False, "gaussian_quantile", None
+        return weight_bits.bits, None, None, None, False, None
 
     if isinstance(weight_bits, AutoWeightBits):
         if weight_bits.codebook_bits < 1:
@@ -316,11 +295,6 @@ def _resolve_weight_settings(
             and weight_bits.target_min >= weight_bits.target_max
         ):
             raise ValueError("AutoWeightBits.target_min must be smaller than target_max.")
-        if weight_bits.initializer not in {"gaussian_quantile", "lloyd_max"}:
-            raise ValueError(
-                "AutoWeightBits.initializer must be one of "
-                "{'gaussian_quantile', 'lloyd_max'}."
-            )
         if (
             weight_bits.target_utilization is not None
             and not (0.0 < float(weight_bits.target_utilization) <= 1.0)
@@ -332,7 +306,6 @@ def _resolve_weight_settings(
             weight_bits.target_min,
             weight_bits.target_max,
             weight_bits.learnable_codebook,
-            weight_bits.initializer,
             weight_bits.target_utilization,
         )
 
@@ -343,15 +316,11 @@ def _resolve_weight_settings(
             raise ValueError(
                 "auto_determine_weights_learnable_codebook can only be used when auto_determine_weights is set."
             )
-        if auto_determine_weights_initializer != "gaussian_quantile":
-            raise ValueError(
-                "auto_determine_weights_initializer can only be used when auto_determine_weights is set."
-            )
         if auto_determine_weights_target_utilization is not None:
             raise ValueError(
                 "auto_determine_weights_target_utilization can only be used when auto_determine_weights is set."
             )
-        return weight_bits, None, None, None, False, "gaussian_quantile", None
+        return weight_bits, None, None, None, False, None
 
     if auto_determine_weights < 1:
         raise ValueError("auto_determine_weights must be >= 1")
@@ -372,7 +341,6 @@ def _resolve_weight_settings(
         auto_determine_weights_min,
         auto_determine_weights_max,
         auto_determine_weights_learnable_codebook,
-        auto_determine_weights_initializer,
         auto_determine_weights_target_utilization,
     )
 
@@ -461,7 +429,6 @@ def mixed_precision_config(
     auto_determine_weights_min: Optional[int] = None,
     auto_determine_weights_max: Optional[int] = None,
     auto_determine_weights_learnable_codebook: bool = False,
-    auto_determine_weights_initializer: str = "gaussian_quantile",
     auto_determine_weights_target_utilization: Optional[float] = None,
 ) -> LayerQuantConfig:
     """
@@ -484,8 +451,6 @@ def mixed_precision_config(
             auto-determined non-uniform weights (optional).
         auto_determine_weights_learnable_codebook: Whether auto-determined
             codebook values are learnable (legacy compatibility arg).
-        auto_determine_weights_initializer: Auto-codebook initializer
-            ('gaussian_quantile', 'lloyd_max') for legacy args.
         auto_determine_weights_target_utilization: Optional desired utilization
             ratio in (0, 1] for a second scale-shrink pass (legacy args).
         
@@ -498,7 +463,6 @@ def mixed_precision_config(
         resolved_auto_min,
         resolved_auto_max,
         resolved_auto_learnable_codebook,
-        resolved_auto_initializer,
         resolved_auto_target_utilization,
     ) = _resolve_weight_settings(
         weight_bits=weight_bits,
@@ -506,7 +470,6 @@ def mixed_precision_config(
         auto_determine_weights_min=auto_determine_weights_min,
         auto_determine_weights_max=auto_determine_weights_max,
         auto_determine_weights_learnable_codebook=auto_determine_weights_learnable_codebook,
-        auto_determine_weights_initializer=auto_determine_weights_initializer,
         auto_determine_weights_target_utilization=auto_determine_weights_target_utilization,
     )
 
@@ -521,7 +484,6 @@ def mixed_precision_config(
         weight_kwargs['auto_determine_weights_min'] = resolved_auto_min
         weight_kwargs['auto_determine_weights_max'] = resolved_auto_max
         weight_kwargs['auto_determine_weights_learnable_codebook'] = resolved_auto_learnable_codebook
-        weight_kwargs['auto_determine_weights_initializer'] = resolved_auto_initializer
         weight_kwargs['auto_determine_weights_target_utilization'] = resolved_auto_target_utilization
 
     weight_spec = QuantizerSpec(
@@ -571,7 +533,6 @@ def create_model_config_with_edge_layers(
     auto_determine_weights_min: Optional[int] = None,
     auto_determine_weights_max: Optional[int] = None,
     auto_determine_weights_learnable_codebook: bool = False,
-    auto_determine_weights_initializer: str = "gaussian_quantile",
     auto_determine_weights_target_utilization: Optional[float] = None,
 ) -> ModelQuantConfig:
     """
@@ -604,10 +565,6 @@ def create_model_config_with_edge_layers(
             default_weight_bits=auto_weight_bits(...).
         auto_determine_weights_learnable_codebook: Legacy compatibility argument.
             Prefer default_weight_bits=auto_weight_bits(..., learnable_codebook=True/False).
-        auto_determine_weights_initializer: Legacy compatibility argument.
-            Prefer default_weight_bits=auto_weight_bits(
-                ..., initializer='gaussian_quantile'/'lloyd_max'
-            ).
         auto_determine_weights_target_utilization: Legacy compatibility argument.
             Prefer default_weight_bits=auto_weight_bits(..., target_utilization=...).
         
@@ -628,7 +585,6 @@ def create_model_config_with_edge_layers(
         for value in (auto_determine_weights, auto_determine_weights_min, auto_determine_weights_max)
     ) or (
         auto_determine_weights_learnable_codebook
-        or auto_determine_weights_initializer != "gaussian_quantile"
         or auto_determine_weights_target_utilization is not None
     )
     if has_legacy_auto_args:
@@ -643,7 +599,6 @@ def create_model_config_with_edge_layers(
             target_min=auto_determine_weights_min,
             target_max=auto_determine_weights_max,
             learnable_codebook=auto_determine_weights_learnable_codebook,
-            initializer=auto_determine_weights_initializer,
             target_utilization=auto_determine_weights_target_utilization,
         )
     else:

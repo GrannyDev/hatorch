@@ -32,9 +32,9 @@ CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -64
-AUTO_WEIGHT_TARGET_MAX = 63
-AUTO_WEIGHT_TARGET_UTILIZATION = 0.9
+AUTO_WEIGHT_TARGET_MIN = -128
+AUTO_WEIGHT_TARGET_MAX = 127
+AUTO_WEIGHT_TARGET_UTILIZATION = 1
 FREEZE_SCALE_EPOCH = 30
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
@@ -74,7 +74,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
             target_min=AUTO_WEIGHT_TARGET_MIN,
             target_max=AUTO_WEIGHT_TARGET_MAX,
             learnable_codebook=False,
-            target_utilization=AUTO_WEIGHT_TARGET_UTILIZATION
+            # target_utilization=AUTO_WEIGHT_TARGET_UTILIZATION
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
