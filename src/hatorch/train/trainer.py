@@ -3,6 +3,7 @@
 
 import os
 import random
+import logging
 from dataclasses import asdict
 from functools import partial
 from typing import Optional, Callable, List
@@ -80,6 +81,8 @@ class Trainer:
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
+        if self.is_distributed and torch.distributed.get_rank() != 0:
+            logger.setLevel(logging.ERROR)
         self._ddp_find_unused_parameters: Optional[bool] = None
         if isinstance(self.model.model, DDP):
             self._ddp_find_unused_parameters = bool(
@@ -220,6 +223,7 @@ class Trainer:
             unit="batch",
             dynamic_ncols=True,
             colour="yellow",
+            disable=not self._is_main_process(),
         )
         
         for batch_idx, (inputs, targets) in enumerate(progress_bar):
@@ -243,6 +247,7 @@ class Trainer:
             unit="batch",
             dynamic_ncols=True,
             colour="yellow",
+            disable=not self._is_main_process(),
         )
         
         batch_count = 0
@@ -515,6 +520,7 @@ class Trainer:
             unit="batch",
             dynamic_ncols=True,
             colour="cyan",
+            disable=not self._is_main_process(),
         )
         progress_bar.set_postfix(step=self.state.global_step, loss=f"{0:.4f}")
 

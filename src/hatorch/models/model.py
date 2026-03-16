@@ -77,10 +77,13 @@ class Model(ABC):
         pass
 
     def to_device(self, device: torch.device):
-        logger.info(f"Model moved to {device}")
+        if self._is_main_process():
+            logger.info(f"Model moved to {device}")
         self.model.to(device)
 
     def log_model_info(self) -> None:
+        if not self._is_main_process():
+            return
         pretrained_part = "pretrained" if self._pretrained else "uninitialized"
         logger.info(f"Loaded {self.name} model with {pretrained_part} weights")
 

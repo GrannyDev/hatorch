@@ -95,7 +95,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
-    print(model.model)
+    if rank == 0:
+        print(model.model)
 
     # Move model to device before calibration
     model.to_device(device)
