@@ -19,7 +19,7 @@ from hatorch.transforms.config import create_model_config_with_edge_layers, auto
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet20
 from hatorch.utils.device import ddp_setup
-from transforms.config import manual_weight_bits
+from hatorch.transforms.config import manual_weight_bits
 
 EPOCHS = 20
 EXTRA_EPOCHS = 0
@@ -69,7 +69,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=auto_weight_bits(
+        default_weight_bits=manual_weight_bits(
             codebook_bits=AUTO_WEIGHT_CODEBOOK_BITS,
             target_min=AUTO_WEIGHT_TARGET_MIN,
             target_max=AUTO_WEIGHT_TARGET_MAX,

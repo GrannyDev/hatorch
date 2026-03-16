@@ -18,11 +18,11 @@ class MNIST(DataLoader):
 
         return transform, transform
 
-    def load_datasets(self, train_transform, valid_transform):
+    def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.MNIST(
-            root="./data", train=True, download=True, transform=train_transform
+            root="./data", train=True, download=download, transform=train_transform
         )
         valid_dataset = datasets.MNIST(
-            root="./data", train=False, download=True, transform=valid_transform
+            root="./data", train=False, download=download, transform=valid_transform
         )
         return train_dataset, valid_dataset

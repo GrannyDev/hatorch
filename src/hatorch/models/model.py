@@ -32,10 +32,10 @@ class Model(ABC):
     ):
         self._pretrained = pretrained
         self._dataset_name = dataset_name
-        self.model = self.get_model(pretrained)
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
+        self.model = self._load_model_ddp_safe(pretrained)
 
         if dataset_name is None:
             dataset_name = self.default_dataset
@@ -53,6 +53,24 @@ class Model(ABC):
                                                 valid_transform=valid_transform)
 
         self.log_model_info()
+
+    def _is_main_process(self) -> bool:
+        if not self.is_distributed:
+            return True
+        return torch.distributed.get_rank() == 0
+
+    def _load_model_ddp_safe(self, pretrained: bool) -> torch.nn.Module:
+        # Avoid concurrent pretrained weight downloads in DDP.
+        if not (self.is_distributed and pretrained):
+            return self.get_model(pretrained)
+
+        if self._is_main_process():
+            model = self.get_model(pretrained)
+            torch.distributed.barrier()
+            return model
+
+        torch.distributed.barrier()
+        return self.get_model(pretrained)
 
     @abstractmethod
     def get_model(self, pretrained: bool) -> torch.nn.Module:

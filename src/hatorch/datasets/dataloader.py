@@ -34,7 +34,7 @@ class DataLoader(ABC):
 
     @abstractmethod
     def load_datasets(
-        self, train_transform, valid_transform
+        self, train_transform, valid_transform, download: bool = True
     ) -> [torch.utils.data.Dataset, torch.utils.data.Dataset]:
         pass
 
@@ -56,10 +56,25 @@ class DataLoader(ABC):
             if valid_transform is None:
                 valid_transform = default_valid
 
-        train_dataset, valid_dataset = self.load_datasets(train_transform, valid_transform)
         is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
+        if is_distributed:
+            is_main = torch.distributed.get_rank() == 0
+            if is_main:
+                train_dataset, valid_dataset = self.load_datasets(
+                    train_transform, valid_transform, download=True
+                )
+                torch.distributed.barrier()
+            else:
+                torch.distributed.barrier()
+                train_dataset, valid_dataset = self.load_datasets(
+                    train_transform, valid_transform, download=False
+                )
+        else:
+            train_dataset, valid_dataset = self.load_datasets(
+                train_transform, valid_transform, download=True
+            )
 
         if valid_dataset is None:
             num_train = len(train_dataset)

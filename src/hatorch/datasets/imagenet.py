@@ -68,7 +68,7 @@ class ImageNet(DataLoader):
         )
         return train_transform, valid_transform
 
-    def load_datasets(self, train_transform, valid_transform):
+    def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.ImageNet(
             root="/home/smith/PycharmProjects/hatorch/data/imagenet1k",
             split="train",
