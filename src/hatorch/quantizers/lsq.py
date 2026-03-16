@@ -386,16 +386,17 @@ class LsqQuantizer(BaseQuantizer):
         super().calibration_mode_(mode)
 
         # Only unfreeze/refreeze activation quantizer parameters
-        if mode:
-            # Entering calibration: unfreeze to allow learning
-            self.scale.requires_grad_(True)
-            if isinstance(self.zero_point, nn.Parameter):
-                self.zero_point.requires_grad_(True)
-        else:
-            # Exiting calibration: freeze again
-            self.scale.requires_grad_(False)
-            if isinstance(self.zero_point, nn.Parameter):
-                self.zero_point.requires_grad_(False)
+        if self.is_activation or self.auto_determine_weights is not None:
+            if mode:
+                # Entering calibration: unfreeze to allow learning
+                self.scale.requires_grad_(True)
+                if isinstance(self.zero_point, nn.Parameter):
+                    self.zero_point.requires_grad_(True)
+            else:
+                # Exiting calibration: freeze again
+                self.scale.requires_grad_(False)
+                if isinstance(self.zero_point, nn.Parameter):
+                    self.zero_point.requires_grad_(False)
         return self
 
     def _compute_g_from_tensor(self, x: Tensor) -> float | Tensor:
