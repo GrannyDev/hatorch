@@ -81,6 +81,9 @@ class Trainer:
         self.is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
+        self.world_size = (
+            torch.distributed.get_world_size() if self.is_distributed else 1
+        )
         if self.is_distributed and torch.distributed.get_rank() != 0:
             logger.setLevel(logging.ERROR)
         self._ddp_find_unused_parameters: Optional[bool] = None
@@ -127,6 +130,10 @@ class Trainer:
         if self.is_distributed:
             return torch.distributed.get_rank() == 0
         return self.rank == 0
+
+    def _tqdm_unit_scale(self):
+        # In DDP, report aggregate throughput (all ranks), not per-rank throughput.
+        return self.world_size if self.world_size > 1 else False
 
     def _unwrap_model(self) -> torch.nn.Module:
         wrapped_model = self.model.model
@@ -221,6 +228,7 @@ class Trainer:
             self.train_loader,
             desc=f"Calibration Epoch {current_epoch}/{total_epochs}",
             unit="batch",
+            unit_scale=self._tqdm_unit_scale(),
             dynamic_ncols=True,
             colour="yellow",
             disable=not self._is_main_process(),
@@ -245,6 +253,7 @@ class Trainer:
             total=num_batches,
             desc=f"Calibration",
             unit="batch",
+            unit_scale=self._tqdm_unit_scale(),
             dynamic_ncols=True,
             colour="yellow",
             disable=not self._is_main_process(),
@@ -518,6 +527,7 @@ class Trainer:
             self.train_loader,
             desc=f"Epoch {self.state.epoch}/{args.num_epochs}",
             unit="batch",
+            unit_scale=self._tqdm_unit_scale(),
             dynamic_ncols=True,
             colour="cyan",
             disable=not self._is_main_process(),
