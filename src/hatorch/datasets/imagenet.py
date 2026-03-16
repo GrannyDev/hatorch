@@ -41,22 +41,26 @@ class ImageNet(DataLoader):
                 raise ValueError(f"crop_size must be > 0, got {self._crop_size}")
 
     def get_transforms(self):
+        # Standard ImageNet-1k normalization used by torchvision reference training scripts.
         normalize = transforms.Normalize(
             mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
         )
-        target_size = self._crop_size if isinstance(self._crop_size, tuple) else (self._crop_size, self._crop_size)
+
+        target_size = self._crop_size
+        # Keep the common 256 -> 224 validation scale ratio when crop_size changes.
+        val_resize_size = int(round((256 / 224) * min(target_size)))
+
         train_transform = transforms.Compose(
             [
                 transforms.RandomResizedCrop(size=target_size, antialias=True),
                 transforms.RandomHorizontalFlip(),
                 transforms.ToTensor(),
                 normalize,
-                transforms.CenterCrop(target_size),
             ]
         )
         valid_transform = transforms.Compose(
             [
-                transforms.Resize(256),
+                transforms.Resize(val_resize_size, antialias=True),
                 transforms.CenterCrop(target_size),
                 transforms.ToTensor(),
                 normalize,
