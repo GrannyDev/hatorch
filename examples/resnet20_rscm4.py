@@ -58,8 +58,12 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # Set seed BEFORE any model operations
     enable_full_determinism(42)
 
-    if DEVICE == "cuda" and torch.cuda.is_available():
-        torch.cuda.set_device(rank if use_ddp else 0)
+    # Initialize process group before model creation so pretrained weight download
+    # can be coordinated through distributed rank checks.
+    if use_ddp:
+        ddp_setup(rank, world_size, MASTER_ADDR, MASTER_PORT)
+    elif DEVICE == "cuda" and torch.cuda.is_available():
+        torch.cuda.set_device(0)
 
     device = torch.device(
         f"cuda:{rank}" if DEVICE == "cuda" and torch.cuda.is_available() else "cpu"
@@ -92,10 +96,6 @@ def main(rank: int, world_size: int, use_ddp: bool):
         scale_approximation=ScaleApproximation.NONE,
         fixed_point_bits=32,  # Only used if scale_approximation=FIXED_POINT
     )
-
-    # Initialize process group before quantization so transforms can auto-enable SyncBatchNorm in DDP.
-    if use_ddp:
-        ddp_setup(rank, world_size, MASTER_ADDR, MASTER_PORT)
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
     # transforms_utils.print_quantization_summary(model.model)
