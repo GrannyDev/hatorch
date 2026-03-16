@@ -190,8 +190,8 @@ class LsqQuantizer(BaseQuantizer):
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
 
+    @staticmethod
     def _initial_integer_codebook_from_range(
-        self,
         num_levels: int,
         qn: int,
         qp: int,
@@ -255,17 +255,6 @@ class LsqQuantizer(BaseQuantizer):
         qn = int(self.auto_determine_weights_min)
         qp = int(self.auto_determine_weights_max)
         values = projected_values.reshape(-1)
-        values = values[torch.isfinite(values)]
-        if values.numel() == 0:
-            base = torch.linspace(
-                float(qn),
-                float(qp),
-                steps=num_levels,
-                dtype=torch.float32,
-                device=projected_values.device,
-            )
-            return self._project_to_unique_integer_levels(base, qn, qp)
-
         values = values.clamp(min=float(qn), max=float(qp))
         fit_values = values
         if trim_quantile > 0.0 and values.numel() > 16:
@@ -279,16 +268,6 @@ class LsqQuantizer(BaseQuantizer):
 
         mu = fit_values.mean()
         sigma = fit_values.std(unbiased=False)
-        if not torch.isfinite(sigma) or sigma.item() < 1e-8:
-            base = torch.linspace(
-                float(qn),
-                float(qp),
-                steps=num_levels,
-                dtype=values.dtype,
-                device=values.device,
-            )
-            return self._project_to_unique_integer_levels(base, qn, qp)
-
         probs = (torch.arange(num_levels, device=values.device, dtype=values.dtype) + 0.5) / float(num_levels)
         eps = torch.finfo(values.dtype).eps
         probs = probs.clamp(min=eps, max=1.0 - eps)
@@ -296,7 +275,8 @@ class LsqQuantizer(BaseQuantizer):
 
         levels = mu + sigma * normal_quantiles
         levels = levels.clamp(min=float(qn), max=float(qp))
-        levels = self._project_to_unique_integer_levels(levels, qn, qp)
+        if not self.auto_determine_weights_learnable_codebook:
+            levels = self._project_to_unique_integer_levels(levels, qn, qp)
         return torch.sort(levels).values
 
     def _determine_auto_weight_targets(self, x: Tensor) -> Tensor:
@@ -320,10 +300,12 @@ class LsqQuantizer(BaseQuantizer):
     def _initialize_auto_weight_targets(
         self,
         x: Tensor,
+        mean_v: Tensor,
+        std_v: Tensor,
         max_v: Tensor,
         min_v: Tensor,
     ):
-        self.scale_zp_initializer(max_v, min_v)
+        self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
         with torch.no_grad():
             targets = self._determine_auto_weight_targets(x).to(self.scale.device).detach()
             if (
@@ -444,7 +426,7 @@ class LsqQuantizer(BaseQuantizer):
             # Weight quantization - use total number of elements
             n = x.numel()
         qmax = max(abs(self.qn), abs(self.qp))
-        qmax = max(qmax, 1.0)
+        qmax = max(qmax, 1)
         g = 1.0 / math.sqrt(n * qmax)
         return g
 
@@ -453,17 +435,21 @@ class LsqQuantizer(BaseQuantizer):
             return max(abs(self.qp), abs(self.qn))
         return 2 ** (self.bit_width - 1)
 
-    def scale_zp_initializer(self, max_v: Tensor, min_v: Tensor):
+    def scale_zp_initializer(self, mean_v: Tensor, std_v: Tensor, max_v: Tensor, min_v: Tensor):
         with torch.no_grad():
-            init_scale = (max_v - min_v) / (self.qp - self.qn)
-            if self.per_channel:
-                if not self.symmetric:
-                    init_zp = min_v - self.qn * init_scale
-                    self.zero_point.copy_(init_zp.to(self.zero_point.device))
+            if not self.is_activation and not self.auto_determine_weights:
+                init_scale = torch.max(abs(mean_v - 3 * std_v), abs(mean_v + 3 * std_v)) / self._effective_level_count()
+                init_scale = torch.max(init_scale, torch.tensor(1e-8))  # Ensure not too small
             else:
-                if not self.symmetric:
-                    init_zp = (min_v - self.qn * init_scale)
-                    self.zero_point.copy_(init_zp.to(self.zero_point.device))
+                init_scale = (max_v - min_v) / (self.qp - self.qn)
+                if self.per_channel:
+                    if not self.symmetric:
+                        init_zp = min_v - self.qn * init_scale
+                        self.zero_point.copy_(init_zp.to(self.zero_point.device))
+                else:
+                    if not self.symmetric:
+                        init_zp = (min_v - self.qn * init_scale)
+                        self.zero_point.copy_(init_zp.to(self.zero_point.device))
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
@@ -506,15 +492,20 @@ class LsqQuantizer(BaseQuantizer):
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized:
             if self.per_channel:
+                # Compute stats per channel (assumes channel dim=0)
+                mean_v = x.mean(dim=list(range(1, x.ndim)), keepdim=False)
+                std_v = x.std(dim=list(range(1, x.ndim)), keepdim=False)
                 max_v = x.amax(dim=list(range(1, x.ndim)), keepdim=False)
                 min_v = x.amin(dim=list(range(1, x.ndim)), keepdim=False)
             else:
+                mean_v = x.mean()
+                std_v = x.std()
                 max_v = x.max()
                 min_v = x.min()
             if self.auto_determine_weights is not None and not self.is_activation:
-                self._initialize_auto_weight_targets(x, max_v, min_v)
+                    self._initialize_auto_weight_targets(x, mean_v, std_v, max_v, min_v)
             else:
-                self.scale_zp_initializer(max_v, min_v)
+                self.scale_zp_initializer(mean_v, std_v, max_v, min_v)
 
         # Auto-compute g.
         if not bool(self._g_computed):

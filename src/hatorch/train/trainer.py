@@ -610,6 +610,7 @@ class Trainer:
         top1_correct = 0
         top5_correct = 0
         total = 0
+        num_batches = 0
         with torch.inference_mode():
             for input, target in self.valid_loader:
                 # Enables autocasting for the forward pass (model + loss)
@@ -639,22 +640,36 @@ class Trainer:
                 # Loss
                 loss = self.compute_loss_func(output, target)
                 total_loss += loss.item()
+                num_batches += 1
 
                 # Total samples
                 total += batch_size
 
+        if self.is_distributed:
+            metrics = torch.tensor(
+                [total_loss, float(top1_correct), float(top5_correct), float(total), float(num_batches)],
+                device=self.device,
+                dtype=torch.float64,
+            )
+            torch.distributed.all_reduce(metrics, op=torch.distributed.ReduceOp.SUM)
+            total_loss, top1_correct, top5_correct, total, num_batches = metrics.tolist()
+
+        if total == 0 or num_batches == 0:
+            return 0.0, 0.0, 0.0
+
         top1_accuracy = 100 * top1_correct / total
         top5_accuracy = 100 * top5_correct / total
-        avg_vloss = total_loss / len(self.valid_loader)
+        avg_vloss = total_loss / num_batches
 
-        logger.info(
-            "Eval (E%d|S%d) - Loss: %.4f | Top-1: %.2f%% | Top-5: %.2f%%",
-            self.state.epoch,
-            self.state.global_step,
-            avg_vloss,
-            top1_accuracy,
-            top5_accuracy,
-        )
+        if self._is_main_process():
+            logger.info(
+                "Eval (E%d|S%d) - Loss: %.4f | Top-1: %.2f%% | Top-5: %.2f%%",
+                self.state.epoch,
+                self.state.global_step,
+                avg_vloss,
+                top1_accuracy,
+                top5_accuracy,
+            )
         return avg_vloss, top1_accuracy, top5_accuracy
 
     def _save_checkpoint(self, step):
