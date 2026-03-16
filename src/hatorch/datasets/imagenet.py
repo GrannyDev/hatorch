@@ -70,12 +70,12 @@ class ImageNet(DataLoader):
 
     def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.ImageNet(
-            root="/home/smith/PycharmProjects/hatorch/data/imagenet1k",
+            root="/srv/storage/emeraude@storage1.lyon.grid5000.fr/bbarbe/imagenet",
             split="train",
             transform=train_transform,
         )
         valid_dataset = datasets.ImageNet(
-            root="/home/smith/PycharmProjects/hatorch/data/imagenet1k",
+            root="/srv/storage/emeraude@storage1.lyon.grid5000.fr/bbarbe/imagenet",
             split="val",
             transform=valid_transform,
         )

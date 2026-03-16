@@ -9,16 +9,17 @@ version = "1.0.0"
 description = "Hardware Aware PyTorch"
 requires-python = ">=3.12"
 authors = [
-  { name = "Bastien Barbe", email = "bastien.barbe@insa-lyon.fr" },
-  { name = "Romain Bouarah", email = "romain.bouarah@insa-lyon.fr" },
+    { name = "Bastien Barbe", email = "bastien.barbe@insa-lyon.fr" },
+    { name = "Romain Bouarah", email = "romain.bouarah@insa-lyon.fr" },
 ]
 readme = "README.md"
 license = { file = "LICENSE" }
 dependencies = [
-  "matplotlib>=3.10.7",
-  "numpy>=2.3.5",
-  "tensorboard>=2.20.0",
-  "tqdm>=4.67.1",
+    "matplotlib>=3.10.7",
+    "numpy>=2.3.5",
+    "tensorboard>=2.20.0",
+    "tqdm>=4.67.1",
+    "pytorchcv>=0.0.73"
 ]
 
 [project.optional-dependencies]
@@ -33,12 +34,12 @@ conflicts = [[{ extra = "cpu" }, { extra = "cu130" }]]
 
 [tool.uv.sources]
 torch = [
-  { index = "pytorch-cpu", extra = "cpu" },
-  { index = "pytorch-cu130", extra = "cu130" },
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "cu130" },
 ]
 torchvision = [
-  { index = "pytorch-cpu", extra = "cpu" },
-  { index = "pytorch-cu130", extra = "cu130" },
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "cu130" },
 ]
 
 [[tool.uv.index]]
