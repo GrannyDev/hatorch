@@ -70,6 +70,13 @@ class TrainingArguments:
             Keep DataLoader worker processes alive between epochs.
             Requires `num_workers > 0`.
             Default: False.
+        pin_memory (bool):
+            Use pinned CPU memory in DataLoader for faster host-to-device copies.
+            Default: False.
+        prefetch_factor (int, optional):
+            Number of batches loaded in advance by each DataLoader worker.
+            Requires `num_workers > 0` when set.
+            Default: None (PyTorch default behavior).
         tqdm_steps (int):
             Number of steps between tqdm progress bar updates.
             Default: 300.
@@ -97,6 +104,8 @@ class TrainingArguments:
     logging_steps: int = 100
     num_workers: int = 0
     persistent_workers: bool = False
+    pin_memory: bool = False
+    prefetch_factor: Optional[int] = None
     tqdm_steps: int = 300
     freeze_bn_stats_epoch: Optional[int] = None
     epoch_calls: Optional[dict[int, Callable[[], None] | list[Callable[[], None]]]] = None
@@ -114,6 +123,15 @@ class TrainingArguments:
             raise ValueError(
                 "persistent_workers=True requires num_workers > 0."
             )
+        if self.prefetch_factor is not None:
+            if self.prefetch_factor < 1:
+                raise ValueError(
+                    f"prefetch_factor must be >= 1, got {self.prefetch_factor}"
+                )
+            if self.num_workers == 0:
+                raise ValueError(
+                    "prefetch_factor requires num_workers > 0."
+                )
         if self.epoch_calls is not None:
             normalized: dict[int, list[Callable[[], None]]] = {}
             for epoch, callbacks in self.epoch_calls.items():

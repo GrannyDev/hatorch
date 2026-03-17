@@ -29,6 +29,8 @@ class ImageNet(DataLoader):
         valid_transform: Optional[torchvision.transforms.Compose] = None,
         num_workers: int = 0,
         persistent_workers: bool = False,
+        pin_memory: bool = False,
+        prefetch_factor: Optional[int] = None,
     ):
         super().__init__(
             batch_size,
@@ -37,6 +39,8 @@ class ImageNet(DataLoader):
             valid_transform,
             num_workers,
             persistent_workers,
+            pin_memory,
+            prefetch_factor,
         )
         if crop_size is None:
             self._crop_size = (224, 224)

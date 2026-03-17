@@ -91,6 +91,7 @@ class Trainer:
             self._ddp_find_unused_parameters = bool(
                 getattr(self.model.model, "find_unused_parameters", False)
             )
+        self._non_blocking_transfers = bool(self.args.pin_memory)
 
         if self.codebook_optimizer is not None:
             base_ids = {id(p) for group in self.optimizer.param_groups for p in group["params"]}
@@ -148,6 +149,11 @@ class Trainer:
         ):
             return {key[len("module."):]: value for key, value in state_dict.items()}
         return state_dict
+
+    def _move_batch_to_device(self, inputs: torch.Tensor, targets: torch.Tensor):
+        inputs = inputs.to(self.device, non_blocking=self._non_blocking_transfers)
+        targets = targets.to(self.device, non_blocking=self._non_blocking_transfers)
+        return inputs, targets
 
     def _set_ddp_mode(self, find_unused_parameters: bool) -> None:
         if not self.is_distributed:
@@ -235,7 +241,7 @@ class Trainer:
         )
         
         for batch_idx, (inputs, targets) in enumerate(progress_bar):
-            inputs, targets = inputs.to(self.device), targets.to(self.device)
+            inputs, targets = self._move_batch_to_device(inputs, targets)
             optimizer.zero_grad()
             outputs = self.model.model(inputs)
             loss = self.compute_loss_func(outputs, targets)
@@ -264,7 +270,7 @@ class Trainer:
             if batch_count >= num_batches:
                 break
                 
-            inputs, targets = inputs.to(self.device), targets.to(self.device)
+            inputs, targets = self._move_batch_to_device(inputs, targets)
             optimizer.zero_grad()
             outputs = self.model.model(inputs)
             loss = self.compute_loss_func(outputs, targets)
@@ -551,8 +557,7 @@ class Trainer:
 
             # Enables autocasting for the forward pass (model + loss)
             with torch.autocast(device_type=self.device, enabled=args.amp):
-                input = input.to(self.device)
-                target = target.to(self.device)
+                input, target = self._move_batch_to_device(input, target)
                 output = self.model.model(input)
                 loss = self.compute_loss_func(output, target)
 
@@ -631,8 +636,7 @@ class Trainer:
             for input, target in self.valid_loader:
                 # Enables autocasting for the forward pass (model + loss)
                 with torch.autocast(device_type=self.device, enabled=self.args.amp):
-                    input = input.to(self.device)
-                    target = target.to(self.device)
+                    input, target = self._move_batch_to_device(input, target)
                     output = self.model.model(input)
 
                 batch_size, num_classes = output.shape

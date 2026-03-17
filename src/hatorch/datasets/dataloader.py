@@ -17,6 +17,8 @@ class DataLoader(ABC):
         valid_transform: Optional[torchvision.transforms.Compose] = None,
         num_workers: int = 0,
         persistent_workers: bool = False,
+        pin_memory: bool = False,
+        prefetch_factor: Optional[int] = None,
     ):
         self.batch_size = batch_size
         self.padding = padding
@@ -24,8 +26,13 @@ class DataLoader(ABC):
         self._custom_valid_transform = valid_transform
         self._num_workers = 0
         self._persistent_workers = False
+        self._pin_memory = False
+        self._prefetch_factor: Optional[int] = None
         self.set_dataloader_workers(
-            num_workers=num_workers, persistent_workers=persistent_workers
+            num_workers=num_workers,
+            persistent_workers=persistent_workers,
+            pin_memory=pin_memory,
+            prefetch_factor=prefetch_factor,
         )
 
     @property
@@ -36,10 +43,20 @@ class DataLoader(ABC):
     def persistent_workers(self) -> bool:
         return self._persistent_workers
 
+    @property
+    def pin_memory(self) -> bool:
+        return self._pin_memory
+
+    @property
+    def prefetch_factor(self) -> Optional[int]:
+        return self._prefetch_factor
+
     def set_dataloader_workers(
         self,
         num_workers: int,
         persistent_workers: bool = False,
+        pin_memory: bool = False,
+        prefetch_factor: Optional[int] = None,
     ) -> None:
         if num_workers < 0:
             raise ValueError(f"num_workers must be >= 0, got {num_workers}")
@@ -47,18 +64,30 @@ class DataLoader(ABC):
             raise ValueError(
                 "persistent_workers=True requires num_workers > 0."
             )
+        if prefetch_factor is not None:
+            if prefetch_factor < 1:
+                raise ValueError(
+                    f"prefetch_factor must be >= 1, got {prefetch_factor}"
+                )
+            if num_workers == 0:
+                raise ValueError("prefetch_factor requires num_workers > 0.")
         self._num_workers = num_workers
         self._persistent_workers = persistent_workers
+        self._pin_memory = pin_memory
+        self._prefetch_factor = prefetch_factor
 
     def _build_torch_loader(self, dataset, shuffle: bool = False, sampler=None):
-        return torch.utils.data.DataLoader(
-            dataset,
-            batch_size=self.batch_size,
-            shuffle=shuffle,
-            sampler=sampler,
-            num_workers=self.num_workers,
-            persistent_workers=self.persistent_workers,
-        )
+        loader_kwargs = {
+            "batch_size": self.batch_size,
+            "shuffle": shuffle,
+            "sampler": sampler,
+            "num_workers": self.num_workers,
+            "persistent_workers": self.persistent_workers,
+            "pin_memory": self.pin_memory,
+        }
+        if self.prefetch_factor is not None and self.num_workers > 0:
+            loader_kwargs["prefetch_factor"] = self.prefetch_factor
+        return torch.utils.data.DataLoader(dataset, **loader_kwargs)
 
     @property
     @abstractmethod

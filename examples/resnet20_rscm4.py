@@ -21,17 +21,21 @@ from hatorch.models import ResNet20
 from hatorch.utils.device import ddp_setup
 from hatorch.transforms.config import manual_weight_bits
 
+torch.backends.cudnn.benchmark = True  # Enable cuDNN benchmark for potential speedup with fixed input sizes
+
 EPOCHS = 20
 EXTRA_EPOCHS = 0
 CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
-LR = 0.001
-ETA_MIN = 0.00001
+LR = 0.002
+ETA_MIN = 0.00002
 CODEBOOK_LR = 0.5
 CODEBOOK_ETA_MIN = 0.001
-BATCH_SIZE = 128  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
+BATCH_SIZE = 256  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
 NUM_WORKERS = 4
 PERSISTENT_WORKERS = True
+PIN_MEMORY = True
+PREFETCH_FACTOR = 4
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
 AUTO_WEIGHT_TARGET_MIN = -32
@@ -81,6 +85,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
         tqdm_steps=50,
         num_workers=NUM_WORKERS,
         persistent_workers=PERSISTENT_WORKERS,
+        pin_memory=PIN_MEMORY,
+        prefetch_factor=PREFETCH_FACTOR,
         epoch_calls={
             FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
             # FREEZE_SCALE_EPOCH: partial(
@@ -98,6 +104,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
         pretrained=True,
         num_workers=args.num_workers,
         persistent_workers=args.persistent_workers,
+        pin_memory=args.pin_memory,
+        prefetch_factor=args.prefetch_factor,
     )
 
     # qat config - Option 1: Using the convenience function

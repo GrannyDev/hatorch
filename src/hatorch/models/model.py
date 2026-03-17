@@ -31,6 +31,8 @@ class Model(ABC):
         valid_transform: Optional[torchvision.transforms.Compose] = None,
         num_workers: int = 0,
         persistent_workers: bool = False,
+        pin_memory: bool = False,
+        prefetch_factor: Optional[int] = None,
     ):
         self._pretrained = pretrained
         self._dataset_name = dataset_name
@@ -53,6 +55,8 @@ class Model(ABC):
                                                 padding=padding,
                                                 num_workers=num_workers,
                                                 persistent_workers=persistent_workers,
+                                                pin_memory=pin_memory,
+                                                prefetch_factor=prefetch_factor,
                                                 train_transform=train_transform,
                                                 valid_transform=valid_transform)
 
