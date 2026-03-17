@@ -15,11 +15,50 @@ class DataLoader(ABC):
         padding: int = 0,
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
+        num_workers: int = 0,
+        persistent_workers: bool = False,
     ):
         self.batch_size = batch_size
         self.padding = padding
         self._custom_train_transform = train_transform
         self._custom_valid_transform = valid_transform
+        self._num_workers = 0
+        self._persistent_workers = False
+        self.set_dataloader_workers(
+            num_workers=num_workers, persistent_workers=persistent_workers
+        )
+
+    @property
+    def num_workers(self) -> int:
+        return self._num_workers
+
+    @property
+    def persistent_workers(self) -> bool:
+        return self._persistent_workers
+
+    def set_dataloader_workers(
+        self,
+        num_workers: int,
+        persistent_workers: bool = False,
+    ) -> None:
+        if num_workers < 0:
+            raise ValueError(f"num_workers must be >= 0, got {num_workers}")
+        if persistent_workers and num_workers == 0:
+            raise ValueError(
+                "persistent_workers=True requires num_workers > 0."
+            )
+        self._num_workers = num_workers
+        self._persistent_workers = persistent_workers
+
+    def _build_torch_loader(self, dataset, shuffle: bool = False, sampler=None):
+        return torch.utils.data.DataLoader(
+            dataset,
+            batch_size=self.batch_size,
+            shuffle=shuffle,
+            sampler=sampler,
+            num_workers=self.num_workers,
+            persistent_workers=self.persistent_workers,
+        )
 
     @property
     @abstractmethod
@@ -86,38 +125,26 @@ class DataLoader(ABC):
             if is_distributed:
                 train_sampler = DistributedSampler(train_subset, shuffle=True)
                 valid_sampler = DistributedSampler(valid_subset, shuffle=False)
-                train_loader = torch.utils.data.DataLoader(
-                    train_subset, batch_size=self.batch_size, sampler=train_sampler
+                train_loader = self._build_torch_loader(
+                    train_subset, sampler=train_sampler
                 )
-                valid_loader = torch.utils.data.DataLoader(
-                    valid_subset, batch_size=self.batch_size, sampler=valid_sampler
+                valid_loader = self._build_torch_loader(
+                    valid_subset, sampler=valid_sampler
                 )
             else:
-                train_loader = torch.utils.data.DataLoader(
-                    train_subset, batch_size=self.batch_size, shuffle=True
-                )
-                valid_loader = torch.utils.data.DataLoader(
-                    valid_subset, batch_size=self.batch_size, shuffle=False
-                )
+                train_loader = self._build_torch_loader(train_subset, shuffle=True)
+                valid_loader = self._build_torch_loader(valid_subset, shuffle=False)
         else:
             if is_distributed:
-                train_loader = torch.utils.data.DataLoader(
+                train_loader = self._build_torch_loader(
                     train_dataset,
-                    batch_size=self.batch_size,
-                    shuffle=False,
                     sampler=DistributedSampler(train_dataset, shuffle=True),
                 )
-                valid_loader = torch.utils.data.DataLoader(
+                valid_loader = self._build_torch_loader(
                     valid_dataset,
-                    batch_size=self.batch_size,
-                    shuffle=False,
                     sampler=DistributedSampler(valid_dataset, shuffle=False),
                 )
             else:
-                train_loader = torch.utils.data.DataLoader(
-                    train_dataset, batch_size=self.batch_size, shuffle=True
-                )
-                valid_loader = torch.utils.data.DataLoader(
-                    valid_dataset, batch_size=self.batch_size, shuffle=False
-                )
+                train_loader = self._build_torch_loader(train_dataset, shuffle=True)
+                valid_loader = self._build_torch_loader(valid_dataset, shuffle=False)
         return train_loader, valid_loader

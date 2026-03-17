@@ -30,6 +30,8 @@ ETA_MIN = 0.00001
 CODEBOOK_LR = 0.5
 CODEBOOK_ETA_MIN = 0.001
 BATCH_SIZE = 128  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
+NUM_WORKERS = 4
+PERSISTENT_WORKERS = True
 LSQ_BITS = 4
 AUTO_WEIGHT_CODEBOOK_BITS = 4
 AUTO_WEIGHT_TARGET_MIN = -32
@@ -69,7 +71,34 @@ def main(rank: int, world_size: int, use_ddp: bool):
         f"cuda:{rank}" if DEVICE == "cuda" and torch.cuda.is_available() else "cpu"
     )
     trainer_device = device.type
-    model = ResNet20(rank if device.type == "cuda" else 0, DatasetName.CIFAR100, BATCH_SIZE, 0, pretrained=True)
+
+    args = TrainingArguments(
+        output_dir=OUTPUT_DIR,
+        num_epochs=EPOCHS + EXTRA_EPOCHS,
+        save_strategy=SaveStrategy.EPOCH,
+        overwrite_output_dir=True,
+        amp=False,
+        tqdm_steps=50,
+        num_workers=NUM_WORKERS,
+        persistent_workers=PERSISTENT_WORKERS,
+        epoch_calls={
+            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
+            # FREEZE_SCALE_EPOCH: partial(
+            #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
+            #     model.model,
+            # )
+        },
+    )
+
+    model = ResNet20(
+        gpu_id=rank if device.type == "cuda" else 0,
+        dataset_name=DatasetName.CIFAR100,
+        batch_size=BATCH_SIZE,
+        padding=0,
+        pretrained=True,
+        num_workers=args.num_workers,
+        persistent_workers=args.persistent_workers,
+    )
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
@@ -119,22 +148,6 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # codebook_optimizer = torch.optim.SGD(codebook_params, lr=CODEBOOK_LR, momentum=0.9, weight_decay=0.0)
     cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
     # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
-
-    args = TrainingArguments(
-        output_dir=OUTPUT_DIR,
-        num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
-        overwrite_output_dir=True,
-        amp=False,
-        tqdm_steps=50,
-        epoch_calls={
-            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
-            # FREEZE_SCALE_EPOCH: partial(
-            #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
-            #     model.model,
-            # )
-        },
-    )
 
     code_evolution_callback = LearnableCodebookEvolutionCallback(
         output_root=OUTPUT_DIR,

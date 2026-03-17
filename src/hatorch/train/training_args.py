@@ -63,6 +63,13 @@ class TrainingArguments:
         logging_steps (int):
             Number of update steps between logs when using LoggingStrategy.STEPS.
             Default: 100.
+        num_workers (int):
+            Number of subprocesses used by dataset DataLoader workers.
+            Default: 0 (load data in the main process).
+        persistent_workers (bool):
+            Keep DataLoader worker processes alive between epochs.
+            Requires `num_workers > 0`.
+            Default: False.
         tqdm_steps (int):
             Number of steps between tqdm progress bar updates.
             Default: 300.
@@ -88,6 +95,8 @@ class TrainingArguments:
     # TODO: per_device_eval_batch_size: int = 8
     logging_strategy: LoggingStrategy = LoggingStrategy.EPOCH
     logging_steps: int = 100
+    num_workers: int = 0
+    persistent_workers: bool = False
     tqdm_steps: int = 300
     freeze_bn_stats_epoch: Optional[int] = None
     epoch_calls: Optional[dict[int, Callable[[], None] | list[Callable[[], None]]]] = None
@@ -98,6 +107,12 @@ class TrainingArguments:
             logger.info(
                 "No output directory specified, defaulting to 'trainer_output'. "
                 "To change this behavior, specify --output_dir when creating TrainingArguments."
+            )
+        if self.num_workers < 0:
+            raise ValueError(f"num_workers must be >= 0, got {self.num_workers}")
+        if self.persistent_workers and self.num_workers == 0:
+            raise ValueError(
+                "persistent_workers=True requires num_workers > 0."
             )
         if self.epoch_calls is not None:
             normalized: dict[int, list[Callable[[], None]]] = {}

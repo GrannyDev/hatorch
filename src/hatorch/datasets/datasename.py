@@ -22,15 +22,38 @@ def get_dataset_from_name(
     batch_size: int,
     padding: int = 0,
     train_transform: Optional[torchvision.transforms.Compose] = None,
-    valid_transform: Optional[torchvision.transforms.Compose] = None
+    valid_transform: Optional[torchvision.transforms.Compose] = None,
+    num_workers: int = 0,
+    persistent_workers: bool = False,
 ) -> DataLoader:
     # Switch case to return the appropriate DataLoader instance
     if dataset_name == DatasetName.CIFAR100:
-        return CIFAR100(batch_size, padding, train_transform, valid_transform)
+        return CIFAR100(
+            batch_size,
+            padding,
+            train_transform,
+            valid_transform,
+            num_workers,
+            persistent_workers,
+        )
     elif dataset_name == DatasetName.CIFAR10:
-        return CIFAR10(batch_size, padding, train_transform, valid_transform)
+        return CIFAR10(
+            batch_size,
+            padding,
+            train_transform,
+            valid_transform,
+            num_workers,
+            persistent_workers,
+        )
     elif dataset_name == DatasetName.MNIST:
-        return MNIST(batch_size, padding, train_transform, valid_transform)
+        return MNIST(
+            batch_size,
+            padding,
+            train_transform,
+            valid_transform,
+            num_workers,
+            persistent_workers,
+        )
     elif dataset_name == DatasetName.IMAGENET1K:
         return ImageNet(
             batch_size=batch_size,
@@ -38,6 +61,8 @@ def get_dataset_from_name(
             padding=padding,
             train_transform=train_transform,
             valid_transform=valid_transform,
+            num_workers=num_workers,
+            persistent_workers=persistent_workers,
         )
     else:
         raise ValueError(f"Dataset {dataset_name} is not supported.")

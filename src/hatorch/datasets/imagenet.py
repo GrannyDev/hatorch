@@ -27,8 +27,17 @@ class ImageNet(DataLoader):
         padding: int = 0,
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
+        num_workers: int = 0,
+        persistent_workers: bool = False,
     ):
-        super().__init__(batch_size, padding, train_transform, valid_transform)
+        super().__init__(
+            batch_size,
+            padding,
+            train_transform,
+            valid_transform,
+            num_workers,
+            persistent_workers,
+        )
         if crop_size is None:
             self._crop_size = (224, 224)
         else:

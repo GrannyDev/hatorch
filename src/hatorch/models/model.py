@@ -29,6 +29,8 @@ class Model(ABC):
         pretrained: Optional[bool] = False,
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
+        num_workers: int = 0,
+        persistent_workers: bool = False,
     ):
         self._pretrained = pretrained
         self._dataset_name = dataset_name
@@ -49,6 +51,8 @@ class Model(ABC):
         self.dataloader = get_dataset_from_name(dataset_name,
                                                 batch_size=batch_size,
                                                 padding=padding,
+                                                num_workers=num_workers,
+                                                persistent_workers=persistent_workers,
                                                 train_transform=train_transform,
                                                 valid_transform=valid_transform)
 
