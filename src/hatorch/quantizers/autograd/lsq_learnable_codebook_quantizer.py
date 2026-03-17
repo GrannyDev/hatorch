@@ -23,6 +23,62 @@ class LsqLearnableCodebookQuantizer:
         return targets_per_channel
 
     @staticmethod
+    def project_targets(targets: Tensor, qn: int, qp: int) -> Tensor:
+        qn_i = int(qn)
+        qp_i = int(qp)
+        if targets.ndim not in (1, 2):
+            raise ValueError("targets must be 1D or 2D.")
+
+        squeeze = targets.ndim == 1
+        sorted_targets = torch.sort(targets, dim=-1).values
+        if squeeze:
+            sorted_targets = sorted_targets.unsqueeze(0)
+
+        num_levels = sorted_targets.shape[-1]
+        if num_levels > (qp_i - qn_i + 1):
+            raise ValueError(
+                f"Cannot make {num_levels} unique integer centroids in range [{qn_i}, {qp_i}]."
+            )
+
+        idx = torch.arange(num_levels, device=sorted_targets.device, dtype=sorted_targets.dtype)
+        lower = float(qn_i) + idx
+        upper = float(qp_i) - (num_levels - 1 - idx)
+
+        projected = torch.round(sorted_targets).clamp(lower, upper)
+
+        # Enforce strict monotonicity with unit spacing using only tensor ops.
+        projected = torch.cummax(projected - idx, dim=-1).values + idx
+        tail_idx = (num_levels - 1) - idx
+        projected = torch.flip(
+            torch.cummin(torch.flip(projected + tail_idx, dims=[-1]), dim=-1).values,
+            dims=[-1],
+        ) - tail_idx
+        projected = torch.cummax(projected - idx, dim=-1).values + idx
+
+        if qn_i <= 0 <= qp_i:
+            zero_missing = ~torch.any(projected == 0, dim=-1)
+            if torch.any(zero_missing):
+                replace_idx = torch.argmin(torch.abs(sorted_targets), dim=-1, keepdim=True)
+                projected = projected.clone()
+                projected[zero_missing] = projected[zero_missing].scatter(
+                    1,
+                    replace_idx[zero_missing],
+                    torch.zeros_like(replace_idx[zero_missing], dtype=projected.dtype),
+                )
+                projected = projected.clamp(lower, upper)
+                projected = torch.cummax(projected - idx, dim=-1).values + idx
+                projected = torch.flip(
+                    torch.cummin(torch.flip(projected + tail_idx, dims=[-1]), dim=-1).values,
+                    dims=[-1],
+                ) - tail_idx
+                projected = torch.cummax(projected - idx, dim=-1).values + idx
+
+        projected = projected.to(dtype=targets.dtype)
+        if squeeze:
+            return projected.squeeze(0)
+        return projected
+
+    @staticmethod
     def apply(
         x: Tensor,
         scale: Tensor,
@@ -36,7 +92,7 @@ class LsqLearnableCodebookQuantizer:
         in_scale: Tensor | None = None,
         symmetric: bool = True,
         return_metadata: bool = False,
-    ) -> Tensor | tuple[Tensor, Tensor, Tensor]:
+    ) -> Tensor | tuple[Tensor, Tensor, Tensor, Tensor]:
         r"""
         The formula used is:
 
@@ -74,41 +130,57 @@ class LsqLearnableCodebookQuantizer:
         else:
             scaled = (x - zp) / scale
 
-        clipped = scaled.clamp(qn, qp)
-        scaled_c_first = torch.movedim(clipped, channel_dim, 0)
+        scaled_c_first = torch.movedim(scaled, channel_dim, 0)
         channels = scaled_c_first.shape[0]
 
-        rounded_targets = torch.round(targets)
-        rounded_targets_per_channel = LsqLearnableCodebookQuantizer._prepare_targets_per_channel(
-            rounded_targets,
-            channels,
+        targets_per_channel = LsqLearnableCodebookQuantizer._prepare_targets_per_channel(targets, channels)
+        sorted_targets_per_channel = torch.sort(targets_per_channel, dim=1).values
+        projected_targets_per_channel = LsqLearnableCodebookQuantizer.project_targets(
+            sorted_targets_per_channel,
+            qn,
+            qp,
         )
+        projected_targets_ste = LsqLearnableCodebookQuantizer._forward_with_real_backward(
+            projected_targets_per_channel,
+            sorted_targets_per_channel,
+        )
+        rounded_targets_per_channel = projected_targets_per_channel
+        active_qn = rounded_targets_per_channel.min(dim=1).values
+        active_qp = rounded_targets_per_channel.max(dim=1).values
         num_levels = rounded_targets_per_channel.shape[1]
         target_shape = [channels] + [1] * (scaled_c_first.ndim - 1) + [num_levels]
         targets_expanded = rounded_targets_per_channel.view(*target_shape)
-        differences = torch.abs(scaled_c_first.unsqueeze(-1) - targets_expanded)
+        clip_shape = [channels] + [1] * (scaled_c_first.ndim - 1)
+        clipped_c_first = scaled_c_first.clamp(
+            min=active_qn.view(*clip_shape),
+            max=active_qp.view(*clip_shape),
+        )
+        differences = torch.abs(clipped_c_first.unsqueeze(-1) - targets_expanded)
         indices = torch.argmin(differences, dim=-1, keepdim=True).long()
         rounded_c_first = torch.gather(
-            targets_expanded.expand(*scaled_c_first.shape, num_levels),
+            targets_expanded.expand(*clipped_c_first.shape, num_levels),
             dim=-1,
             index=indices,
         ).squeeze(-1)
         rounded = torch.movedim(rounded_c_first, 0, channel_dim)
 
         # Extra path vs step-driven: gradients to selected floating-point codebook entries.
-        targets_per_channel = LsqLearnableCodebookQuantizer._prepare_targets_per_channel(targets, channels)
         indices_flat = indices.squeeze(-1).reshape(channels, -1)
-        selected_fp_flat = torch.gather(targets_per_channel, 1, indices_flat)
-        selected_fp = selected_fp_flat.view_as(indices.squeeze(-1))
-        selected_fp = torch.movedim(selected_fp, 0, channel_dim)
-        selected_fp_ste = LsqLearnableCodebookQuantizer._forward_with_real_backward(
-            selected_fp.round(),
-            selected_fp,
+        offsets = (
+            torch.arange(channels, device=indices_flat.device, dtype=indices_flat.dtype).unsqueeze(1) * num_levels
         )
-        codebook_surrogate = selected_fp_ste - selected_fp_ste.detach()
-        backward = clipped + codebook_surrogate * 100
+        usage_counts = torch.bincount(
+            (indices_flat + offsets).reshape(-1),
+            minlength=channels * num_levels,
+        ).view(channels, num_levels).to(dtype=targets.dtype)
+        selected_targets_ste_flat = torch.gather(projected_targets_ste, 1, indices_flat)
+        selected_targets_ste = selected_targets_ste_flat.view_as(indices.squeeze(-1))
+        selected_targets_ste = torch.movedim(selected_targets_ste, 0, channel_dim)
+        codebook_surrogate = selected_targets_ste - selected_targets_ste.detach()
+        clipped = torch.movedim(clipped_c_first, 0, channel_dim)
+        backward = clipped + codebook_surrogate
 
         quant = LsqLearnableCodebookQuantizer._forward_with_real_backward(rounded, backward)
         if return_metadata:
-            return quant, meta_scale, meta_zp
+            return quant, meta_scale, meta_zp, usage_counts
         return quant

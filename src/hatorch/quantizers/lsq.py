@@ -164,6 +164,11 @@ class LsqQuantizer(BaseQuantizer):
                 init_targets = base_targets
             if self.auto_determine_weights_learnable_codebook:
                 self.bit_width = nn.Parameter(init_targets)
+                self.register_buffer("_codebook_usage_ema", torch.zeros_like(init_targets, dtype=torch.float32))
+                self.register_buffer("_codebook_usage_updates", torch.tensor(0, dtype=torch.long))
+                self.register_buffer("_codebook_reinit_count", torch.tensor(0, dtype=torch.long))
+                self.register_buffer("_pending_codebook_values", init_targets.detach().clone())
+                self.register_buffer("_has_pending_codebook_reinit", torch.tensor(False, dtype=torch.bool))
             else:
                 self.register_buffer("bit_width", init_targets.detach().clone())
 
@@ -189,6 +194,133 @@ class LsqQuantizer(BaseQuantizer):
 
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
+        self.dead_code_reinit_enabled = False
+        self.dead_code_ema_decay = 0.95
+        self.dead_code_usage_threshold = 0.0025
+        self.dead_code_warmup_steps = 250
+        self.dead_code_check_interval = 100
+
+    def _update_codebook_usage(self, usage_counts: Tensor) -> None:
+        if not (
+            self.auto_determine_weights is not None
+            and self.auto_determine_weights_learnable_codebook
+            and isinstance(self.bit_width, nn.Parameter)
+            and hasattr(self, "_codebook_usage_ema")
+        ):
+            return
+
+        usage = usage_counts.detach().to(device=self.bit_width.device, dtype=self._codebook_usage_ema.dtype)
+        # Shared codebooks are expanded across output channels in the forward path,
+        # so collapse channel-wise usage back to a single histogram here.
+        if self.bit_width.ndim == 1 and usage.ndim == 2:
+            usage = usage.sum(dim=0)
+        usage = usage / usage.sum(dim=-1, keepdim=True).clamp_min(1.0)
+
+        decay = float(self.dead_code_ema_decay)
+        self._codebook_usage_ema.mul_(decay).add_(usage * (1.0 - decay))
+        self._codebook_usage_updates.add_(1)
+
+    def _apply_pending_dead_code_reinit(self) -> None:
+        if not (
+            hasattr(self, "_has_pending_codebook_reinit")
+            and hasattr(self, "_pending_codebook_values")
+            and
+            self.auto_determine_weights is not None
+            and self.auto_determine_weights_learnable_codebook
+            and isinstance(self.bit_width, nn.Parameter)
+            and bool(self._has_pending_codebook_reinit)
+        ):
+            return
+        with torch.no_grad():
+            self.bit_width.copy_(self._pending_codebook_values.to(device=self.bit_width.device, dtype=self.bit_width.dtype))
+            self._has_pending_codebook_reinit.fill_(False)
+
+    def _revive_dead_codebooks(self) -> None:
+        if not (
+            self.dead_code_reinit_enabled
+            and self.training
+            and not self.calibration_mode
+            and self.auto_determine_weights is not None
+            and self.auto_determine_weights_learnable_codebook
+            and isinstance(self.bit_width, nn.Parameter)
+        ):
+            return
+
+        updates = int(self._codebook_usage_updates.item())
+        if updates < int(self.dead_code_warmup_steps):
+            return
+        interval = max(1, int(self.dead_code_check_interval))
+        if updates % interval != 0:
+            return
+
+        with torch.no_grad():
+            raw_codes = self.bit_width.data
+            squeeze = raw_codes.ndim == 1
+            raw_codes_2d = raw_codes.unsqueeze(0) if squeeze else raw_codes
+            usage_ema_2d = self._codebook_usage_ema.unsqueeze(0) if squeeze else self._codebook_usage_ema
+
+            updated_raw_codes = raw_codes_2d.clone()
+            updated_usage_ema = usage_ema_2d.clone()
+            threshold = float(self.dead_code_usage_threshold)
+
+            for channel_idx in range(raw_codes_2d.shape[0]):
+                channel_codes = raw_codes_2d[channel_idx]
+                sort_idx = torch.argsort(channel_codes)
+                sorted_codes = channel_codes[sort_idx]
+                sorted_usage = usage_ema_2d[channel_idx]
+                if sorted_usage.shape[-1] != sorted_codes.shape[-1]:
+                    continue
+
+                dead_mask = sorted_usage < threshold
+                dead_count = int(dead_mask.sum().item())
+                if dead_count == 0:
+                    continue
+
+                if sorted_codes.numel() < 2:
+                    continue
+
+                interval_scores = sorted_usage[:-1] + sorted_usage[1:]
+                if interval_scores.numel() == 0:
+                    continue
+                interval_order = torch.argsort(interval_scores, descending=True)
+                if interval_order.numel() == 0:
+                    continue
+
+                dead_indices = torch.nonzero(dead_mask, as_tuple=False).squeeze(-1)
+                assignments: list[int] = []
+                for idx in range(dead_count):
+                    assignments.append(int(interval_order[idx % interval_order.numel()].item()))
+
+                interval_to_dead_positions: dict[int, list[int]] = {}
+                for dead_pos, interval_idx in zip(dead_indices.tolist(), assignments):
+                    interval_to_dead_positions.setdefault(interval_idx, []).append(int(dead_pos))
+
+                sorted_updated = sorted_codes.clone()
+                sorted_usage_updated = sorted_usage.clone()
+                for interval_idx, dead_positions in interval_to_dead_positions.items():
+                    left = sorted_codes[interval_idx]
+                    right = sorted_codes[interval_idx + 1]
+                    if float(right.item() - left.item()) == 0.0:
+                        right = left + 1.0
+                    count = len(dead_positions)
+                    for local_idx, dead_pos in enumerate(dead_positions, start=1):
+                        frac = local_idx / float(count + 1)
+                        sorted_updated[dead_pos] = left + frac * (right - left)
+                        sorted_usage_updated[dead_pos] = max(threshold * 2.0, 0.01)
+
+                raw_updated = torch.empty_like(channel_codes)
+                raw_updated.scatter_(0, sort_idx, sorted_updated)
+                updated_raw_codes[channel_idx] = raw_updated
+                updated_usage_ema[channel_idx] = sorted_usage_updated
+                self._codebook_reinit_count.add_(dead_count)
+
+            if squeeze:
+                self._pending_codebook_values.copy_(updated_raw_codes.squeeze(0))
+                self._codebook_usage_ema.copy_(updated_usage_ema.squeeze(0))
+            else:
+                self._pending_codebook_values.copy_(updated_raw_codes)
+                self._codebook_usage_ema.copy_(updated_usage_ema)
+            self._has_pending_codebook_reinit.fill_(True)
 
     @staticmethod
     def _initial_integer_codebook_from_range(
@@ -351,8 +483,11 @@ class LsqQuantizer(BaseQuantizer):
 
         targets = self.bit_width
         if self.auto_determine_weights_learnable_codebook:
-            # Forward quantization rounds selected codebook entries to integers.
-            targets = torch.round(targets)
+            targets = LsqLearnableCodebookQuantizer.project_targets(
+                targets.detach(),
+                int(self.qn),
+                int(self.qp),
+            )
         return targets
 
     def _current_codebook_targets(self) -> Tensor | None:
@@ -426,7 +561,19 @@ class LsqQuantizer(BaseQuantizer):
         else:
             # Weight quantization - use total number of elements
             n = x.numel()
-        qmax = max(abs(self.qn), abs(self.qp))
+        if (
+            self.auto_determine_weights is not None
+            and self.auto_determine_weights_learnable_codebook
+            and isinstance(self.bit_width, Tensor)
+        ):
+            active_targets = LsqLearnableCodebookQuantizer.project_targets(
+                self.bit_width.detach(),
+                int(self.qn),
+                int(self.qp),
+            )
+            qmax = float(active_targets.abs().max().item()) if active_targets.numel() > 0 else 1.0
+        else:
+            qmax = max(abs(self.qn), abs(self.qp))
         qmax = max(qmax, 1)
         g = 1.0 / math.sqrt(n * qmax)
         return g
@@ -474,6 +621,8 @@ class LsqQuantizer(BaseQuantizer):
                 bit_width=None,
                 signed=self.signed,
             )
+
+        self._apply_pending_dead_code_reinit()
 
         effective_scale = self.scale
         effective_zero_point = self.zero_point
@@ -533,9 +682,10 @@ class LsqQuantizer(BaseQuantizer):
         # Apply quantization (works for both calibration and normal training/inference)
         # In calibration mode, activation quantizers have requires_grad=True on scale/zero_point
         # so gradients flow to minimize ||x_r - x||_F^2, while weight quantizers remain frozen
+        codebook_usage = None
         if self.is_non_uniform_bitwidth or self.auto_determine_weights is not None:
             if self.auto_determine_weights_learnable_codebook:
-                quant_value, export_scale, export_zero_point = LsqLearnableCodebookQuantizer.apply(
+                quant_value, export_scale, export_zero_point, codebook_usage = LsqLearnableCodebookQuantizer.apply(
                     x,
                     effective_scale,
                     effective_zero_point,
@@ -580,6 +730,10 @@ class LsqQuantizer(BaseQuantizer):
                 self.symmetric,
                 True,
             )
+
+        if codebook_usage is not None:
+            self._update_codebook_usage(codebook_usage)
+            self._revive_dead_codebooks()
 
         # Return as QuantTensor with scale information
         return QuantTensor(

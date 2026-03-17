@@ -29,8 +29,16 @@ CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.002
 ETA_MIN = 0.00002
-CODEBOOK_LR = 0.5
+CODEBOOK_LR = 0.01
 CODEBOOK_ETA_MIN = 0.001
+CODEBOOK_PROJECTION_REG = 1e-4
+CODEBOOK_SPACING_REG = 1e-4
+CODEBOOK_SPACING_MIN_GAP = 1.0
+DEAD_CODE_REINIT = True
+DEAD_CODE_EMA_DECAY = 0.95
+DEAD_CODE_USAGE_THRESHOLD = 0.0025
+DEAD_CODE_WARMUP_STEPS = 250
+DEAD_CODE_CHECK_INTERVAL = 100
 BATCH_SIZE = 256  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
 NUM_WORKERS = 4
 PERSISTENT_WORKERS = True
@@ -43,7 +51,7 @@ AUTO_WEIGHT_TARGET_MAX = 31
 AUTO_WEIGHT_TARGET_UTILIZATION = 1
 FREEZE_SCALE_EPOCH = 30
 FREEZE_BN_EPOCH = 5
-DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
+DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
 OUTPUT_DIR = "results/RESNET20_EX/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
@@ -110,8 +118,12 @@ def main(rank: int, world_size: int, use_ddp: bool):
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=manual_weight_bits(
-            LSQ_BITS
+        default_weight_bits=auto_weight_bits(
+            codebook_bits=LSQ_BITS,
+            target_min=AUTO_WEIGHT_TARGET_MIN,
+            target_max=AUTO_WEIGHT_TARGET_MAX,
+            learnable_codebook=True,
+            target_utilization=AUTO_WEIGHT_TARGET_UTILIZATION,
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
@@ -131,6 +143,15 @@ def main(rank: int, world_size: int, use_ddp: bool):
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
+    transforms_utils.configure_lsq_dead_code_reinit(
+        model.model,
+        enabled=DEAD_CODE_REINIT,
+        ema_decay=DEAD_CODE_EMA_DECAY,
+        usage_threshold=DEAD_CODE_USAGE_THRESHOLD,
+        warmup_steps=DEAD_CODE_WARMUP_STEPS,
+        check_interval=DEAD_CODE_CHECK_INTERVAL,
+        weights_only=True,
+    )
     # transforms_utils.print_quantization_summary(model.model)
     if rank == 0:
         print(model.model)
@@ -141,21 +162,49 @@ def main(rank: int, world_size: int, use_ddp: bool):
     train_loader, valid_loader = model.dataloader.get_train_valid_loader()
 
     # print(model.model)
-    loss_fn = torch.nn.CrossEntropyLoss()
-    # codebook_params = transforms_utils.get_lsq_learnable_parameters(
-    #     model.model,
-    #     include_scale=False,
-    #     include_codebook=True,
-    #     include_zero_point=False,
-    #     weights_only=True,
-    # )
-    # codebook_param_ids = {id(param) for param in codebook_params}
-    # base_params = [param for param in model.model.parameters() if id(param) not in codebook_param_ids]
+    ce_loss = torch.nn.CrossEntropyLoss()
 
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
-    # codebook_optimizer = torch.optim.SGD(codebook_params, lr=CODEBOOK_LR, momentum=0.9, weight_decay=0.0)
+    def loss_fn(output, target):
+        loss = ce_loss(output, target)
+        if CODEBOOK_PROJECTION_REG > 0.0:
+            loss = loss + transforms_utils.get_lsq_codebook_projection_regularizer(
+                model.model,
+                coeff=CODEBOOK_PROJECTION_REG,
+                weights_only=True,
+                reduction="mean",
+            )
+        if CODEBOOK_SPACING_REG > 0.0:
+            loss = loss + transforms_utils.get_lsq_codebook_spacing_regularizer(
+                model.model,
+                coeff=CODEBOOK_SPACING_REG,
+                min_gap=CODEBOOK_SPACING_MIN_GAP,
+                weights_only=True,
+                reduction="mean",
+            )
+        return loss
+
+    codebook_params = transforms_utils.get_lsq_learnable_parameters(
+        model.model,
+        include_scale=False,
+        include_codebook=True,
+        include_zero_point=False,
+        weights_only=True,
+    )
+    codebook_param_ids = {id(param) for param in codebook_params}
+    base_params = [param for param in model.model.parameters() if id(param) not in codebook_param_ids]
+
+    optimizer = torch.optim.SGD(base_params, lr=LR, momentum=0.9, weight_decay=5e-4)
+    codebook_optimizer = None
+    if codebook_params:
+        codebook_optimizer = torch.optim.Adam(
+            codebook_params,
+            lr=CODEBOOK_LR,
+            weight_decay=0.0,
+        )
     cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
-    # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
+    codebook_scheduler = None
+    if codebook_optimizer is not None:
+        codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
 
     code_evolution_callback = LearnableCodebookEvolutionCallback(
         output_root=OUTPUT_DIR,
@@ -171,8 +220,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
         loss_fn,
         rank=rank,
         lr_scheduler=cosine_scheduler,
-        # codebook_optimizer=codebook_optimizer,
-        # codebook_lr_scheduler=codebook_scheduler,
+        codebook_optimizer=codebook_optimizer,
+        codebook_lr_scheduler=codebook_scheduler,
         args=args,
         callbacks=[code_evolution_callback],
     )

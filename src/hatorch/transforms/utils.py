@@ -22,6 +22,7 @@ from hatorch.layers.dequantize import Dequantize
 from hatorch.transforms.config import LayerQuantConfig, ModelQuantConfig, QuantizerSpec
 from hatorch.quantizers.base import BaseQuantizer
 from hatorch.quantizers.lsq import LsqQuantizer, ScaleApproximation
+from hatorch.quantizers.autograd.lsq_learnable_codebook_quantizer import LsqLearnableCodebookQuantizer
 
 
 def quantize_model(
@@ -951,6 +952,179 @@ def get_lsq_learnable_parameters(
                 params.append(param)
 
     return params
+
+
+def get_lsq_codebook_projection_regularizer(
+    model: nn.Module,
+    coeff: float = 1.0,
+    weights_only: bool = False,
+    activations_only: bool = False,
+    reduction: str = "mean",
+) -> torch.Tensor:
+    """
+    Penalize the distance between learnable latent codebooks and their projected integer codebooks.
+
+    Args:
+        model: Model containing LSQ quantizers.
+        coeff: Scalar multiplier applied to the accumulated penalty.
+        weights_only: Only include weight quantizers.
+        activations_only: Only include activation quantizers.
+        reduction: "mean" or "sum" over codebook elements per quantizer.
+
+    Returns:
+        Scalar tensor on the model device.
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+    if reduction not in {"mean", "sum"}:
+        raise ValueError("reduction must be 'mean' or 'sum'")
+
+    regularizer_terms: list[torch.Tensor] = []
+    reference_param: nn.Parameter | None = None
+
+    for module in model.modules():
+        if not isinstance(module, LsqQuantizer):
+            continue
+        if weights_only and module.is_activation:
+            continue
+        if activations_only and not module.is_activation:
+            continue
+        if not (
+            module.auto_determine_weights is not None
+            and module.auto_determine_weights_learnable_codebook
+            and isinstance(module.bit_width, nn.Parameter)
+        ):
+            continue
+
+        reference_param = module.bit_width
+        projected = LsqLearnableCodebookQuantizer.project_targets(
+            module.bit_width.detach(),
+            int(module.qn),
+            int(module.qp),
+        ).to(device=module.bit_width.device, dtype=module.bit_width.dtype)
+        diff_sq = (module.bit_width - projected).pow(2)
+        if reduction == "mean":
+            regularizer_terms.append(diff_sq.mean())
+        else:
+            regularizer_terms.append(diff_sq.sum())
+
+    if not regularizer_terms:
+        if reference_param is not None:
+            return reference_param.new_zeros(())
+        return torch.tensor(0.0)
+
+    return coeff * torch.stack(regularizer_terms).sum()
+
+
+def get_lsq_codebook_spacing_regularizer(
+    model: nn.Module,
+    coeff: float = 1.0,
+    min_gap: float = 1.0,
+    weights_only: bool = False,
+    activations_only: bool = False,
+    reduction: str = "mean",
+) -> torch.Tensor:
+    """
+    Penalize sorted latent codebooks when adjacent codes get closer than `min_gap`.
+
+    The penalty per adjacent pair is: relu(min_gap - gap)^2
+
+    Args:
+        model: Model containing LSQ quantizers.
+        coeff: Scalar multiplier applied to the accumulated penalty.
+        min_gap: Minimum desired gap between adjacent sorted latent codes.
+        weights_only: Only include weight quantizers.
+        activations_only: Only include activation quantizers.
+        reduction: "mean" or "sum" over adjacent gaps per quantizer.
+
+    Returns:
+        Scalar tensor on the model device.
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+    if reduction not in {"mean", "sum"}:
+        raise ValueError("reduction must be 'mean' or 'sum'")
+    if min_gap < 0.0:
+        raise ValueError("min_gap must be >= 0")
+
+    regularizer_terms: list[torch.Tensor] = []
+    reference_param: nn.Parameter | None = None
+
+    for module in model.modules():
+        if not isinstance(module, LsqQuantizer):
+            continue
+        if weights_only and module.is_activation:
+            continue
+        if activations_only and not module.is_activation:
+            continue
+        if not (
+            module.auto_determine_weights is not None
+            and module.auto_determine_weights_learnable_codebook
+            and isinstance(module.bit_width, nn.Parameter)
+        ):
+            continue
+
+        reference_param = module.bit_width
+        sorted_codes = torch.sort(module.bit_width, dim=-1).values
+        if sorted_codes.shape[-1] < 2:
+            continue
+        gaps = sorted_codes[..., 1:] - sorted_codes[..., :-1]
+        violations = torch.relu(torch.as_tensor(min_gap, device=gaps.device, dtype=gaps.dtype) - gaps).pow(2)
+        if reduction == "mean":
+            regularizer_terms.append(violations.mean())
+        else:
+            regularizer_terms.append(violations.sum())
+
+    if not regularizer_terms:
+        if reference_param is not None:
+            return reference_param.new_zeros(())
+        return torch.tensor(0.0)
+
+    return coeff * torch.stack(regularizer_terms).sum()
+
+
+def configure_lsq_dead_code_reinit(
+    model: nn.Module,
+    enabled: bool = True,
+    ema_decay: float = 0.95,
+    usage_threshold: float = 0.0025,
+    warmup_steps: int = 250,
+    check_interval: int = 100,
+    weights_only: bool = False,
+    activations_only: bool = False,
+) -> int:
+    """
+    Configure usage-EMA based dead-code reinitialization for learnable LSQ codebooks.
+
+    Returns:
+        Number of quantizers configured.
+    """
+    if weights_only and activations_only:
+        raise ValueError("Cannot specify both weights_only and activations_only")
+
+    configured = 0
+    for module in model.modules():
+        if not isinstance(module, LsqQuantizer):
+            continue
+        if weights_only and module.is_activation:
+            continue
+        if activations_only and not module.is_activation:
+            continue
+        if not (
+            module.auto_determine_weights is not None
+            and module.auto_determine_weights_learnable_codebook
+            and isinstance(getattr(module, "bit_width", None), nn.Parameter)
+        ):
+            continue
+
+        module.dead_code_reinit_enabled = bool(enabled)
+        module.dead_code_ema_decay = float(ema_decay)
+        module.dead_code_usage_threshold = float(usage_threshold)
+        module.dead_code_warmup_steps = int(warmup_steps)
+        module.dead_code_check_interval = int(check_interval)
+        configured += 1
+
+    return configured
 
 
 def set_optimizer_weight_decay_for_parameters(

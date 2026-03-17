@@ -20,6 +20,12 @@ def sanitize_layer_name(layer_name: str) -> str:
     return safe.strip("._") or "layer"
 
 
+def _sort_codebook(codebook: torch.Tensor) -> torch.Tensor:
+    if codebook.ndim <= 1:
+        return torch.sort(codebook.reshape(-1)).values
+    return torch.sort(codebook, dim=-1).values
+
+
 def _plot_code_evolution(
     layer_name: str,
     code_values: torch.Tensor,
@@ -111,7 +117,7 @@ def _get_levels_for_quantizer(weight_quantizer: LsqQuantizer) -> tuple[torch.Ten
         codebook = None
 
     if codebook is not None:
-        return codebook.detach(), "codebook"
+        return _sort_codebook(codebook.detach()), "codebook"
 
     # Uniform INTX quantization path: use full integer range [qn, qp].
     if not hasattr(weight_quantizer, "qn") or not hasattr(weight_quantizer, "qp"):
@@ -126,14 +132,14 @@ def _get_levels_for_quantizer(weight_quantizer: LsqQuantizer) -> tuple[torch.Ten
     if qn_i > qp_i:
         return None, ""
     levels = torch.arange(qn_i, qp_i + 1, dtype=torch.float32, device=weight_quantizer.scale.device)
-    return levels, "uniform_intx"
+    return _sort_codebook(levels), "uniform_intx"
 
 
 def _compute_usage_percentages(
     quantized_weight: torch.Tensor,
     codebook: torch.Tensor,
 ) -> tuple[list[str], torch.Tensor]:
-    codebook = codebook.to(device=quantized_weight.device, dtype=quantized_weight.dtype)
+    codebook = _sort_codebook(codebook).to(device=quantized_weight.device, dtype=quantized_weight.dtype)
 
     if codebook.ndim <= 1:
         flat_weight = quantized_weight.reshape(-1)
@@ -165,28 +171,55 @@ def _effective_fp_weight_for_analysis(layer: nn.Module) -> torch.Tensor:
     return layer.weight.detach()
 
 
+def _project_fp_weight_to_code_domain(
+    fp_weight: torch.Tensor,
+    weight_quantizer: LsqQuantizer,
+) -> torch.Tensor:
+    scale = weight_quantizer.scale.detach().to(device=fp_weight.device, dtype=fp_weight.dtype)
+    zero_point = weight_quantizer.zero_point.detach().to(device=fp_weight.device, dtype=fp_weight.dtype)
+
+    if scale.numel() > 1:
+        reshape = [scale.numel()] + [1] * (fp_weight.ndim - 1)
+        scale = scale.view(reshape)
+        zero_point = zero_point.view(reshape)
+
+    return (fp_weight - zero_point) / scale
+
+
 def _plot_layer_weight_histograms(
     layer_name: str,
     fp_weight: torch.Tensor,
+    projected_weight: torch.Tensor,
+    codebook: torch.Tensor,
     labels: list[str],
     percentages: torch.Tensor,
     output_dir: str,
 ) -> str:
-    fig, (ax_left, ax_right) = plt.subplots(1, 2, figsize=(14, 4))
+    fig, (ax_fp, ax_proj, ax_usage) = plt.subplots(1, 3, figsize=(18, 4))
 
     fp_flat = fp_weight.detach().float().cpu().reshape(-1)
-    ax_left.hist(fp_flat.numpy(), bins=80, color="tab:blue", alpha=0.85)
-    ax_left.set_title(f"FP weights - {layer_name}")
-    ax_left.set_xlabel("Weight value")
-    ax_left.set_ylabel("Count")
+    ax_fp.hist(fp_flat.numpy(), bins=80, color="tab:blue", alpha=0.85)
+    ax_fp.set_title(f"FP weights - {layer_name}")
+    ax_fp.set_xlabel("Weight value")
+    ax_fp.set_ylabel("Count")
+
+    proj_flat = projected_weight.detach().float().cpu().reshape(-1)
+    ax_proj.hist(proj_flat.numpy(), bins=80, color="tab:green", alpha=0.8)
+    sorted_codebook = _sort_codebook(codebook).detach().float().cpu()
+    if sorted_codebook.ndim == 1:
+        for code in sorted_codebook.tolist():
+            ax_proj.axvline(code, color="tab:red", alpha=0.25, linewidth=1.0)
+    ax_proj.set_title("Projected FP weights (code domain)")
+    ax_proj.set_xlabel("Projected value")
+    ax_proj.set_ylabel("Count")
 
     x = list(range(len(labels)))
-    ax_right.bar(x, percentages.tolist(), color="tab:orange")
-    ax_right.set_xticks(x)
-    ax_right.set_xticklabels(labels, rotation=45, ha="right")
-    ax_right.set_ylabel("Usage (%)")
-    ax_right.set_xlabel("Code")
-    ax_right.set_title("Quantized code usage")
+    ax_usage.bar(x, percentages.tolist(), color="tab:orange")
+    ax_usage.set_xticks(x)
+    ax_usage.set_xticklabels(labels, rotation=45, ha="right")
+    ax_usage.set_ylabel("Usage (%)")
+    ax_usage.set_xlabel("Sorted code")
+    ax_usage.set_title("Quantized code usage")
 
     fig.tight_layout()
 
@@ -221,9 +254,18 @@ def summarize_and_plot_codebook_usage(model_module: nn.Module, output_root: str)
 
             found_any = True
             fp_weight = _effective_fp_weight_for_analysis(layer)
+            projected_weight = _project_fp_weight_to_code_domain(fp_weight, weight_quantizer)
             quantized_weight = weight_quantizer(fp_weight).value.detach()
             labels, percentages = _compute_usage_percentages(quantized_weight, levels)
-            chart_path = _plot_layer_weight_histograms(layer_name, fp_weight, labels, percentages, code_usage_dir)
+            chart_path = _plot_layer_weight_histograms(
+                layer_name,
+                fp_weight,
+                projected_weight,
+                levels,
+                labels,
+                percentages,
+                code_usage_dir,
+            )
             chart_paths.append(chart_path)
 
             levels_cpu = levels.detach().cpu()
