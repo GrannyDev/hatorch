@@ -510,11 +510,8 @@ class Trainer:
             lsq_params,
             weight_decay=0.0,
         )
-        if moved > 0 and self.lr_scheduler is not None and hasattr(self.lr_scheduler, "base_lrs"):
-            current_lrs = [group["lr"] for group in self.optimizer.param_groups]
-            self.lr_scheduler.base_lrs = current_lrs.copy()
-            if hasattr(self.lr_scheduler, "_last_lr"):
-                self.lr_scheduler._last_lr = current_lrs.copy()
+        if moved > 0 and self.lr_scheduler is not None:
+            self._sync_scheduler_param_groups(self.lr_scheduler)
         logger.info(
             "Disabled weight decay for %d LSQ parameters (scale=%s, codebook=%s, zero_point=%s).",
             moved,
@@ -523,6 +520,25 @@ class Trainer:
             include_zero_point,
         )
         return moved
+
+    def _sync_scheduler_param_groups(self, scheduler: LRScheduler) -> None:
+        current_lrs = [group["lr"] for group in self.optimizer.param_groups]
+        if hasattr(scheduler, "base_lrs"):
+            scheduler.base_lrs = current_lrs.copy()
+        if hasattr(scheduler, "_last_lr"):
+            scheduler._last_lr = current_lrs.copy()
+
+        # Composite schedulers such as SequentialLR keep child schedulers with their
+        # own cached per-group learning-rate state. Those must be refreshed too when
+        # optimizer param groups are rewritten after scheduler construction.
+        child_schedulers = getattr(scheduler, "_schedulers", None)
+        if child_schedulers is not None:
+            for child in child_schedulers:
+                self._sync_scheduler_param_groups(child)
+
+        child_scheduler = getattr(scheduler, "_scheduler", None)
+        if child_scheduler is not None:
+            self._sync_scheduler_param_groups(child_scheduler)
 
     def _train_one_epoch(self, scaler: torch.GradScaler):
         if self.is_distributed:

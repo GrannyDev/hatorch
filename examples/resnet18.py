@@ -1,7 +1,9 @@
-"""untrained VGG11-CIFAR100 QAT with int weights & activations"""
+"""ImageNet ResNet18 QAT example with LSQ 4-bit weights and activations."""
+
+import os
 
 import torch
-from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 import torch.multiprocessing as mp
 from torch.distributed import destroy_process_group
 
@@ -15,38 +17,41 @@ from hatorch.train.callbacks import LearnableCodebookEvolutionCallback
 from hatorch.train.codebook_plots import summarize_and_plot_codebook_usage
 from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
-from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
+from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.quantizers.lsq import ScaleApproximation
 from hatorch.models import ResNet18
 from hatorch.utils.device import ddp_setup
 from hatorch.transforms.config import manual_weight_bits
 
-EPOCHS = 20
+torch.backends.cudnn.benchmark = True  # Enable cuDNN benchmark for potential speedup with fixed input sizes
+
+EPOCHS = 90
 EXTRA_EPOCHS = 0
+TOTAL_EPOCHS = EPOCHS + EXTRA_EPOCHS
 CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
-LR = 0.001
-ETA_MIN = 0.00001
-CODEBOOK_LR = 0.5
-CODEBOOK_ETA_MIN = 0.001
-BATCH_SIZE = 128  # If DDP actual batch size will be BATCH_SIZE * WORLD_SIZE
+LR = 0.01
+ETA_MIN = 1e-5
+WARMUP_EPOCHS = 1
+WARMUP_START_FACTOR = 0.1
+MOMENTUM = 0.9
+WEIGHT_DECAY = 1e-4
+BATCH_SIZE = 192  # Per-GPU batch size; on 4x L40S this gives an effective batch of 768.
+TARGET_NUM_WORKERS = 16
+PERSISTENT_WORKERS = True
+PIN_MEMORY = True
+PREFETCH_FACTOR = 4
 LSQ_BITS = 4
-AUTO_WEIGHT_CODEBOOK_BITS = 4
-AUTO_WEIGHT_TARGET_MIN = -32
-AUTO_WEIGHT_TARGET_MAX = 31
-AUTO_WEIGHT_TARGET_UTILIZATION = 1
-FREEZE_SCALE_EPOCH = 30
-FREEZE_BN_EPOCH = 5
-DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
-NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
-OUTPUT_DIR = "results/RESNET20_EX/"
+FREEZE_BN_EPOCH = 15
+DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
+OUTPUT_DIR = "results/RESNET18_IMAGENET_INT4/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
 
 # First and last layer configuration
-FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
-FIRST_LAYER_ACTIVATION_BITS = 8  # Higher precision for first layer activations
-LAST_LAYER_WEIGHT_BITS = 8  # Higher precision for last layer weights
-LAST_LAYER_ACTIVATION_BITS = 8  # Higher precision for last layer activations
+FIRST_LAYER_WEIGHT_BITS = 8  # Keep edge layers at higher precision for top-1 recovery.
+FIRST_LAYER_ACTIVATION_BITS = 8
+LAST_LAYER_WEIGHT_BITS = 8
+LAST_LAYER_ACTIVATION_BITS = 8
 
 # DDP setup
 USE_DDP = True
@@ -54,9 +59,17 @@ MASTER_ADDR = "localhost"
 MASTER_PORT = "12355"
 
 
+def resolve_num_workers(world_size: int) -> int:
+    cpu_count = os.cpu_count() or TARGET_NUM_WORKERS * max(world_size, 1)
+    if world_size <= 1:
+        return min(TARGET_NUM_WORKERS, max(4, cpu_count - 2))
+    workers_per_rank = max(4, (cpu_count - world_size) // world_size)
+    return min(TARGET_NUM_WORKERS, workers_per_rank)
+
+
 def main(rank: int, world_size: int, use_ddp: bool):
     # Set seed BEFORE any model operations
-    enable_full_determinism(42)
+    # enable_full_determinism(42)
 
     # Initialize process group before model creation so pretrained weight download
     # can be coordinated through distributed rank checks.
@@ -69,7 +82,35 @@ def main(rank: int, world_size: int, use_ddp: bool):
         f"cuda:{rank}" if DEVICE == "cuda" and torch.cuda.is_available() else "cpu"
     )
     trainer_device = device.type
-    model = ResNet18(rank if device.type == "cuda" else 0, DatasetName.IMAGENET1K, BATCH_SIZE, 0, pretrained=True)
+    num_workers = resolve_num_workers(world_size if use_ddp else 1)
+
+    args = TrainingArguments(
+        output_dir=OUTPUT_DIR,
+        num_epochs=TOTAL_EPOCHS,
+        save_strategy=SaveStrategy.EPOCH,
+        overwrite_output_dir=True,
+        amp=False,
+        tqdm_steps=50,
+        num_workers=num_workers,
+        persistent_workers=PERSISTENT_WORKERS and num_workers > 0,
+        pin_memory=PIN_MEMORY,
+        prefetch_factor=PREFETCH_FACTOR if num_workers > 0 else None,
+        epoch_calls={
+            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
+        },
+    )
+
+    model = ResNet18(
+        gpu_id=rank if device.type == "cuda" else 0,
+        dataset_name=DatasetName.IMAGENET1K,
+        batch_size=BATCH_SIZE,
+        padding=0,
+        pretrained=True,
+        num_workers=args.num_workers,
+        persistent_workers=args.persistent_workers,
+        pin_memory=args.pin_memory,
+        prefetch_factor=args.prefetch_factor,
+    )
 
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
@@ -82,8 +123,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=False,
-        per_channel_weights=False,
+        affine_activations=True,
+        per_channel_weights=True,
         fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
@@ -115,26 +156,30 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # codebook_param_ids = {id(param) for param in codebook_params}
     # base_params = [param for param in model.model.parameters() if id(param) not in codebook_param_ids]
 
-    optimizer = torch.optim.SGD(model.model.parameters(), lr=LR, momentum=0.9, weight_decay=5e-4)
-    # codebook_optimizer = torch.optim.SGD(codebook_params, lr=CODEBOOK_LR, momentum=0.9, weight_decay=0.0)
-    cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
-    # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
-
-    args = TrainingArguments(
-        output_dir=OUTPUT_DIR,
-        num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
-        overwrite_output_dir=True,
-        amp=False,
-        tqdm_steps=50,
-        epoch_calls={
-            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
-            # FREEZE_SCALE_EPOCH: partial(
-            #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
-            #     model.model,
-            # )
-        },
+    optimizer = torch.optim.SGD(
+        model.model.parameters(),
+        lr=LR,
+        momentum=MOMENTUM,
+        weight_decay=WEIGHT_DECAY,
     )
+    # codebook_optimizer = torch.optim.SGD(codebook_params, lr=CODEBOOK_LR, momentum=0.9, weight_decay=0.0)
+    warmup_scheduler = LinearLR(
+        optimizer,
+        start_factor=WARMUP_START_FACTOR,
+        end_factor=1.0,
+        total_iters=WARMUP_EPOCHS,
+    )
+    cosine_scheduler = CosineAnnealingLR(
+        optimizer,
+        T_max=TOTAL_EPOCHS - WARMUP_EPOCHS,
+        eta_min=ETA_MIN,
+    )
+    scheduler = SequentialLR(
+        optimizer,
+        schedulers=[warmup_scheduler, cosine_scheduler],
+        milestones=[WARMUP_EPOCHS],
+    )
+    # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
 
     code_evolution_callback = LearnableCodebookEvolutionCallback(
         output_root=OUTPUT_DIR,
@@ -149,7 +194,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
         optimizer,
         loss_fn,
         rank=rank,
-        lr_scheduler=cosine_scheduler,
+        lr_scheduler=scheduler,
         # codebook_optimizer=codebook_optimizer,
         # codebook_lr_scheduler=codebook_scheduler,
         args=args,
@@ -167,7 +212,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0005, momentum=MOMENTUM)
     trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
     # Execute training
@@ -187,9 +232,12 @@ def main(rank: int, world_size: int, use_ddp: bool):
 if __name__ == "__main__":
     if USE_DDP:
         world_size = torch.cuda.device_count()
+        num_workers = resolve_num_workers(world_size)
         print("DDP: {} GPUs".format(world_size))
         print("Batch size per GPU: {}".format(BATCH_SIZE))
         print("Total effective batch size: {}".format(BATCH_SIZE * world_size))
+        print("Data loader workers per rank: {}".format(num_workers))
+        print("Prefetch factor per worker: {}".format(PREFETCH_FACTOR))
         if world_size < 2:
             raise RuntimeError("USE_DDP=True requires at least 2 CUDA devices.")
         mp.spawn(main, args=(world_size, True), nprocs=world_size)

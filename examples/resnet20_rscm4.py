@@ -62,7 +62,7 @@ MASTER_PORT = "12355"
 
 def main(rank: int, world_size: int, use_ddp: bool):
     # Set seed BEFORE any model operations
-    enable_full_determinism(42)
+    # enable_full_determinism(42)
 
     # Initialize process group before model creation so pretrained weight download
     # can be coordinated through distributed rank checks.
