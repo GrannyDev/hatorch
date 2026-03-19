@@ -698,10 +698,12 @@ class Trainer:
         avg_vloss = total_loss / num_batches
 
         if self._is_main_process():
+            epoch = self.state.epoch if self.state.epoch is not None else 0
+            global_step = self.state.global_step if self.state.global_step is not None else 0
             logger.info(
                 "Eval (E%d|S%d) - Loss: %.4f | Top-1: %.2f%% | Top-5: %.2f%%",
-                self.state.epoch,
-                self.state.global_step,
+                epoch,
+                global_step,
                 avg_vloss,
                 top1_accuracy,
                 top5_accuracy,

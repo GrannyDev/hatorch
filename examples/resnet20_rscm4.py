@@ -47,6 +47,11 @@ DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
 OUTPUT_DIR = "results/RESNET20_EX/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
+EVALUATE_ONLY = False
+RESUME_FROM_CHECKPOINT = False
+CHECKPOINT_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET20_EX/checkpoint-2.pt"
+LOAD_QUANTIZED_NETWORK = False
+QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET20_EX/model-4.pt"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -62,7 +67,7 @@ MASTER_PORT = "12355"
 
 def main(rank: int, world_size: int, use_ddp: bool):
     # Set seed BEFORE any model operations
-    # enable_full_determinism(42)
+    enable_full_determinism(42)
 
     # Initialize process group before model creation so pretrained weight download
     # can be coordinated through distributed rank checks.
@@ -79,8 +84,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.EPOCH,
-        overwrite_output_dir=True,
+        save_strategy=SaveStrategy.NO,
+        overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
         num_workers=NUM_WORKERS,
@@ -177,6 +182,16 @@ def main(rank: int, world_size: int, use_ddp: bool):
         callbacks=[code_evolution_callback],
     )
 
+    if EVALUATE_ONLY and RESUME_FROM_CHECKPOINT:
+        raise ValueError(
+            "EVALUATE_ONLY and RESUME_FROM_CHECKPOINT cannot be enabled together."
+        )
+
+    if RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK:
+        raise ValueError(
+            "RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK are mutually exclusive."
+        )
+
     if DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY:
         trainer.disable_weight_decay_for_lsq_parameters(
             include_scale=True,
@@ -185,20 +200,42 @@ def main(rank: int, world_size: int, use_ddp: bool):
             weights_only=True,
         )
 
-    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-    # The calibration is ultra sensitive to learning rate at very low bit-widths
-    # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
-    trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
+    resume_from_checkpoint = None
+    if RESUME_FROM_CHECKPOINT:
+        if not CHECKPOINT_PATH:
+            raise ValueError("CHECKPOINT_PATH must be set when RESUME_FROM_CHECKPOINT=True.")
+        resume_from_checkpoint = CHECKPOINT_PATH
+        if rank == 0:
+            print(f"Resuming training from checkpoint: {resume_from_checkpoint}")
+    elif LOAD_QUANTIZED_NETWORK:
+        if not QUANTIZED_NETWORK_PATH:
+            raise ValueError(
+                "QUANTIZED_NETWORK_PATH must be set when LOAD_QUANTIZED_NETWORK=True."
+            )
+        if rank == 0:
+            print(f"Loading quantized network weights from: {QUANTIZED_NETWORK_PATH}")
+        trainer.load_network(QUANTIZED_NETWORK_PATH)
+    else:
+        # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
+        # The calibration is ultra sensitive to learning rate at very low bit-widths
+        # Prefer a very low LR for very low bit-width calibration if training diverges
+        optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.001, momentum=0.9)
+        trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
-    # Execute training
-    trainer.train()
+    if EVALUATE_ONLY:
+        if rank == 0:
+            print("Evaluation-only mode enabled. Skipping training.")
+        trainer.evaluate()
+    else:
+        # Execute training
+        trainer.train(resume_from_checkpoint=resume_from_checkpoint)
 
     if rank == 0:
-        code_evolution_callback.save_plots()
         trainer.evaluate()
-        base_model = model.model.module if hasattr(model.model, "module") else model.model
-        summarize_and_plot_codebook_usage(base_model, OUTPUT_DIR)
+        if not EVALUATE_ONLY:
+            code_evolution_callback.save_plots()
+            base_model = model.model.module if hasattr(model.model, "module") else model.model
+            summarize_and_plot_codebook_usage(base_model, OUTPUT_DIR)
         print(model.model)
 
     if use_ddp and torch.distributed.is_initialized():
