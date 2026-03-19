@@ -106,6 +106,16 @@ class DataLoader(ABC):
     ) -> [torch.utils.data.Dataset, torch.utils.data.Dataset]:
         pass
 
+    def use_distributed_dataset_barrier(self) -> bool:
+        """
+        Whether distributed dataset construction should be serialized through rank 0.
+
+        Keep this enabled for datasets that may download files on construction.
+        Datasets backed by pre-existing local/shared storage can override this to
+        avoid forcing non-zero ranks to wait inside an NCCL barrier.
+        """
+        return True
+
     def get_train_valid_loader(
         self,
         train_transform: Optional[torchvision.transforms.Compose] = None,
@@ -127,7 +137,7 @@ class DataLoader(ABC):
         is_distributed = (
             torch.distributed.is_available() and torch.distributed.is_initialized()
         )
-        if is_distributed:
+        if is_distributed and self.use_distributed_dataset_barrier():
             is_main = torch.distributed.get_rank() == 0
             if is_main:
                 train_dataset, valid_dataset = self.load_datasets(

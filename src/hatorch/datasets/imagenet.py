@@ -81,6 +81,11 @@ class ImageNet(DataLoader):
         )
         return train_transform, valid_transform
 
+    def use_distributed_dataset_barrier(self) -> bool:
+        # ImageNet is read from an existing shared filesystem path, so there is no
+        # download race to coordinate across ranks.
+        return False
+
     def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.ImageNet(
             root="/srv/storage/emeraude@storage1.lyon.grid5000.fr/bbarbe/imagenet",
