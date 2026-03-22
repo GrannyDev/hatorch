@@ -25,12 +25,12 @@ from hatorch.transforms.config import manual_weight_bits
 
 torch.backends.cudnn.benchmark = True  # Enable cuDNN benchmark for potential speedup with fixed input sizes
 
-EPOCHS = 90
+EPOCHS = 50
 EXTRA_EPOCHS = 0
 TOTAL_EPOCHS = EPOCHS + EXTRA_EPOCHS
-CALIBRATION_EPOCHS = 1
+CALIBRATION_EPOCHS = 2
 DEVICE = "cuda"
-LR = 0.02
+LR = 0.01
 ETA_MIN = 1e-5
 WARMUP_EPOCHS = 1
 WARMUP_START_FACTOR = 0.1
@@ -212,7 +212,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
     # The calibration is ultra sensitive to learning rate at very low bit-widths
     # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.0005, momentum=MOMENTUM)
+    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.00001, momentum=MOMENTUM)
     trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
 
     # Execute training
