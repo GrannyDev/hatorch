@@ -46,6 +46,11 @@ FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
 OUTPUT_DIR = "results/RESNET18_IMAGENET_INT4/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
+EVALUATE_ONLY = False
+RESUME_FROM_CHECKPOINT = False
+CHECKPOINT_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET18_IMAGENET_INT4/checkpoint-1.pt"
+LOAD_QUANTIZED_NETWORK = False
+QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET18_IMAGENET_INT4/model-1.pt"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Keep edge layers at higher precision for top-1 recovery.
@@ -88,7 +93,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
         output_dir=OUTPUT_DIR,
         num_epochs=TOTAL_EPOCHS,
         save_strategy=SaveStrategy.EPOCH,
-        overwrite_output_dir=True,
+        overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
         num_workers=num_workers,
@@ -209,20 +214,53 @@ def main(rank: int, world_size: int, use_ddp: bool):
             weights_only=True,
         )
 
-    # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters
-    # The calibration is ultra sensitive to learning rate at very low bit-widths
-    # Prefer a very low LR for very low bit-width calibration if training diverges
-    optimizer_calib = torch.optim.SGD(model.model.parameters(), lr=0.00001, momentum=MOMENTUM)
-    trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
+    if EVALUATE_ONLY and RESUME_FROM_CHECKPOINT:
+        raise ValueError(
+            "EVALUATE_ONLY and RESUME_FROM_CHECKPOINT cannot be enabled together."
+        )
 
-    # Execute training
-    trainer.train()
+    if RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK:
+        raise ValueError(
+            "RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK are mutually exclusive."
+        )
+
+    resume_from_checkpoint = None
+    if RESUME_FROM_CHECKPOINT:
+        if not CHECKPOINT_PATH:
+            raise ValueError("CHECKPOINT_PATH must be set when RESUME_FROM_CHECKPOINT=True.")
+        resume_from_checkpoint = CHECKPOINT_PATH
+        if rank == 0:
+            print(f"Resuming training from checkpoint: {resume_from_checkpoint}")
+    elif LOAD_QUANTIZED_NETWORK:
+        if not QUANTIZED_NETWORK_PATH:
+            raise ValueError(
+                "QUANTIZED_NETWORK_PATH must be set when LOAD_QUANTIZED_NETWORK=True."
+            )
+        if rank == 0:
+            print(f"Loading quantized network weights from: {QUANTIZED_NETWORK_PATH}")
+        trainer.load_network(QUANTIZED_NETWORK_PATH)
+    else:
+        # LSQ+ requires a few calibration epochs to initialize scale and zero-point parameters.
+        optimizer_calib = torch.optim.SGD(
+            model.model.parameters(),
+            lr=0.00001,
+            momentum=MOMENTUM,
+        )
+        trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
+
+    if EVALUATE_ONLY:
+        if rank == 0:
+            print("Evaluation-only mode enabled. Skipping training.")
+        trainer.evaluate()
+    else:
+        trainer.train(resume_from_checkpoint=resume_from_checkpoint)
 
     if rank == 0:
-        code_evolution_callback.save_plots()
-        trainer.evaluate()
-        base_model = model.model.module if hasattr(model.model, "module") else model.model
-        summarize_and_plot_codebook_usage(base_model, OUTPUT_DIR)
+        if not EVALUATE_ONLY:
+            code_evolution_callback.save_plots()
+            trainer.evaluate()
+            base_model = model.model.module if hasattr(model.model, "module") else model.model
+            summarize_and_plot_codebook_usage(base_model, OUTPUT_DIR)
         print(model.model)
 
     if use_ddp and torch.distributed.is_initialized():
