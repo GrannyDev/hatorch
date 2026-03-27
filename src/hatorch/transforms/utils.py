@@ -62,8 +62,17 @@ def quantize_model(
     # In DDP mode, BatchNorm layers must synchronize running stats across ranks.
     if _should_convert_sync_batchnorm():
         model = nn.SyncBatchNorm.convert_sync_batchnorm(model)
+
+    _assign_quantizer_debug_labels(model)
     
     return model
+
+
+def _assign_quantizer_debug_labels(model: nn.Module) -> None:
+    """Attach stable module-path labels to quantizers for debugging."""
+    for name, module in model.named_modules():
+        if isinstance(module, BaseQuantizer):
+            module.debug_label = name
 
 
 def _should_convert_sync_batchnorm() -> bool:
@@ -108,11 +117,10 @@ def _inject_quantize_dequantize_layers(
     """
     Inject Quantize and Dequantize layers into the model structure.
     
-    Quantize goes at the start of the first Sequential.
-    For models with intermediate operations (like view/flatten), we need:
-    - Dequantize at the END of the first Sequential (so view() works)
-    - Quantize at the start of subsequent layers if needed
-    - Final Dequantize after the last layer
+    Quantize goes at the start of the first Sequential and Dequantize at the
+    very end of the model. Intermediate Dequantize -> Quantize barriers are
+    intentionally avoided here so quantization metadata can propagate across
+    sequential blocks.
     
     Args:
         module: Module to modify
@@ -137,8 +145,6 @@ def _inject_quantize_dequantize_layers(
             layers = [Quantize()]
             for layer in first_seq.children():
                 layers.append(layer)
-            # Add Dequantize at the end of first Sequential to handle intermediate operations
-            layers.append(Dequantize())
             setattr(module, first_name, nn.Sequential(*layers))
         
         # Ensure final output is dequantized
@@ -152,8 +158,8 @@ def _inject_quantize_dequantize_layers(
                     last_layers.append(Dequantize())
                     setattr(module, last_name, nn.Sequential(*last_layers))
             else:
-                # Last child is not Sequential: wrap it
-                setattr(module, last_name, nn.Sequential(Quantize(), last_child_current, Dequantize()))
+                # Last child is not Sequential: only append the final dequantize.
+                setattr(module, last_name, nn.Sequential(last_child_current, Dequantize()))
     else:
         # No Sequential found - wrap all children
         if add_quantize or add_dequantize:

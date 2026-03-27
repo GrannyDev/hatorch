@@ -114,6 +114,30 @@ class QuantTensor:
     def shape(self) -> torch.Size:
         """Return the shape of the value tensor."""
         return self.value.shape
+
+    def size(self, dim: Optional[int] = None) -> torch.Size | int:
+        """Mirror Tensor.size() on the wrapped value tensor."""
+        return self.value.size() if dim is None else self.value.size(dim)
+
+    def view(self, *shape) -> 'QuantTensor':
+        """Return a view of the wrapped value tensor while preserving quantization metadata."""
+        return QuantTensor(
+            value=self.value.view(*shape),
+            scale=self.scale,
+            zero_point=self.zero_point,
+            bit_width=self.bit_width,
+            signed=self.signed,
+        )
+
+    def reshape(self, *shape) -> 'QuantTensor':
+        """Return a reshaped wrapped value tensor while preserving quantization metadata."""
+        return QuantTensor(
+            value=self.value.reshape(*shape),
+            scale=self.scale,
+            zero_point=self.zero_point,
+            bit_width=self.bit_width,
+            signed=self.signed,
+        )
     
     @property
     def requires_grad(self) -> bool:

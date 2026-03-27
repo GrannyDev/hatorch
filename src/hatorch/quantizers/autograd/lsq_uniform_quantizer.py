@@ -75,7 +75,7 @@ class LsqUniformQuantizer:
                 int_scale = torch.round((1 / scale) * float(1 << approx_bits)).to(torch.int64)  # int64 multipliers
                 prod = (int_scale * x).to(torch.int64)  # convert to int64 for fixed-point arithmetic
                 round_to_nearest = 1 << (approx_bits - 1)
-                prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
+                prod_rounded = prod + round_to_nearest
                 approx_scaled = ((prod_rounded >> approx_bits) - zp).float()
                 scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
             elif scale_approx_type == ScaleApproximation.POWER_OF_TWO:

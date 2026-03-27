@@ -479,7 +479,13 @@ class LsqQuantizer(BaseQuantizer):
         effective_zero_point = self.zero_point
         fused_scales = False
         if in_scale is not None:
-            if self._scale_initialized:
+            # An identity input scale means "no previous quantized activation scale"
+            # (for example the dataset/input entry point), so this should behave like
+            # a regular activation quantizer rather than a fused requantization.
+            is_identity_input_scale = bool(
+                torch.allclose(in_scale.detach(), torch.ones_like(in_scale.detach()))
+            )
+            if self._scale_initialized and not is_identity_input_scale:
                 fused_scales = True
             else:
                 # Pre-scale input before quantization (reshape for broadcasting)

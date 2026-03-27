@@ -308,7 +308,7 @@ class QuantResUnit(nn.Module):
             int_scale = torch.round(scale_ratio * scale_factor).to(torch.int64)
             prod = (int_scale * identity.value).to(torch.int64)
             round_to_nearest = 1 << (self.fixed_point_bits - 1)
-            prod_rounded = prod + torch.sign(prod.float()).to(torch.int64) * round_to_nearest
+            prod_rounded = prod + round_to_nearest
             approx_rescaled = (prod_rounded >> self.fixed_point_bits).to(identity.value.dtype)
             identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
         elif self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
