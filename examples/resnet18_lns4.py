@@ -29,6 +29,7 @@ DEFAULT_WARMUP_EPOCHS = 1
 DEFAULT_WARMUP_START_FACTOR = 0.1
 DEFAULT_MOMENTUM = 0.9
 DEFAULT_WEIGHT_DECAY = 1e-4
+DEFAULT_CALIBRATION_LR = 5e-4
 DEFAULT_BATCH_SIZE = 128
 TARGET_NUM_WORKERS = 16
 DEFAULT_PERSISTENT_WORKERS = True
@@ -36,6 +37,9 @@ DEFAULT_PIN_MEMORY = True
 DEFAULT_PREFETCH_FACTOR = 4
 DEFAULT_FREEZE_BN_EPOCH = 5
 DEFAULT_DISABLE_LSQ_SCALE_DECAY = True
+DEFAULT_SCHEDULER = "warmup_cosine"
+DEFAULT_SCALE_APPROXIMATION = ScaleApproximation.NONE.value
+DEFAULT_FIXED_POINT_BITS = 32
 DEFAULT_OUTPUT_DIR = "results/RESNET18_IMAGENET_LNS4/"
 DEFAULT_IMAGENET_ROOT = "/tmp/imagenet"
 DEFAULT_MASTER_ADDR = "localhost"
@@ -45,19 +49,9 @@ DEFAULT_USE_DDP = True
 # Legacy LNS4 codebooks in this repo use 7 positive magnitudes plus zero.
 # The pure LNS helper produces 8 non-zero magnitudes for (msb=1, lsb=-1),
 # so we drop the smallest one to recover the historical 4-bit-sized codebook.
-LNS_BASE = 3.0
-LNS_EXPONENT_MSB = 1
-LNS_EXPONENT_LSB = -1
-_A_STEPS_FULL = lns_levels(
-    base=LNS_BASE,
-    msb=LNS_EXPONENT_MSB,
-    lsb=LNS_EXPONENT_LSB,
-    lns_sign_mode="positive",
-    exponent_sign_mode="uint",
-    include_zero=True,
-)
-A_STEPS = torch.cat((_A_STEPS_FULL[:1], _A_STEPS_FULL[2:]))
-W_STEPS = torch.cat((-A_STEPS[1:].flip(0), A_STEPS))
+DEFAULT_LNS_BASE = 3.0
+DEFAULT_LNS_EXPONENT_MSB = 1
+DEFAULT_LNS_EXPONENT_LSB = -1
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8
@@ -92,6 +86,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--lr", type=float, default=DEFAULT_LR)
+    parser.add_argument(
+        "--calibration-lr",
+        type=float,
+        default=DEFAULT_CALIBRATION_LR,
+    )
     parser.add_argument("--eta-min", type=float, default=DEFAULT_ETA_MIN)
     parser.add_argument("--warmup-epochs", type=int, default=DEFAULT_WARMUP_EPOCHS)
     parser.add_argument(
@@ -110,6 +109,34 @@ def parse_args() -> argparse.Namespace:
         "--freeze-bn-epoch",
         type=int,
         default=DEFAULT_FREEZE_BN_EPOCH,
+    )
+    parser.add_argument(
+        "--scheduler",
+        type=str,
+        default=DEFAULT_SCHEDULER,
+        choices=["warmup_cosine"],
+    )
+    parser.add_argument(
+        "--scale-approximation",
+        type=str,
+        default=DEFAULT_SCALE_APPROXIMATION,
+        choices=[member.value for member in ScaleApproximation],
+    )
+    parser.add_argument(
+        "--fixed-point-bits",
+        type=int,
+        default=DEFAULT_FIXED_POINT_BITS,
+    )
+    parser.add_argument("--lns-base", type=float, default=DEFAULT_LNS_BASE)
+    parser.add_argument(
+        "--lns-exponent-msb",
+        type=int,
+        default=DEFAULT_LNS_EXPONENT_MSB,
+    )
+    parser.add_argument(
+        "--lns-exponent-lsb",
+        type=int,
+        default=DEFAULT_LNS_EXPONENT_LSB,
     )
     parser.add_argument(
         "--persistent-workers",
@@ -170,6 +197,64 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--calibration-epochs must be >= 0.")
     if args.freeze_bn_epoch < 0:
         raise ValueError("--freeze-bn-epoch must be >= 0.")
+    if args.fixed_point_bits < 1:
+        raise ValueError("--fixed-point-bits must be >= 1.")
+    if args.calibration_lr <= 0:
+        raise ValueError("--calibration-lr must be > 0.")
+    if args.lns_base <= 0:
+        raise ValueError("--lns-base must be > 0.")
+    if args.lns_exponent_msb < args.lns_exponent_lsb:
+        raise ValueError("--lns-exponent-msb must be >= --lns-exponent-lsb.")
+
+
+def build_lns_steps(args: argparse.Namespace) -> tuple[torch.Tensor, torch.Tensor]:
+    activation_steps_full = lns_levels(
+        base=args.lns_base,
+        msb=args.lns_exponent_msb,
+        lsb=args.lns_exponent_lsb,
+        lns_sign_mode="positive",
+        exponent_sign_mode="uint",
+        include_zero=True,
+    )
+    if activation_steps_full.numel() < 3:
+        raise ValueError(
+            "The provided LNS parameters do not produce enough activation levels."
+        )
+
+    activation_steps = torch.cat(
+        (activation_steps_full[:1], activation_steps_full[2:])
+    )
+    weight_steps = torch.cat((-activation_steps[1:].flip(0), activation_steps))
+    return activation_steps, weight_steps
+
+
+def resolve_scale_approximation(value: str) -> ScaleApproximation:
+    return ScaleApproximation(value)
+
+
+def build_scheduler(
+    optimizer: torch.optim.Optimizer,
+    args: argparse.Namespace,
+    total_epochs: int,
+):
+    if args.scheduler == "warmup_cosine":
+        warmup_scheduler = LinearLR(
+            optimizer,
+            start_factor=args.warmup_start_factor,
+            end_factor=1.0,
+            total_iters=args.warmup_epochs,
+        )
+        cosine_scheduler = CosineAnnealingLR(
+            optimizer,
+            T_max=total_epochs - args.warmup_epochs,
+            eta_min=args.eta_min,
+        )
+        return SequentialLR(
+            optimizer,
+            schedulers=[warmup_scheduler, cosine_scheduler],
+            milestones=[args.warmup_epochs],
+        )
+    raise ValueError(f"Unsupported scheduler: {args.scheduler}")
 
 
 def main(rank: int, world_size: int, args: argparse.Namespace):
@@ -216,9 +301,11 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
         prefetch_factor=args_training.prefetch_factor,
     )
 
+    activation_steps, weight_steps = build_lns_steps(args)
+
     model_config = create_model_config_with_edge_layers(
-        default_weight_bits=W_STEPS,
-        default_activation_bits=A_STEPS,
+        default_weight_bits=weight_steps,
+        default_activation_bits=activation_steps,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,
         first_layer_activation_bits=FIRST_LAYER_ACTIVATION_BITS,
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
@@ -227,8 +314,8 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
         affine_activations=True,
         per_channel_weights=True,
         fold_batch_norm=True,
-        scale_approximation=ScaleApproximation.NONE,
-        fixed_point_bits=32,
+        scale_approximation=resolve_scale_approximation(args.scale_approximation),
+        fixed_point_bits=args.fixed_point_bits,
     )
 
     transforms_utils.quantize_model(model.model, model_config, inplace=True)
@@ -245,22 +332,7 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
         momentum=args.momentum,
         weight_decay=args.weight_decay,
     )
-    warmup_scheduler = LinearLR(
-        optimizer,
-        start_factor=args.warmup_start_factor,
-        end_factor=1.0,
-        total_iters=args.warmup_epochs,
-    )
-    cosine_scheduler = CosineAnnealingLR(
-        optimizer,
-        T_max=total_epochs - args.warmup_epochs,
-        eta_min=args.eta_min,
-    )
-    scheduler = SequentialLR(
-        optimizer,
-        schedulers=[warmup_scheduler, cosine_scheduler],
-        milestones=[args.warmup_epochs],
-    )
+    scheduler = build_scheduler(optimizer, args, total_epochs)
 
     trainer = Trainer(
         model,
@@ -308,7 +380,7 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
     else:
         optimizer_calib = torch.optim.SGD(
             model.model.parameters(),
-            lr=0.00001,
+            lr=args.calibration_lr,
             momentum=args.momentum,
         )
         trainer.calibrate(
