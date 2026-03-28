@@ -40,6 +40,7 @@ DEFAULT_DISABLE_LSQ_SCALE_DECAY = True
 DEFAULT_SCHEDULER = "warmup_cosine"
 DEFAULT_SCALE_APPROXIMATION = ScaleApproximation.NONE.value
 DEFAULT_FIXED_POINT_BITS = 32
+DEFAULT_SAVE_STRATEGY = SaveStrategy.EPOCH.value
 DEFAULT_OUTPUT_DIR = "results/RESNET18_IMAGENET_LNS4/"
 DEFAULT_IMAGENET_ROOT = "/tmp/imagenet"
 DEFAULT_MASTER_ADDR = "localhost"
@@ -155,6 +156,19 @@ def parse_args() -> argparse.Namespace:
         help="Disable weight decay on LSQ scale parameters.",
     )
     parser.add_argument(
+        "--save-strategy",
+        type=str,
+        default=DEFAULT_SAVE_STRATEGY,
+        choices=[member.value for member in SaveStrategy],
+        help="Checkpoint policy during training.",
+    )
+    parser.add_argument(
+        "--save-final-model-only",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Disable intermediate checkpoints and save only model-final.pt at the end.",
+    )
+    parser.add_argument(
         "--use-ddp",
         action=argparse.BooleanOptionalAction,
         default=DEFAULT_USE_DDP,
@@ -232,6 +246,12 @@ def resolve_scale_approximation(value: str) -> ScaleApproximation:
     return ScaleApproximation(value)
 
 
+def resolve_save_strategy(args: argparse.Namespace) -> SaveStrategy:
+    if args.save_final_model_only:
+        return SaveStrategy.NO
+    return SaveStrategy(args.save_strategy)
+
+
 def build_scheduler(
     optimizer: torch.optim.Optimizer,
     args: argparse.Namespace,
@@ -273,7 +293,7 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
     args_training = TrainingArguments(
         output_dir=args.output_dir,
         num_epochs=total_epochs,
-        save_strategy=SaveStrategy.EPOCH,
+        save_strategy=resolve_save_strategy(args),
         overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
@@ -395,6 +415,8 @@ def main(rank: int, world_size: int, args: argparse.Namespace):
         trainer.evaluate()
     else:
         trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+        if rank == 0 and args.save_final_model_only:
+            trainer.save_network(path=os.path.join(args.output_dir, "model-final.pt"))
 
     if rank == 0:
         trainer.evaluate()
