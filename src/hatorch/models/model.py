@@ -25,6 +25,7 @@ class Model(ABC):
         gpu_id: int,
         dataset_name: Optional[DatasetName] = None,
         batch_size: Optional[int] = 32,
+        dataset_root: Optional[str] = None,
         padding: Optional[int] = 0,
         pretrained: Optional[bool] = False,
         train_transform: Optional[torchvision.transforms.Compose] = None,
@@ -52,6 +53,7 @@ class Model(ABC):
 
         self.dataloader = get_dataset_from_name(dataset_name,
                                                 batch_size=batch_size,
+                                                dataset_root=dataset_root,
                                                 padding=padding,
                                                 num_workers=num_workers,
                                                 persistent_workers=persistent_workers,

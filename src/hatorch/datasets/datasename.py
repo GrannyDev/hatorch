@@ -20,6 +20,7 @@ class DatasetName(str, Enum):
 def get_dataset_from_name(
     dataset_name: DatasetName,
     batch_size: int,
+    dataset_root: Optional[str] = None,
     padding: int = 0,
     train_transform: Optional[torchvision.transforms.Compose] = None,
     valid_transform: Optional[torchvision.transforms.Compose] = None,
@@ -65,6 +66,7 @@ def get_dataset_from_name(
     elif dataset_name == DatasetName.IMAGENET1K:
         return ImageNet(
             batch_size=batch_size,
+            root=dataset_root or "/tmp/imagenet",
             crop_size=None,
             padding=padding,
             train_transform=train_transform,

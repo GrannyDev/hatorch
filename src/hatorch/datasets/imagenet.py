@@ -23,6 +23,7 @@ class ImageNet(DataLoader):
     def __init__(
         self,
         batch_size: int,
+        root: str = "/tmp/imagenet",
         crop_size: int | None = None,
         padding: int = 0,
         train_transform: Optional[torchvision.transforms.Compose] = None,
@@ -42,6 +43,7 @@ class ImageNet(DataLoader):
             pin_memory,
             prefetch_factor,
         )
+        self.root = root
         if crop_size is None:
             self._crop_size = (224, 224)
         else:
@@ -88,12 +90,12 @@ class ImageNet(DataLoader):
 
     def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.ImageNet(
-            root="/tmp/imagenet",
+            root=self.root,
             split="train",
             transform=train_transform,
         )
         valid_dataset = datasets.ImageNet(
-            root="/tmp/imagenet",
+            root=self.root,
             split="val",
             transform=valid_transform,
         )

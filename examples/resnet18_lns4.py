@@ -1,20 +1,17 @@
 """ImageNet ResNet18 QAT example with LNS 4-bit-style weight and activation levels."""
 
+import argparse
 import os
 
 import torch
+import torch.multiprocessing as mp
 from torch.distributed import destroy_process_group
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
-import torch.multiprocessing as mp
 
 from hatorch.datasets import DatasetName
 from hatorch.models import ResNet18
 from hatorch.quantizers.lsq import ScaleApproximation
-from hatorch.train import (
-    SaveStrategy,
-    Trainer,
-    TrainingArguments,
-)
+from hatorch.train import SaveStrategy, Trainer, TrainingArguments
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers
 from hatorch.utils import lns_levels
@@ -22,30 +19,28 @@ from hatorch.utils.device import ddp_setup
 
 torch.backends.cudnn.benchmark = True
 
-EPOCHS = 50
-EXTRA_EPOCHS = 0
-TOTAL_EPOCHS = EPOCHS + EXTRA_EPOCHS
-CALIBRATION_EPOCHS = 1
-DEVICE = "cuda"
-LR = 0.01
-ETA_MIN = 1e-5
-WARMUP_EPOCHS = 1
-WARMUP_START_FACTOR = 0.1
-MOMENTUM = 0.9
-WEIGHT_DECAY = 1e-4
-BATCH_SIZE = 128
+DEFAULT_EPOCHS = 50
+DEFAULT_EXTRA_EPOCHS = 0
+DEFAULT_CALIBRATION_EPOCHS = 1
+DEFAULT_DEVICE = "cuda"
+DEFAULT_LR = 0.01
+DEFAULT_ETA_MIN = 1e-5
+DEFAULT_WARMUP_EPOCHS = 1
+DEFAULT_WARMUP_START_FACTOR = 0.1
+DEFAULT_MOMENTUM = 0.9
+DEFAULT_WEIGHT_DECAY = 1e-4
+DEFAULT_BATCH_SIZE = 128
 TARGET_NUM_WORKERS = 16
-PERSISTENT_WORKERS = True
-PIN_MEMORY = True
-PREFETCH_FACTOR = 4
-FREEZE_BN_EPOCH = 5
-DISABLE_LSQ_SCALE_DECAY = True
-OUTPUT_DIR = "results/RESNET18_IMAGENET_LNS4/"
-EVALUATE_ONLY = False
-RESUME_FROM_CHECKPOINT = False
-CHECKPOINT_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET18_IMAGENET_LNS4/checkpoint-1.pt"
-LOAD_QUANTIZED_NETWORK = False
-QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET18_IMAGENET_LNS4/model-1.pt"
+DEFAULT_PERSISTENT_WORKERS = True
+DEFAULT_PIN_MEMORY = True
+DEFAULT_PREFETCH_FACTOR = 4
+DEFAULT_FREEZE_BN_EPOCH = 5
+DEFAULT_DISABLE_LSQ_SCALE_DECAY = True
+DEFAULT_OUTPUT_DIR = "results/RESNET18_IMAGENET_LNS4/"
+DEFAULT_IMAGENET_ROOT = "/tmp/imagenet"
+DEFAULT_MASTER_ADDR = "localhost"
+DEFAULT_MASTER_PORT = "12355"
+DEFAULT_USE_DDP = True
 
 # Legacy LNS4 codebooks in this repo use 7 positive magnitudes plus zero.
 # The pure LNS helper produces 8 non-zero magnitudes for (msb=1, lsb=-1),
@@ -70,10 +65,89 @@ FIRST_LAYER_ACTIVATION_BITS = 8
 LAST_LAYER_WEIGHT_BITS = 8
 LAST_LAYER_ACTIVATION_BITS = 8
 
-# DDP setup
-USE_DDP = True
-MASTER_ADDR = "localhost"
-MASTER_PORT = "12355"
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Train or evaluate ResNet18 LNS4 on ImageNet-1k."
+    )
+    parser.add_argument(
+        "--imagenet-root",
+        type=str,
+        default=DEFAULT_IMAGENET_ROOT,
+        help="Path to the ImageNet root directory containing the train/ and val/ splits.",
+    )
+    parser.add_argument("--output-dir", type=str, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
+    parser.add_argument("--extra-epochs", type=int, default=DEFAULT_EXTRA_EPOCHS)
+    parser.add_argument(
+        "--calibration-epochs",
+        type=int,
+        default=DEFAULT_CALIBRATION_EPOCHS,
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=DEFAULT_DEVICE,
+        choices=["cpu", "cuda"],
+    )
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    parser.add_argument("--lr", type=float, default=DEFAULT_LR)
+    parser.add_argument("--eta-min", type=float, default=DEFAULT_ETA_MIN)
+    parser.add_argument("--warmup-epochs", type=int, default=DEFAULT_WARMUP_EPOCHS)
+    parser.add_argument(
+        "--warmup-start-factor",
+        type=float,
+        default=DEFAULT_WARMUP_START_FACTOR,
+    )
+    parser.add_argument("--momentum", type=float, default=DEFAULT_MOMENTUM)
+    parser.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
+    parser.add_argument(
+        "--prefetch-factor",
+        type=int,
+        default=DEFAULT_PREFETCH_FACTOR,
+    )
+    parser.add_argument(
+        "--freeze-bn-epoch",
+        type=int,
+        default=DEFAULT_FREEZE_BN_EPOCH,
+    )
+    parser.add_argument(
+        "--persistent-workers",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_PERSISTENT_WORKERS,
+    )
+    parser.add_argument(
+        "--pin-memory",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_PIN_MEMORY,
+    )
+    parser.add_argument(
+        "--disable-lsq-scale-decay",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_DISABLE_LSQ_SCALE_DECAY,
+        help="Disable weight decay on LSQ scale parameters.",
+    )
+    parser.add_argument(
+        "--use-ddp",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_USE_DDP,
+    )
+    parser.add_argument("--master-addr", type=str, default=DEFAULT_MASTER_ADDR)
+    parser.add_argument("--master-port", type=str, default=DEFAULT_MASTER_PORT)
+    parser.add_argument("--evaluate-only", action="store_true")
+    parser.add_argument(
+        "--resume-from-checkpoint",
+        type=str,
+        default=None,
+        help="Checkpoint path to resume training from.",
+    )
+    parser.add_argument(
+        "--load-quantized-network",
+        type=str,
+        default=None,
+        help="Model weights to load before evaluation or training.",
+    )
+    return parser.parse_args()
 
 
 def resolve_num_workers(world_size: int) -> int:
@@ -84,44 +158,62 @@ def resolve_num_workers(world_size: int) -> int:
     return min(TARGET_NUM_WORKERS, workers_per_rank)
 
 
-def main(rank: int, world_size: int, use_ddp: bool):
-    if use_ddp:
-        ddp_setup(rank, world_size, MASTER_ADDR, MASTER_PORT)
-    elif DEVICE == "cuda" and torch.cuda.is_available():
+def validate_args(args: argparse.Namespace) -> None:
+    total_epochs = args.epochs + args.extra_epochs
+    if total_epochs < 1:
+        raise ValueError("The total number of epochs must be at least 1.")
+    if args.warmup_epochs < 0:
+        raise ValueError("--warmup-epochs must be >= 0.")
+    if args.warmup_epochs >= total_epochs:
+        raise ValueError("--warmup-epochs must be strictly smaller than total epochs.")
+    if args.calibration_epochs < 0:
+        raise ValueError("--calibration-epochs must be >= 0.")
+    if args.freeze_bn_epoch < 0:
+        raise ValueError("--freeze-bn-epoch must be >= 0.")
+
+
+def main(rank: int, world_size: int, args: argparse.Namespace):
+    if args.use_ddp:
+        ddp_setup(rank, world_size, args.master_addr, args.master_port)
+    elif args.device == "cuda" and torch.cuda.is_available():
         torch.cuda.set_device(0)
 
     device = torch.device(
-        f"cuda:{rank}" if DEVICE == "cuda" and torch.cuda.is_available() else "cpu"
+        f"cuda:{rank}" if args.device == "cuda" and torch.cuda.is_available() else "cpu"
     )
     trainer_device = device.type
-    num_workers = resolve_num_workers(world_size if use_ddp else 1)
+    num_workers = resolve_num_workers(world_size if args.use_ddp else 1)
+    total_epochs = args.epochs + args.extra_epochs
 
-    args = TrainingArguments(
-        output_dir=OUTPUT_DIR,
-        num_epochs=TOTAL_EPOCHS,
+    args_training = TrainingArguments(
+        output_dir=args.output_dir,
+        num_epochs=total_epochs,
         save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
         num_workers=num_workers,
-        persistent_workers=PERSISTENT_WORKERS and num_workers > 0,
-        pin_memory=PIN_MEMORY,
-        prefetch_factor=PREFETCH_FACTOR if num_workers > 0 else None,
+        persistent_workers=args.persistent_workers and num_workers > 0,
+        pin_memory=args.pin_memory,
+        prefetch_factor=args.prefetch_factor if num_workers > 0 else None,
         epoch_calls={
-            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
+            args.freeze_bn_epoch: (
+                lambda: transforms_utils.freeze_batch_norm_stats(model.model)
+            ),
         },
     )
 
     model = ResNet18(
         gpu_id=rank if device.type == "cuda" else 0,
         dataset_name=DatasetName.IMAGENET1K,
-        batch_size=BATCH_SIZE,
+        batch_size=args.batch_size,
+        dataset_root=args.imagenet_root,
         padding=0,
         pretrained=True,
-        num_workers=args.num_workers,
-        persistent_workers=args.persistent_workers,
-        pin_memory=args.pin_memory,
-        prefetch_factor=args.prefetch_factor,
+        num_workers=args_training.num_workers,
+        persistent_workers=args_training.persistent_workers,
+        pin_memory=args_training.pin_memory,
+        prefetch_factor=args_training.prefetch_factor,
     )
 
     model_config = create_model_config_with_edge_layers(
@@ -149,25 +241,25 @@ def main(rank: int, world_size: int, use_ddp: bool):
     loss_fn = torch.nn.CrossEntropyLoss()
     optimizer = torch.optim.SGD(
         model.model.parameters(),
-        lr=LR,
-        momentum=MOMENTUM,
-        weight_decay=WEIGHT_DECAY,
+        lr=args.lr,
+        momentum=args.momentum,
+        weight_decay=args.weight_decay,
     )
     warmup_scheduler = LinearLR(
         optimizer,
-        start_factor=WARMUP_START_FACTOR,
+        start_factor=args.warmup_start_factor,
         end_factor=1.0,
-        total_iters=WARMUP_EPOCHS,
+        total_iters=args.warmup_epochs,
     )
     cosine_scheduler = CosineAnnealingLR(
         optimizer,
-        T_max=TOTAL_EPOCHS - WARMUP_EPOCHS,
-        eta_min=ETA_MIN,
+        T_max=total_epochs - args.warmup_epochs,
+        eta_min=args.eta_min,
     )
     scheduler = SequentialLR(
         optimizer,
         schedulers=[warmup_scheduler, cosine_scheduler],
-        milestones=[WARMUP_EPOCHS],
+        milestones=[args.warmup_epochs],
     )
 
     trainer = Trainer(
@@ -179,10 +271,10 @@ def main(rank: int, world_size: int, use_ddp: bool):
         loss_fn,
         rank=rank,
         lr_scheduler=scheduler,
-        args=args,
+        args=args_training,
     )
 
-    if DISABLE_LSQ_SCALE_DECAY:
+    if args.disable_lsq_scale_decay:
         trainer.disable_weight_decay_for_lsq_parameters(
             include_scale=True,
             include_codebook=False,
@@ -190,39 +282,42 @@ def main(rank: int, world_size: int, use_ddp: bool):
             weights_only=True,
         )
 
-    if EVALUATE_ONLY and RESUME_FROM_CHECKPOINT:
+    if args.evaluate_only and args.resume_from_checkpoint is not None:
         raise ValueError(
-            "EVALUATE_ONLY and RESUME_FROM_CHECKPOINT cannot be enabled together."
+            "--evaluate-only and --resume-from-checkpoint cannot be used together."
         )
-    if RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK:
+    if (
+        args.resume_from_checkpoint is not None
+        and args.load_quantized_network is not None
+    ):
         raise ValueError(
-            "RESUME_FROM_CHECKPOINT and LOAD_QUANTIZED_NETWORK are mutually exclusive."
+            "--resume-from-checkpoint and --load-quantized-network are mutually exclusive."
         )
 
     resume_from_checkpoint = None
-    if RESUME_FROM_CHECKPOINT:
-        if not CHECKPOINT_PATH:
-            raise ValueError("CHECKPOINT_PATH must be set when RESUME_FROM_CHECKPOINT=True.")
-        resume_from_checkpoint = CHECKPOINT_PATH
+    if args.resume_from_checkpoint is not None:
+        resume_from_checkpoint = args.resume_from_checkpoint
         if rank == 0:
             print(f"Resuming training from checkpoint: {resume_from_checkpoint}")
-    elif LOAD_QUANTIZED_NETWORK:
-        if not QUANTIZED_NETWORK_PATH:
-            raise ValueError(
-                "QUANTIZED_NETWORK_PATH must be set when LOAD_QUANTIZED_NETWORK=True."
-            )
+    elif args.load_quantized_network is not None:
         if rank == 0:
-            print(f"Loading quantized network weights from: {QUANTIZED_NETWORK_PATH}")
-        trainer.load_network(QUANTIZED_NETWORK_PATH)
+            print(
+                f"Loading quantized network weights from: {args.load_quantized_network}"
+            )
+        trainer.load_network(args.load_quantized_network)
     else:
         optimizer_calib = torch.optim.SGD(
             model.model.parameters(),
             lr=0.00001,
-            momentum=MOMENTUM,
+            momentum=args.momentum,
         )
-        trainer.calibrate(optimizer_calib, num_epochs=CALIBRATION_EPOCHS, tqdm_steps=50)
+        trainer.calibrate(
+            optimizer_calib,
+            num_epochs=args.calibration_epochs,
+            tqdm_steps=50,
+        )
 
-    if EVALUATE_ONLY:
+    if args.evaluate_only:
         if rank == 0:
             print("Evaluation-only mode enabled. Skipping training.")
         trainer.evaluate()
@@ -233,21 +328,26 @@ def main(rank: int, world_size: int, use_ddp: bool):
         trainer.evaluate()
         print(model.model)
 
-    if use_ddp and torch.distributed.is_initialized():
+    if args.use_ddp and torch.distributed.is_initialized():
         destroy_process_group()
 
 
 if __name__ == "__main__":
-    if USE_DDP:
+    cli_args = parse_args()
+    validate_args(cli_args)
+
+    if cli_args.use_ddp:
+        if cli_args.device != "cuda":
+            raise ValueError("--use-ddp requires --device cuda.")
         world_size = torch.cuda.device_count()
         num_workers = resolve_num_workers(world_size)
-        print("DDP: {} GPUs".format(world_size))
-        print("Batch size per GPU: {}".format(BATCH_SIZE))
-        print("Total effective batch size: {}".format(BATCH_SIZE * world_size))
+        print("DDP: {}".format(world_size))
+        print("Batch size per GPU: {}".format(cli_args.batch_size))
+        print("Total effective batch size: {}".format(cli_args.batch_size * world_size))
         print("Data loader workers per rank: {}".format(num_workers))
-        print("Prefetch factor per worker: {}".format(PREFETCH_FACTOR))
+        print("Prefetch factor per worker: {}".format(cli_args.prefetch_factor))
         if world_size < 2:
-            raise RuntimeError("USE_DDP=True requires at least 2 CUDA devices.")
-        mp.spawn(main, args=(world_size, True), nprocs=world_size)
+            raise RuntimeError("--use-ddp requires at least 2 CUDA devices.")
+        mp.spawn(main, args=(world_size, cli_args), nprocs=world_size)
     else:
-        main(rank=0, world_size=1, use_ddp=False)
+        main(rank=0, world_size=1, args=cli_args)
