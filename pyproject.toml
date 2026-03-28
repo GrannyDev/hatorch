@@ -19,7 +19,8 @@ dependencies = [
     "numpy>=2.3.5",
     "tensorboard>=2.20.0",
     "tqdm>=4.67.1",
-    "pytorchcv>=0.0.73"
+    "pytorchcv>=0.0.73",
+    "scipy>=1.17.1"
 ]
 
 [project.optional-dependencies]
