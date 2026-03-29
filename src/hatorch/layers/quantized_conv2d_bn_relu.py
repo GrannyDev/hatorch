@@ -315,7 +315,6 @@ class QuantConvBn2d(nn.Module):
             return QuantTensor(bn_out, output_scale, None)
 
         conv_out = None # set by if self.training block below if needed
-        running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
         if self.training:
             # needed to compute batch mean/std
             conv_out = self._conv2d(input_quantized.value * input_quantized.scale, self.weight, zero_bias)
@@ -327,6 +326,7 @@ class QuantConvBn2d(nn.Module):
                     else conv_out + conv_bias.reshape(bias_shape)
                 )
                 self.bn(conv_out_bias)
+        running_std = torch.sqrt(self.bn.running_var + self.bn.eps)
 
         if self.training and not self.freeze_bn:
             # Compute batch statistics for unscaling

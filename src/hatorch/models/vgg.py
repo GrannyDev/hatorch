@@ -55,7 +55,7 @@ class _VGG(nn.Module):
     def forward(self, x):
         x = self.features(x)
         # Flatten to (batch, features) before the classifier
-        x = torch.flatten(x, 1)
+        x = x.flatten(1)
         x = self.classifier(x)
         return x
 
@@ -82,6 +82,7 @@ class VGG(Model):
 
     def __init__(
         self,
+        gpu_id: int = 0,
         batch_norm: bool = False,
         nb_layers: Literal[11, 13, 16, 19] = 11,
         dataset_name: Optional[DatasetName] = None,
@@ -90,11 +91,25 @@ class VGG(Model):
         pretrained: Optional[bool] = False,
         train_transform: Optional[torchvision.transforms.Compose] = None,
         valid_transform: Optional[torchvision.transforms.Compose] = None,
+        num_workers: int = 0,
+        persistent_workers: bool = False,
+        pin_memory: bool = False,
+        prefetch_factor: Optional[int] = None,
     ):
         self._batch_norm = batch_norm
         self._nb_layers = nb_layers
         super().__init__(
-            dataset_name, batch_size, padding, pretrained, train_transform, valid_transform
+            gpu_id=gpu_id,
+            dataset_name=dataset_name,
+            batch_size=batch_size,
+            padding=padding,
+            pretrained=pretrained,
+            train_transform=train_transform,
+            valid_transform=valid_transform,
+            num_workers=num_workers,
+            persistent_workers=persistent_workers,
+            pin_memory=pin_memory,
+            prefetch_factor=prefetch_factor,
         )
 
     def get_model(self, pretrained: bool) -> torch.nn.Module:

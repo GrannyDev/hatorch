@@ -189,6 +189,8 @@ class LsqQuantizer(BaseQuantizer):
 
         # Register buffer to track initialization
         self.register_buffer('_scale_initialized', torch.tensor(False, dtype=torch.bool))
+        self.register_buffer("_last_fused_scale", torch.empty(0), persistent=False)
+        self.register_buffer("_has_last_fused_scale", torch.tensor(False, dtype=torch.bool), persistent=False)
 
     @staticmethod
     def _initial_integer_codebook_from_range(
@@ -454,6 +456,31 @@ class LsqQuantizer(BaseQuantizer):
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
+    def _cache_last_fused_scale(self, in_scale: Tensor) -> None:
+        fused_scale = (self.scale.detach() / in_scale.detach().view(-1)).to(
+            device=self.scale.device,
+            dtype=self.scale.dtype,
+        )
+        if self.scale_approximation == ScaleApproximation.FIXED_POINT:
+            if self.fixed_point_bits is None:
+                raise ValueError("fixed_point_bits must be set for FIXED_POINT scale approximation.")
+            scale_factor = float(1 << self.fixed_point_bits)
+            approx_multiplier = torch.round((1.0 / fused_scale) * scale_factor) / scale_factor
+            tiny = torch.finfo(fused_scale.dtype).tiny
+            fused_scale = 1.0 / approx_multiplier.abs().clamp_min(tiny)
+        elif self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
+            tiny = torch.finfo(fused_scale.dtype).tiny
+            scale_abs = fused_scale.abs().clamp_min(tiny)
+            nearest_exp = torch.round(torch.log2(scale_abs))
+            fused_scale = torch.pow(2.0, nearest_exp)
+
+        self._last_fused_scale = fused_scale.detach().clone()
+        self._has_last_fused_scale.fill_(True)
+
+    def _clear_last_fused_scale(self) -> None:
+        self._last_fused_scale = torch.empty(0, device=self.scale.device, dtype=self.scale.dtype)
+        self._has_last_fused_scale.fill_(False)
+
     def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
@@ -495,6 +522,11 @@ class LsqQuantizer(BaseQuantizer):
                     elif x.ndim == 2:  # Linear: [B, features]
                         in_scale = in_scale.view(1, -1)
                 x = x * in_scale
+
+        if fused_scales and in_scale is not None:
+            self._cache_last_fused_scale(in_scale)
+        else:
+            self._clear_last_fused_scale()
 
         # Initialize scale and zero point on first forward pass if no observer (LSQ+ weights initialization)
         if not self._scale_initialized:
@@ -685,6 +717,15 @@ class LsqQuantizer(BaseQuantizer):
                 codebook_rounded = torch.round(codebook_fp)
                 s += f", codebook_fp={codebook_fp}"
                 s += f", codebook_rounded={codebook_rounded}"
+        if bool(self._has_last_fused_scale):
+            if self._last_fused_scale.numel() > 1:
+                s += (
+                    f", last_fused_scale=[min={self._last_fused_scale.min().item():.6f}, "
+                    f"max={self._last_fused_scale.max().item():.6f}, "
+                    f"mean={self._last_fused_scale.mean().item():.6f}]"
+                )
+            else:
+                s += f", last_fused_scale={self._last_fused_scale.item():.6f}"
         
         s += f", g={self.g}, learnable_zp={not self.symmetric}, enabled={self.enabled}"
         

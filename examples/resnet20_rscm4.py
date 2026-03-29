@@ -17,14 +17,14 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
-from hatorch.models import ResNet20
+from hatorch.models import ResNet56
 from hatorch.utils.device import ddp_setup
 from hatorch.transforms.config import manual_weight_bits
 
 torch.backends.cudnn.benchmark = True  # Enable cuDNN benchmark for potential speedup with fixed input sizes
 
-EPOCHS = 20
-EXTRA_EPOCHS = 0
+EPOCHS = 40
+EXTRA_EPOCHS = 10
 CALIBRATION_EPOCHS = 1
 DEVICE = "cuda"
 LR = 0.002
@@ -41,17 +41,17 @@ AUTO_WEIGHT_CODEBOOK_BITS = 4
 AUTO_WEIGHT_TARGET_MIN = -32
 AUTO_WEIGHT_TARGET_MAX = 31
 AUTO_WEIGHT_TARGET_UTILIZATION = 1
-FREEZE_SCALE_EPOCH = 30
+FREEZE_SCALE_EPOCH = 60
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
-OUTPUT_DIR = "results/RESNET20_EX/"
+OUTPUT_DIR = "results/RESNET56_EX_DUMP/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
-EVALUATE_ONLY = False
+EVALUATE_ONLY = True
 RESUME_FROM_CHECKPOINT = False
 CHECKPOINT_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET20_EX/checkpoint-2.pt"
-LOAD_QUANTIZED_NETWORK = False
-QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET20_EX/model-4.pt"
+LOAD_QUANTIZED_NETWORK = True
+QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET56_EX/model-47.pt"
 
 # First and last layer configuration
 FIRST_LAYER_WEIGHT_BITS = 8  # Higher precision for first layer weights
@@ -67,7 +67,7 @@ MASTER_PORT = "12355"
 
 def main(rank: int, world_size: int, use_ddp: bool):
     # Set seed BEFORE any model operations
-    enable_full_determinism(42)
+    # enable_full_determinism(42)
 
     # Initialize process group before model creation so pretrained weight download
     # can be coordinated through distributed rank checks.
@@ -81,10 +81,29 @@ def main(rank: int, world_size: int, use_ddp: bool):
     )
     trainer_device = device.type
 
+    def freeze_bn_stats() -> None:
+        transforms_utils.freeze_batch_norm_stats(model.model)
+
+    def freeze_scales_and_switch_to_pot() -> None:
+        transforms_utils.freeze_lsq_scales_and_set_power_of_two(model.model)
+
+    epoch_calls = {
+        FREEZE_BN_EPOCH: freeze_bn_stats,
+    }
+    if FREEZE_SCALE_EPOCH is not None:
+        if FREEZE_SCALE_EPOCH == FREEZE_BN_EPOCH:
+            def freeze_bn_and_scales() -> None:
+                freeze_bn_stats()
+                freeze_scales_and_switch_to_pot()
+
+            epoch_calls[FREEZE_SCALE_EPOCH] = freeze_bn_and_scales
+        else:
+            epoch_calls[FREEZE_SCALE_EPOCH] = freeze_scales_and_switch_to_pot
+
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_epochs=EPOCHS + EXTRA_EPOCHS,
-        save_strategy=SaveStrategy.NO,
+        save_strategy=SaveStrategy.EPOCH,
         overwrite_output_dir=False,
         amp=False,
         tqdm_steps=50,
@@ -92,16 +111,10 @@ def main(rank: int, world_size: int, use_ddp: bool):
         persistent_workers=PERSISTENT_WORKERS,
         pin_memory=PIN_MEMORY,
         prefetch_factor=PREFETCH_FACTOR,
-        epoch_calls={
-            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
-            # FREEZE_SCALE_EPOCH: partial(
-            #     transforms_utils.freeze_lsq_scales_and_set_power_of_two,
-            #     model.model,
-            # )
-        },
+        epoch_calls=epoch_calls,
     )
 
-    model = ResNet20(
+    model = ResNet56(
         gpu_id=rank if device.type == "cuda" else 0,
         dataset_name=DatasetName.CIFAR100,
         batch_size=BATCH_SIZE,
@@ -124,8 +137,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
         last_layer_weight_bits=LAST_LAYER_WEIGHT_BITS,
         last_layer_activation_bits=LAST_LAYER_ACTIVATION_BITS,
         bias_bits=32,
-        affine_activations=False,
-        per_channel_weights=False,
+        affine_activations=True,
+        per_channel_weights=True,
         fold_batch_norm=True,
         # Scale approximation options:
         # - ScaleApproximation.NONE: Exact scales (default, best accuracy)
@@ -162,6 +175,19 @@ def main(rank: int, world_size: int, use_ddp: bool):
     cosine_scheduler = CosineAnnealingLR(optimizer, EPOCHS, eta_min=ETA_MIN)
     # codebook_scheduler = CosineAnnealingLR(codebook_optimizer, EPOCHS, eta_min=CODEBOOK_ETA_MIN)
 
+    constant_scheduler = torch.optim.lr_scheduler.LinearLR(
+        optimizer,
+        start_factor=ETA_MIN if LR != 0 else 0.0,
+        end_factor=ETA_MIN * 0.1 / LR if LR != 0 else 0.0,
+        total_iters=EXTRA_EPOCHS,
+    )
+
+    scheduler = torch.optim.lr_scheduler.SequentialLR(
+        optimizer,
+        schedulers=[cosine_scheduler, constant_scheduler],
+        milestones=[EPOCHS],
+    )
+
     code_evolution_callback = LearnableCodebookEvolutionCallback(
         output_root=OUTPUT_DIR,
         enabled=PLOT_LEARNABLE_CODEBOOK_EVOLUTION,
@@ -175,7 +201,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
         optimizer,
         loss_fn,
         rank=rank,
-        lr_scheduler=cosine_scheduler,
+        lr_scheduler=scheduler,
         # codebook_optimizer=codebook_optimizer,
         # codebook_lr_scheduler=codebook_scheduler,
         args=args,
@@ -225,18 +251,27 @@ def main(rank: int, world_size: int, use_ddp: bool):
     if EVALUATE_ONLY:
         if rank == 0:
             print("Evaluation-only mode enabled. Skipping training.")
-        trainer.evaluate()
     else:
         # Execute training
         trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+    print(model.model)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=32)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=16)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=8)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.FIXED_POINT, fixed_point_bits=7)
+    trainer.evaluate()
+    transforms_utils.set_scale_approximation(model.model, ScaleApproximation.POWER_OF_TWO, fixed_point_bits=7)
+    trainer.evaluate()
 
     if rank == 0:
         trainer.evaluate()
         if not EVALUATE_ONLY:
             code_evolution_callback.save_plots()
             base_model = model.model.module if hasattr(model.model, "module") else model.model
-            summarize_and_plot_codebook_usage(base_model, OUTPUT_DIR)
-        print(model.model)
 
     if use_ddp and torch.distributed.is_initialized():
         destroy_process_group()

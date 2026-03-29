@@ -88,12 +88,12 @@ class ImageNet(DataLoader):
 
     def load_datasets(self, train_transform, valid_transform, download: bool = True):
         train_dataset = datasets.ImageNet(
-            root="/tmp/imagenet",
+            root="/home/smith/PycharmProjects/hatorch/data/ILSVRC2012/",
             split="train",
             transform=train_transform,
         )
         valid_dataset = datasets.ImageNet(
-            root="/tmp/imagenet",
+            root="/home/smith/PycharmProjects/hatorch/data/ILSVRC2012/",
             split="val",
             transform=valid_transform,
         )

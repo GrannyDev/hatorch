@@ -312,12 +312,13 @@ class QuantResUnit(nn.Module):
             approx_rescaled = (prod_rounded >> self.fixed_point_bits).to(identity.value.dtype)
             identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
         elif self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
-            # Approximate scale ratio to nearest power of two
+            exact_rescaled = identity.value * scale_ratio
             tiny = torch.finfo(scale_ratio.dtype).tiny
             scale_abs = scale_ratio.abs().clamp_min(tiny)
             nearest_exp = torch.round(torch.log2(scale_abs))
             power_of_two_scale = torch.pow(2, nearest_exp)
-            identity_rescaled = identity.value * power_of_two_scale
+            approx_rescaled = identity.value * power_of_two_scale
+            identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
         else:
             identity_rescaled = identity.value * scale_ratio
         result = QuantTensor(x.value + identity_rescaled, x.scale, None)

@@ -138,6 +138,16 @@ class QuantTensor:
             bit_width=self.bit_width,
             signed=self.signed,
         )
+
+    def flatten(self, start_dim: int = 0, end_dim: int = -1) -> 'QuantTensor':
+        """Return a flattened wrapped value tensor while preserving quantization metadata."""
+        return QuantTensor(
+            value=self.value.flatten(start_dim, end_dim),
+            scale=self.scale,
+            zero_point=self.zero_point,
+            bit_width=self.bit_width,
+            signed=self.signed,
+        )
     
     @property
     def requires_grad(self) -> bool:

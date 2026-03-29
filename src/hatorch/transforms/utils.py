@@ -1133,6 +1133,14 @@ def set_scale_approximation(
             module.scale_approximation = approximation
             if fixed_point_bits is not None:
                 module.fixed_point_bits = fixed_point_bits
+        elif isinstance(module, QuantResUnit):
+            # Residual skip rescaling follows the activation-side approximation mode.
+            if weights_only:
+                continue
+
+            module.scale_approximation = approximation
+            if fixed_point_bits is not None:
+                module.fixed_point_bits = fixed_point_bits
 
 
 def freeze_lsq_scales_and_set_power_of_two(
@@ -1160,7 +1168,13 @@ def freeze_lsq_scales_and_set_power_of_two(
             continue
 
         module.scale.requires_grad_(False)
-        module.scale_approximation = ScaleApproximation.POWER_OF_TWO
+
+    set_scale_approximation(
+        model,
+        ScaleApproximation.POWER_OF_TWO,
+        weights_only=weights_only,
+        activations_only=activations_only,
+    )
 
 
 def freeze_batch_norm_stats(model: nn.Module) -> None:
