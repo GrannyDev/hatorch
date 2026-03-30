@@ -17,7 +17,7 @@ from hatorch.train.utils import enable_full_determinism
 from hatorch.transforms import utils as transforms_utils
 from hatorch.transforms.config import create_model_config_with_edge_layers, auto_weight_bits
 from hatorch.quantizers.lsq import ScaleApproximation
-from hatorch.models import ResNet56
+from hatorch.models import ResNet20
 from hatorch.utils.device import ddp_setup
 from hatorch.transforms.config import manual_weight_bits
 
@@ -41,16 +41,16 @@ AUTO_WEIGHT_CODEBOOK_BITS = 4
 AUTO_WEIGHT_TARGET_MIN = -32
 AUTO_WEIGHT_TARGET_MAX = 31
 AUTO_WEIGHT_TARGET_UTILIZATION = 1
-FREEZE_SCALE_EPOCH = 60
+FREEZE_SCALE_EPOCH = 20
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
 OUTPUT_DIR = "results/RESNET56_EX_DUMP/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
-EVALUATE_ONLY = True
+EVALUATE_ONLY = False
 RESUME_FROM_CHECKPOINT = False
 CHECKPOINT_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET20_EX/checkpoint-2.pt"
-LOAD_QUANTIZED_NETWORK = True
+LOAD_QUANTIZED_NETWORK = False
 QUANTIZED_NETWORK_PATH = "/home/smith/PycharmProjects/hatorch/examples/results/RESNET56_EX/model-47.pt"
 
 # First and last layer configuration
@@ -114,7 +114,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
         epoch_calls=epoch_calls,
     )
 
-    model = ResNet56(
+    model = ResNet20(
         gpu_id=rank if device.type == "cuda" else 0,
         dataset_name=DatasetName.CIFAR100,
         batch_size=BATCH_SIZE,
