@@ -42,6 +42,7 @@ PERSISTENT_WORKERS = True
 PIN_MEMORY = True
 PREFETCH_FACTOR = 4
 LSQ_BITS = 4
+FREEZE_SCALE_EPOCH = 20
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = True
 OUTPUT_DIR = "results/RESNET18_IMAGENET_INT4/"
@@ -89,6 +90,25 @@ def main(rank: int, world_size: int, use_ddp: bool):
     trainer_device = device.type
     num_workers = resolve_num_workers(world_size if use_ddp else 1)
 
+    def freeze_bn_stats() -> None:
+        transforms_utils.freeze_batch_norm_stats(model.model)
+
+    def freeze_scales_and_switch_to_pot() -> None:
+        transforms_utils.freeze_lsq_scales_and_set_power_of_two(model.model)
+
+    epoch_calls = {
+        FREEZE_BN_EPOCH: freeze_bn_stats,
+    }
+    if FREEZE_SCALE_EPOCH is not None:
+        if FREEZE_SCALE_EPOCH == FREEZE_BN_EPOCH:
+            def freeze_bn_and_scales() -> None:
+                freeze_bn_stats()
+                freeze_scales_and_switch_to_pot()
+
+            epoch_calls[FREEZE_SCALE_EPOCH] = freeze_bn_and_scales
+        else:
+            epoch_calls[FREEZE_SCALE_EPOCH] = freeze_scales_and_switch_to_pot
+
     args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_epochs=TOTAL_EPOCHS,
@@ -100,9 +120,7 @@ def main(rank: int, world_size: int, use_ddp: bool):
         persistent_workers=PERSISTENT_WORKERS and num_workers > 0,
         pin_memory=PIN_MEMORY,
         prefetch_factor=PREFETCH_FACTOR if num_workers > 0 else None,
-        epoch_calls={
-            FREEZE_BN_EPOCH: (lambda: transforms_utils.freeze_batch_norm_stats(model.model)),
-        },
+        epoch_calls=epoch_calls,
     )
 
     model = ResNet18(
