@@ -282,7 +282,10 @@ class QuantConvBn2d(nn.Module):
 
         # Quantize input activation
         if isinstance(x, QuantTensor):
-            input_quantized = self.activation_quantizer(x.value, x.scale)
+            if x.scale_components is not None:
+                input_quantized = self.activation_quantizer(x.value, *x.scale_components)
+            else:
+                input_quantized = self.activation_quantizer(x.value, x.scale)
         else:
             input_quantized = self.activation_quantizer(x)
 
@@ -312,7 +315,12 @@ class QuantConvBn2d(nn.Module):
             bn_out = self.bn(conv_out)
             bn_out = bn_out / output_scale_broadcast
 
-            return QuantTensor(bn_out, output_scale, None)
+            return QuantTensor(
+                bn_out,
+                output_scale,
+                None,
+                scale_components=(input_quantized.scale.squeeze(), quant_weight.scale.squeeze()),
+            )
 
         conv_out = None # set by if self.training block below if needed
         if self.training:
@@ -378,7 +386,12 @@ class QuantConvBn2d(nn.Module):
         #   were not used in producing loss)
         if conv_bias is not None:
             conv_bn += (conv_bias - conv_bias).reshape(bias_shape)
-        return QuantTensor(conv_bn, bias_scale, None)
+        return QuantTensor(
+            conv_bn,
+            bias_scale,
+            None,
+            scale_components=(input_quantized.scale.squeeze(), scaled_weight.scale.squeeze()),
+        )
 
     def extra_repr(self):
         return super().extra_repr()

@@ -321,7 +321,12 @@ class QuantResUnit(nn.Module):
             identity_rescaled = exact_rescaled + (approx_rescaled - exact_rescaled).detach()
         else:
             identity_rescaled = identity.value * scale_ratio
-        result = QuantTensor(x.value + identity_rescaled, x.scale, None)
+        result = QuantTensor(
+            x.value + identity_rescaled,
+            x.scale,
+            None,
+            scale_components=x.scale_components,
+        )
         # Apply final ReLU
         return self.activ(result)
     

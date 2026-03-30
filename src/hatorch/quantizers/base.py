@@ -45,13 +45,19 @@ class BaseQuantizer(nn.Module, ABC):
         self._calibration_mode = False
     
     @abstractmethod
-    def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
+    def forward(
+        self,
+        x: Tensor,
+        s_a: Optional[Tensor] = None,
+        s_w: Optional[Tensor] = None,
+    ) -> QuantTensor:
         """
         Apply quantization to input tensor.
         
         Args:
             x: Input tensor to quantize
-            in_scale: Optional input scale for quantization
+            s_a: Optional activation scale component from the preceding quantized op
+            s_w: Optional weight scale component from the preceding quantized op
             
         Returns:
             QuantTensor with quantized value and metadata
@@ -137,15 +143,31 @@ class IdentityQuantizer(BaseQuantizer):
     def __init__(self):
         super().__init__(enabled=True)
     
-    def forward(self, x: Tensor) -> QuantTensor:
+    def forward(
+        self,
+        x: Tensor,
+        s_a: Optional[Tensor] = None,
+        s_w: Optional[Tensor] = None,
+    ) -> QuantTensor:
         """Return input as QuantTensor with identity scale."""
+        if s_a is not None and s_w is not None:
+            scale = s_a * s_w
+            scale_components = (s_a, s_w)
+        elif s_a is not None:
+            scale = s_a
+            scale_components = None
+        else:
+            scale = torch.tensor(1.0, device=x.device, dtype=x.dtype)
+            scale_components = None
+
         # Wrap plain tensor as QuantTensor with identity quantization
         return QuantTensor(
             value=x,
-            scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
-            zero_point=torch.tensor(0, device=x.device, dtype=x.dtype),
+            scale=scale,
+            zero_point=torch.zeros_like(scale),
             bit_width=None,
             signed=True,
+            scale_components=scale_components,
         )
     
     def extra_repr(self) -> str:

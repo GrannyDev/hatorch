@@ -97,12 +97,10 @@ class QuantConv2d(nn.Module):
             QuantTensor
         """
         # Quantize input activation (quantizers now return QuantTensor)
-        if x.value.numel() > 1:
-            # Weight: [out_channels, in_channels/groups, kH, kW]
-            # Scale: [out_channels] -> [out_channels, 1, 1, 1]
-            new_shape = [x.scale.numel()] + [1] * (x.value.ndim - 1)
-            x.scale = x.scale.view(new_shape)
-        quant_input_qt = self.activation_quantizer(x.value * x.scale)
+        if x.scale_components is not None:
+            quant_input_qt = self.activation_quantizer(x.value, *x.scale_components)
+        else:
+            quant_input_qt = self.activation_quantizer(x.value, x.scale)
         
         # Quantize weight (returns QuantTensor)
         quant_weight_qt = self.weight_quantizer(self.weight)
@@ -159,6 +157,7 @@ class QuantConv2d(nn.Module):
             zero_point=None,
             bit_width=quant_input_qt.bit_width,  # Use input bit width for output
             signed=True,
+            scale_components=(quant_input_qt.scale.squeeze(), quant_weight_qt.scale.squeeze()),
         )
     
     def extra_repr(self) -> str:

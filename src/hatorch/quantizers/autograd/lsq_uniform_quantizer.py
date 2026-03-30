@@ -22,6 +22,13 @@ class LsqUniformQuantizer:
         return (forward_tensor - backward_tensor).detach() + backward_tensor
 
     @staticmethod
+    def _approx_power_of_two(scale: Tensor) -> Tensor:
+        tiny = torch.finfo(scale.dtype).tiny
+        scale_abs = scale.abs().clamp_min(tiny)
+        nearest_exp = torch.round(torch.log2(scale_abs))
+        return torch.sign(scale) * torch.pow(2.0, nearest_exp)
+
+    @staticmethod
     def apply(
         x: Tensor,
         scale: Tensor,
@@ -33,7 +40,8 @@ class LsqUniformQuantizer:
         fused_scales: bool = False,
         scale_approx_type: ScaleApproximation = ScaleApproximation.NONE,
         approx_bits: int | None = None,
-        in_scale: Tensor | None = None,
+        s_a: Tensor | None = None,
+        s_w: Tensor | None = None,
         symmetric: bool = True,
         return_metadata: bool = False,
     ) -> Tensor | tuple[Tensor, Tensor, Tensor]:
@@ -43,12 +51,26 @@ class LsqUniformQuantizer:
         meta_scale = LsqUniformQuantizer.gradscale(scale, grad_scale_factor)
         meta_zp = LsqUniformQuantizer.gradscale(zp, grad_zp_factor)
 
-        if fused_scales and in_scale is not None:
-            scale = meta_scale / in_scale.view(-1)
+        input_scale = (s_a * s_w) if (s_a is not None and s_w is not None) else s_a
+
+        approx_scale = None
+        if fused_scales and input_scale is not None:
+            scale = meta_scale / input_scale.view(-1)
             if not symmetric:
                 zp = (meta_zp / meta_scale.view(-1)).detach()
             else:
                 zp = meta_zp
+
+            if scale_approx_type == ScaleApproximation.POWER_OF_TWO:
+                approx_meta_scale = LsqUniformQuantizer._approx_power_of_two(meta_scale)
+                if s_a is not None and s_w is not None:
+                    approx_input_scale = (
+                        LsqUniformQuantizer._approx_power_of_two(s_a)
+                        * LsqUniformQuantizer._approx_power_of_two(s_w)
+                    )
+                else:
+                    approx_input_scale = LsqUniformQuantizer._approx_power_of_two(input_scale)
+                approx_scale = approx_meta_scale / approx_input_scale.view(-1)
         else:
             scale = meta_scale
             zp = meta_zp
@@ -60,6 +82,8 @@ class LsqUniformQuantizer:
             else:
                 new_shape = [scale.numel()] + [1] * (x.ndim - 1)
             scale = scale.view(new_shape)
+            if approx_scale is not None:
+                approx_scale = approx_scale.view(new_shape)
             zp = zp.view(1) if zp.numel() == 1 else zp.view(new_shape)
 
         if fused_scales:
@@ -69,6 +93,11 @@ class LsqUniformQuantizer:
             real_scaled = (x / scale) - zp
             if scale_approx_type == ScaleApproximation.NONE:
                 scaled = real_scaled
+            elif scale_approx_type == ScaleApproximation.POWER_OF_TWO:
+                if approx_scale is None:
+                    raise ValueError("approx_scale must be computed for POWER_OF_TWO fused quantization.")
+                approx_scaled = (x / approx_scale) - zp
+                scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
             elif scale_approx_type == ScaleApproximation.FIXED_POINT:
                 if approx_bits is None:
                     raise ValueError("approx_bits must be provided for FIXED_POINT scale approximation.")
@@ -77,13 +106,6 @@ class LsqUniformQuantizer:
                 round_to_nearest = 1 << (approx_bits - 1)
                 prod_rounded = prod + round_to_nearest
                 approx_scaled = ((prod_rounded >> approx_bits) - zp).float()
-                scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
-            elif scale_approx_type == ScaleApproximation.POWER_OF_TWO:
-                # Approximate each scale value to the nearest positive power of two.
-                tiny = torch.finfo(scale.dtype).tiny
-                scale_abs = scale.abs().clamp_min(tiny)
-                nearest_exp = torch.round(torch.log2(scale_abs))
-                approx_scaled = (x * torch.pow(2, -nearest_exp)) - zp
                 scaled = LsqUniformQuantizer._forward_with_real_backward(approx_scaled, real_scaled)
             else:
                 raise ValueError(f"Unsupported scale approximation type: {scale_approx_type}")

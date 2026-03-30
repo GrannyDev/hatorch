@@ -33,7 +33,8 @@ class LsqLearnableCodebookQuantizer:
         grad_scale_factor: float | Tensor = 1.0,
         grad_zp_factor: float | Tensor = 1.0,
         fused_scales: bool = False,
-        in_scale: Tensor | None = None,
+        s_a: Tensor | None = None,
+        s_w: Tensor | None = None,
         symmetric: bool = True,
         return_metadata: bool = False,
     ) -> Tensor | tuple[Tensor, Tensor, Tensor]:
@@ -46,8 +47,10 @@ class LsqLearnableCodebookQuantizer:
         meta_scale = LsqLearnableCodebookQuantizer.gradscale(scale, grad_scale_factor)
         meta_zp = LsqLearnableCodebookQuantizer.gradscale(zp, grad_zp_factor)
 
-        if fused_scales and in_scale is not None:
-            scale = meta_scale / in_scale.view(-1)
+        input_scale = (s_a * s_w) if (s_a is not None and s_w is not None) else s_a
+
+        if fused_scales and input_scale is not None:
+            scale = meta_scale / input_scale.view(-1)
             if not symmetric:
                 zp = (meta_zp / meta_scale.view(-1)).detach()
             else:

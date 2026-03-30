@@ -5,7 +5,9 @@ This module provides a QuantTensor class that encapsulates a quantized tensor
 along with its quantization parameters (scale and zero-point).
 """
 
-from typing import Optional, Tuple, Union
+from __future__ import annotations
+
+from typing import Optional, Union
 import torch
 from torch import Tensor
 
@@ -30,6 +32,7 @@ class QuantTensor:
         zero_point: Optional[Tensor] = None,
         bit_width: Optional[int] = None,
         signed: bool = True,
+        scale_components: Optional[tuple[Tensor, Tensor]] = None,
     ):
         """
         Initialize a QuantTensor.
@@ -40,12 +43,14 @@ class QuantTensor:
             zero_point: The zero-point offset (default: None, treated as 0).
             bit_width: The bit width used for quantization (default: None).
             signed: Whether the quantization is signed (default: True).
+            scale_components: Optional `(s_a, s_w)` pair whose product equals `scale`.
         """
         self.value = value
         self.scale = scale
         self.zero_point = zero_point if zero_point is not None else torch.zeros_like(scale)
         self.bit_width = bit_width
         self.signed = signed
+        self.scale_components = scale_components
     
     def detach(self) -> 'QuantTensor':
         """
@@ -60,6 +65,11 @@ class QuantTensor:
             zero_point=self.zero_point.detach() if self.zero_point is not None else None,
             bit_width=self.bit_width.detach() if self.bit_width is not None else None,
             signed=self.signed,
+            scale_components=(
+                tuple(component.detach() for component in self.scale_components)
+                if self.scale_components is not None
+                else None
+            ),
         )
     
     def clone(self) -> 'QuantTensor':
@@ -75,6 +85,11 @@ class QuantTensor:
             zero_point=self.zero_point.clone() if self.zero_point is not None else None,
             bit_width=self.bit_width.clone() if self.bit_width is not None else None,
             signed=self.signed,
+            scale_components=(
+                tuple(component.clone() for component in self.scale_components)
+                if self.scale_components is not None
+                else None
+            ),
         )
     
     def to(self, *args, **kwargs) -> 'QuantTensor':
@@ -90,6 +105,11 @@ class QuantTensor:
             zero_point=self.zero_point.to(*args, **kwargs) if self.zero_point is not None else None,
             bit_width=self.bit_width.to(*args, **kwargs) if self.bit_width is not None else None,
             signed=self.signed,
+            scale_components=(
+                tuple(component.to(*args, **kwargs) for component in self.scale_components)
+                if self.scale_components is not None
+                else None
+            ),
         )
     
     def cpu(self) -> 'QuantTensor':
@@ -127,6 +147,7 @@ class QuantTensor:
             zero_point=self.zero_point,
             bit_width=self.bit_width,
             signed=self.signed,
+            scale_components=self.scale_components,
         )
 
     def reshape(self, *shape) -> 'QuantTensor':
@@ -137,6 +158,7 @@ class QuantTensor:
             zero_point=self.zero_point,
             bit_width=self.bit_width,
             signed=self.signed,
+            scale_components=self.scale_components,
         )
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1) -> 'QuantTensor':
@@ -147,6 +169,7 @@ class QuantTensor:
             zero_point=self.zero_point,
             bit_width=self.bit_width,
             signed=self.signed,
+            scale_components=self.scale_components,
         )
     
     @property
@@ -154,7 +177,12 @@ class QuantTensor:
         """Check if any tensor requires gradients."""
         return (self.value.requires_grad or 
                 self.scale.requires_grad or 
-                (self.zero_point is not None and self.zero_point.requires_grad))
+                (self.zero_point is not None and self.zero_point.requires_grad) or
+                (
+                    self.scale_components is not None and any(
+                        component.requires_grad for component in self.scale_components
+                    )
+                ))
     
     def __repr__(self) -> str:
         """Return a string representation of the QuantTensor."""

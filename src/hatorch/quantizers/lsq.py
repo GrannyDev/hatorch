@@ -456,8 +456,45 @@ class LsqQuantizer(BaseQuantizer):
             self.scale.data.copy_(init_scale.to(self.scale.device))
             self._scale_initialized.fill_(True)
 
-    def _cache_last_fused_scale(self, in_scale: Tensor) -> None:
-        fused_scale = (self.scale.detach() / in_scale.detach().view(-1)).to(
+    @staticmethod
+    def _compose_input_scale(
+        s_a: Tensor | None,
+        s_w: Tensor | None,
+    ) -> Tensor | None:
+        if s_a is not None and s_w is not None:
+            return s_a * s_w
+        return s_a
+
+    @staticmethod
+    def _approx_power_of_two(scale: Tensor) -> Tensor:
+        tiny = torch.finfo(scale.dtype).tiny
+        scale_abs = scale.abs().clamp_min(tiny)
+        nearest_exp = torch.round(torch.log2(scale_abs))
+        return torch.sign(scale) * torch.pow(2.0, nearest_exp)
+
+    def _cache_last_fused_scale(
+        self,
+        s_a: Tensor | None,
+        s_w: Tensor | None,
+    ) -> None:
+        input_scale = self._compose_input_scale(s_a, s_w)
+        if input_scale is None:
+            self._clear_last_fused_scale()
+            return
+
+        effective_scale = self.scale.detach()
+        effective_input_scale = input_scale.detach()
+        if self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
+            effective_scale = self._approx_power_of_two(effective_scale)
+            if s_a is not None and s_w is not None:
+                effective_input_scale = (
+                    self._approx_power_of_two(s_a.detach())
+                    * self._approx_power_of_two(s_w.detach())
+                )
+            else:
+                effective_input_scale = self._approx_power_of_two(effective_input_scale)
+
+        fused_scale = (effective_scale / effective_input_scale.view(-1)).to(
             device=self.scale.device,
             dtype=self.scale.dtype,
         )
@@ -468,11 +505,6 @@ class LsqQuantizer(BaseQuantizer):
             approx_multiplier = torch.round((1.0 / fused_scale) * scale_factor) / scale_factor
             tiny = torch.finfo(fused_scale.dtype).tiny
             fused_scale = 1.0 / approx_multiplier.abs().clamp_min(tiny)
-        elif self.scale_approximation == ScaleApproximation.POWER_OF_TWO:
-            tiny = torch.finfo(fused_scale.dtype).tiny
-            scale_abs = fused_scale.abs().clamp_min(tiny)
-            nearest_exp = torch.round(torch.log2(scale_abs))
-            fused_scale = torch.pow(2.0, nearest_exp)
 
         self._last_fused_scale = fused_scale.detach().clone()
         self._has_last_fused_scale.fill_(True)
@@ -481,50 +513,58 @@ class LsqQuantizer(BaseQuantizer):
         self._last_fused_scale = torch.empty(0, device=self.scale.device, dtype=self.scale.dtype)
         self._has_last_fused_scale.fill_(False)
 
-    def forward(self, x: Tensor, in_scale: Optional[Tensor] = None) -> QuantTensor:
+    def forward(
+        self,
+        x: Tensor,
+        s_a: Optional[Tensor] = None,
+        s_w: Optional[Tensor] = None,
+    ) -> QuantTensor:
         """
         Apply LSQ quantization to input tensor.
 
         Args:
             x: Input tensor or QuantTensor to quantize
-            in_scale: Optional input scale for quantization
+            s_a: Optional activation scale component from the preceding quantized op
+            s_w: Optional weight scale component from the preceding quantized op
 
         Returns:
             QuantTensor with quantized value and scale information
         """
+        input_scale = self._compose_input_scale(s_a, s_w)
         if not self.enabled:
             # Return as QuantTensor with identity quantization
             return QuantTensor(
                 value=x,
-                scale=torch.tensor(1.0, device=x.device, dtype=x.dtype),
+                scale=input_scale if input_scale is not None else torch.tensor(1.0, device=x.device, dtype=x.dtype),
                 zero_point=self.zero_point.detach().clone() if self.per_channel else self.zero_point.detach(),
                 bit_width=None,
                 signed=self.signed,
+                scale_components=(s_a, s_w) if s_a is not None and s_w is not None else None,
             )
 
         effective_scale = self.scale
         effective_zero_point = self.zero_point
         fused_scales = False
-        if in_scale is not None:
+        if input_scale is not None:
             # An identity input scale means "no previous quantized activation scale"
             # (for example the dataset/input entry point), so this should behave like
             # a regular activation quantizer rather than a fused requantization.
             is_identity_input_scale = bool(
-                torch.allclose(in_scale.detach(), torch.ones_like(in_scale.detach()))
+                torch.allclose(input_scale.detach(), torch.ones_like(input_scale.detach()))
             )
             if self._scale_initialized and not is_identity_input_scale:
                 fused_scales = True
             else:
                 # Pre-scale input before quantization (reshape for broadcasting)
-                if in_scale.numel() > 1:
+                if input_scale.numel() > 1:
                     if x.ndim == 4:  # Conv: [B, C, H, W]
-                        in_scale = in_scale.view(1, -1, 1, 1)
+                        input_scale = input_scale.view(1, -1, 1, 1)
                     elif x.ndim == 2:  # Linear: [B, features]
-                        in_scale = in_scale.view(1, -1)
-                x = x * in_scale
+                        input_scale = input_scale.view(1, -1)
+                x = x * input_scale
 
-        if fused_scales and in_scale is not None:
-            self._cache_last_fused_scale(in_scale)
+        if fused_scales and input_scale is not None:
+            self._cache_last_fused_scale(s_a, s_w)
         else:
             self._clear_last_fused_scale()
 
@@ -583,7 +623,8 @@ class LsqQuantizer(BaseQuantizer):
                     g_scale,
                     g_zp,
                     fused_scales,
-                    in_scale,
+                    s_a,
+                    s_w,
                     self.symmetric,
                     True,
                 )
@@ -598,7 +639,8 @@ class LsqQuantizer(BaseQuantizer):
                     g_scale,
                     g_zp,
                     fused_scales,
-                    in_scale,
+                    s_a,
+                    s_w,
                     self.symmetric,
                     True,
                 )
@@ -614,7 +656,8 @@ class LsqQuantizer(BaseQuantizer):
                 fused_scales,
                 self.scale_approximation,
                 self.fixed_point_bits if self.scale_approximation == ScaleApproximation.FIXED_POINT else None,
-                in_scale,
+                s_a,
+                s_w,
                 self.symmetric,
                 True,
             )

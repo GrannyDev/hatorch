@@ -77,7 +77,10 @@ class QuantLinear(nn.Module):
         """
         # Accept plain Tensor by wrapping with identity quantization
         if isinstance(x, QuantTensor):
-            quant_input_qt = self.activation_quantizer(x.value, x.scale)
+            if x.scale_components is not None:
+                quant_input_qt = self.activation_quantizer(x.value, *x.scale_components)
+            else:
+                quant_input_qt = self.activation_quantizer(x.value, x.scale)
         else:
             quant_input_qt = self.activation_quantizer(x)
         
@@ -151,6 +154,7 @@ class QuantLinear(nn.Module):
             zero_point=None,
             bit_width=quant_input_qt.bit_width,
             signed=True,
+            scale_components=(quant_input_qt.scale.squeeze(), quant_weight_qt.scale.squeeze()),
         )
     
     def extra_repr(self) -> str:
