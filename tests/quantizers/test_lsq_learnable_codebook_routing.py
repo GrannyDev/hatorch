@@ -48,6 +48,25 @@ def test_auto_non_learnable_codebook_uses_step_driven_quantizer():
     assert step_apply.called
 
 
+def test_manual_non_uniform_codebook_forwards_rounding_limits_to_step_quantizer():
+    targets = torch.tensor([-3.0, -1.0, 0.0, 2.0], dtype=torch.float32)
+    rounding_limits = torch.tensor([float("-inf"), -2.0, -0.5, 0.5, 3.0, float("inf")], dtype=torch.float32)
+    quantizer = LsqQuantizer(
+        is_activation=False,
+        symmetric=True,
+        per_channel=False,
+        bit_width=targets,
+        rounding_limits=rounding_limits,
+    )
+    x = torch.randn(64)
+
+    with patch("hatorch.quantizers.lsq.LsqStepDrivenQuantizer.apply", wraps=LsqStepDrivenQuantizer.apply) as step_apply:
+        quantizer(x)
+
+    assert step_apply.called
+    assert torch.equal(step_apply.call_args.args[4], rounding_limits)
+
+
 def test_extra_repr_displays_fp_and_rounded_codebook_without_duplication():
     quantizer = _build_auto_quantizer(learnable_codebook=True)
     repr_str = quantizer.extra_repr()

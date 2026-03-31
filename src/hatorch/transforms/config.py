@@ -154,6 +154,7 @@ class ManualWeightBits:
     """Explicit manual weight quantization settings."""
 
     bits: int | Tensor
+    rounding_limits: Optional[Tensor] = None
 
 
 @dataclass(frozen=True)
@@ -167,16 +168,20 @@ class AutoWeightBits:
     target_utilization: Optional[float] = None
 
 
-def manual_weight_bits(bits: int | Tensor) -> ManualWeightBits:
+def manual_weight_bits(bits: int | Tensor, rounding_limits: Optional[Tensor] = None) -> ManualWeightBits:
     """
     Build explicit manual weight quantization settings.
 
     Args:
         bits: Manual weight quantization setting (e.g., LSQ bit width or non-uniform steps tensor)
+        rounding_limits: Optional explicit rounding boundaries for manual
+            non-uniform codebooks.
     """
     if bits is None:
         raise ValueError("Manual weight settings require `bits` (e.g., LSQ_BITS or NU_STEPS).")
-    return ManualWeightBits(bits=bits)
+    if rounding_limits is not None and not isinstance(bits, Tensor):
+        raise ValueError("rounding_limits can only be provided with manual non-uniform Tensor codebooks.")
+    return ManualWeightBits(bits=bits, rounding_limits=rounding_limits)
 
 
 def auto_weight_bits(
@@ -223,7 +228,7 @@ def _resolve_weight_settings(
     auto_determine_weights_max: Optional[int] = None,
     auto_determine_weights_learnable_codebook: bool = False,
     auto_determine_weights_target_utilization: Optional[float] = None,
-) -> tuple[int | Tensor, Optional[int], Optional[int], Optional[int], bool, Optional[float]]:
+) -> tuple[int | Tensor, Optional[Tensor], Optional[int], Optional[int], Optional[int], bool, Optional[float]]:
     """
     Resolve manual/auto weight settings.
 
@@ -231,6 +236,7 @@ def _resolve_weight_settings(
         Tuple of:
         (
             effective_bit_width_or_steps,
+            manual_rounding_limits,
             auto_bits,
             auto_min,
             auto_max,
@@ -250,7 +256,10 @@ def _resolve_weight_settings(
     # loaded under a different module path (e.g. transforms.config vs hatorch.transforms.config).
     weight_bits_type_name = type(weight_bits).__name__
     if weight_bits_type_name == "ManualWeightBits" and hasattr(weight_bits, "bits") and not isinstance(weight_bits, ManualWeightBits):
-        weight_bits = ManualWeightBits(bits=weight_bits.bits)
+        weight_bits = ManualWeightBits(
+            bits=weight_bits.bits,
+            rounding_limits=getattr(weight_bits, "rounding_limits", None),
+        )
     elif (
         weight_bits_type_name == "AutoWeightBits"
         and hasattr(weight_bits, "codebook_bits")
@@ -282,7 +291,9 @@ def _resolve_weight_settings(
     if isinstance(weight_bits, ManualWeightBits):
         if weight_bits.bits is None:
             raise ValueError("ManualWeightBits requires `bits` (e.g., LSQ_BITS or NU_STEPS).")
-        return weight_bits.bits, None, None, None, False, None
+        if weight_bits.rounding_limits is not None and not isinstance(weight_bits.bits, Tensor):
+            raise ValueError("ManualWeightBits.rounding_limits requires `bits` to be a Tensor.")
+        return weight_bits.bits, weight_bits.rounding_limits, None, None, None, False, None
 
     if isinstance(weight_bits, AutoWeightBits):
         if weight_bits.codebook_bits < 1:
@@ -302,6 +313,7 @@ def _resolve_weight_settings(
             raise ValueError("AutoWeightBits.target_utilization must be in (0, 1].")
         return (
             weight_bits.codebook_bits,
+            None,
             weight_bits.codebook_bits,
             weight_bits.target_min,
             weight_bits.target_max,
@@ -320,7 +332,7 @@ def _resolve_weight_settings(
             raise ValueError(
                 "auto_determine_weights_target_utilization can only be used when auto_determine_weights is set."
             )
-        return weight_bits, None, None, None, False, None
+        return weight_bits, None, None, None, None, False, None
 
     if auto_determine_weights < 1:
         raise ValueError("auto_determine_weights must be >= 1")
@@ -337,6 +349,7 @@ def _resolve_weight_settings(
 
     return (
         auto_determine_weights,
+        None,
         auto_determine_weights,
         auto_determine_weights_min,
         auto_determine_weights_max,
@@ -459,6 +472,7 @@ def mixed_precision_config(
     """
     (
         resolved_weight_bits,
+        resolved_rounding_limits,
         resolved_auto_bits,
         resolved_auto_min,
         resolved_auto_max,
@@ -479,6 +493,8 @@ def mixed_precision_config(
         'scale_approximation': scale_approximation,
         'fixed_point_bits': fixed_point_bits,
     }
+    if resolved_rounding_limits is not None:
+        weight_kwargs['rounding_limits'] = resolved_rounding_limits
     if resolved_auto_bits is not None:
         weight_kwargs['auto_determine_weights'] = resolved_auto_bits
         weight_kwargs['auto_determine_weights_min'] = resolved_auto_min

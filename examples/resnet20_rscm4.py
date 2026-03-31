@@ -45,6 +45,10 @@ FREEZE_SCALE_EPOCH = 60
 FREEZE_BN_EPOCH = 5
 DISABLE_LSQ_SCALE_AND_CODEBOOK_DECAY = False
 NU_STEPS = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float)
+ROUNDING_LIMITS = torch.tensor(
+    [float("-inf"), -17, -10, -7, -5.5, -4, -2.5, -1.5, -0.5, 0.5, 1.5, 3, 4.5, 6, 9, 15, 20, float("inf")],
+    dtype=torch.float,
+)
 OUTPUT_DIR = "results/RESNET56_EX_DUMP/"
 PLOT_LEARNABLE_CODEBOOK_EVOLUTION = True
 EVALUATE_ONLY = True
@@ -129,7 +133,8 @@ def main(rank: int, world_size: int, use_ddp: bool):
     # qat config - Option 1: Using the convenience function
     model_config = create_model_config_with_edge_layers(
         default_weight_bits=manual_weight_bits(
-            LSQ_BITS
+            NU_STEPS,
+            rounding_limits=ROUNDING_LIMITS,
         ),
         default_activation_bits=LSQ_BITS,
         first_layer_weight_bits=FIRST_LAYER_WEIGHT_BITS,

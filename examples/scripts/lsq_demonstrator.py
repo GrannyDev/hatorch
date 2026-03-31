@@ -28,7 +28,12 @@ Qp = 2 ** (nbits - 1) - 1
 # g = math.sqrt(weight.numel() * Qp)
 g = 1
 
-targets = torch.tensor([-10, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 11], dtype=torch.float).to("cpu")
+targets = torch.tensor([-20, -13, -8, -6, -5, -3, -2, -1, 0, 1, 2, 4, 5, 7, 12, 19], dtype=torch.float).to("cpu")
+ROUNDING_LIMITS = torch.tensor(
+    [float("-inf"), -17, -10, -7, -5.5, -4, -2.5, -1.5, -0.5, 0.5, 1.5, 3, 4.5, 6, 9, 15, 20, float("inf")],
+    dtype=torch.float,
+)
+
 
 Qn_rscm = torch.min(targets).item()
 Qp_rscm =torch.max(targets).item()
@@ -76,7 +81,7 @@ for i in range(5000):
     alpha_rscm = torch.ones([], requires_grad=True)
     zp_rscm = torch.zeros([], requires_grad=True)
 
-    w_q_rscm = LsqStepDrivenQuantizer.apply(weight_rscm, alpha_rscm, zp_rscm, targets, Qn_rscm, Qp_rscm)
+    w_q_rscm = LsqStepDrivenQuantizer.apply(weight_rscm, alpha_rscm, zp_rscm, targets, ROUNDING_LIMITS, Qn_rscm, Qp_rscm)
     output_rscm = w_q_rscm * alpha_rscm + zp_rscm + bias_rscm
 
     # Backward pass for RSCM

@@ -55,6 +55,7 @@ class LsqQuantizer(BaseQuantizer):
         auto_compute_g: bool = True,
         scale_approximation: ScaleApproximation = ScaleApproximation.NONE,
         fixed_point_bits: int = 8,
+        rounding_limits: Tensor | None = None,
         auto_determine_weights: Optional[int] = None,
         auto_determine_weights_min: Optional[int] = None,
         auto_determine_weights_max: Optional[int] = None,
@@ -69,11 +70,20 @@ class LsqQuantizer(BaseQuantizer):
             enabled=enabled
         )
 
+        if rounding_limits is not None and not isinstance(rounding_limits, Tensor):
+            raise TypeError("rounding_limits must be a Tensor when provided.")
+        if rounding_limits is not None and (not isinstance(bit_width, Tensor) or auto_determine_weights is not None):
+            raise ValueError("rounding_limits are only supported for manual non-uniform Tensor codebooks.")
+
         if isinstance(bit_width, Tensor):
             # Keep non-uniform codebooks device-synced with module.to(...).
             self.register_buffer("bit_width", bit_width.detach().clone())
         elif auto_determine_weights is None:
             self.bit_width = bit_width
+        if rounding_limits is not None:
+            self.register_buffer("rounding_limits", rounding_limits.detach().clone())
+        else:
+            self.rounding_limits = None
         self.signed = signed
         self.symmetric = symmetric
         self.per_channel = per_channel
@@ -364,6 +374,11 @@ class LsqQuantizer(BaseQuantizer):
             return self.bit_width
         return None
 
+    def _current_rounding_limits(self) -> Tensor | None:
+        if isinstance(getattr(self, "rounding_limits", None), Tensor):
+            return self.rounding_limits
+        return None
+
     @override
     def calibration_mode_(self, mode: bool = True) -> 'LsqQuantizer':
         """
@@ -593,6 +608,7 @@ class LsqQuantizer(BaseQuantizer):
                     effective_scale,
                     effective_zero_point,
                     self.bit_width,
+                    self._current_rounding_limits(),
                     self.qn,
                     self.qp,
                     g_scale,
@@ -717,6 +733,8 @@ class LsqQuantizer(BaseQuantizer):
                 codebook_rounded = torch.round(codebook_fp)
                 s += f", codebook_fp={codebook_fp}"
                 s += f", codebook_rounded={codebook_rounded}"
+        elif isinstance(self._current_rounding_limits(), Tensor):
+            s += f", rounding_limits={self.rounding_limits.detach()}"
         if bool(self._has_last_fused_scale):
             if self._last_fused_scale.numel() > 1:
                 s += (
